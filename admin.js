@@ -1,7 +1,7 @@
 // Admin-Bereich für den Betreiber (Site-Admin).
 // Wird von app.js nur per dynamic import geladen, wenn rpc('is_site_admin') true liefert.
 // Sicherheit hängt NICHT an diesem Code: Jede admin_*-Funktion in der Datenbank prüft selbst
-// is_site_admin(), und Privatchats liefert die Datenbank nur als Metadaten (siehe migration-6.sql).
+// is_site_admin(), und Privatchats liefert die Datenbank nur als Metadaten (siehe migration-7.sql).
 
 let C = null;          // Kontext aus app.js (Supabase-Client, Hilfsfunktionen, Zustand)
 let A = null;          // Zustand des Admin-Bereichs

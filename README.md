@@ -12,7 +12,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
    4. `migration-4.sql` (Gruppenbild und Gruppenname ändern, siehe „Profil und Gruppen bearbeiten“)
    5. `migration-5.sql` (eigenen Namen ändern, siehe „Profil und Gruppen bearbeiten“)
-   6. `migration-6.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
+   7. `migration-7.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -104,7 +104,7 @@ Die Sicherheit hängt nicht an der Oberfläche: Jede Funktion `admin_*` in der D
 - **Moderation:** Nachricht löschen, Mitglied entfernen, Gruppe umbenennen und löschen (mit Eintippen des Gruppennamens, die
   Standardgruppe „Allgemein“ ist ausgenommen). Jede Aktion steht im **Protokoll**.
 
-**Einrichtung:** `migration-6.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie trägt niemanden als
+**Einrichtung:** `migration-7.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie trägt niemanden als
 Admin ein. Das geschieht einmalig von Hand im SQL Editor, über die Nutzer-ID:
 
 ```sql

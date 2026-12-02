@@ -324,7 +324,7 @@ function renderMe() {
 }
 
 /* ---------- Gesperrtes Konto ---------- */
-// Die Datenbank verhindert Schreiben ohnehin (Trigger in migration-6.sql). Hier nur die freundliche Anzeige.
+// Die Datenbank verhindert Schreiben ohnehin (Trigger in migration-7.sql). Hier nur die freundliche Anzeige.
 function setBanned(on) {
   S.banned = !!on;
   document.body.classList.toggle('banned', S.banned);

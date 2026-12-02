@@ -1,10 +1,10 @@
 -- ============================================================
--- Chat · Migration 6
+-- Chat · Migration 7
 -- Admin-Bereich für den Betreiber (Site-Admin): Statistiken, Listen,
 -- schreibgeschützte Lese-Ansicht für Gruppen, Moderation, Sperren, Protokoll.
 -- Im Supabase SQL Editor einfügen und auf Run tippen.
 -- Kann gefahrlos mehrfach ausgeführt werden.
--- Voraussetzung: supabase.sql und migration-2.sql bis migration-5.sql wurden schon ausgeführt.
+-- Voraussetzung: supabase.sql und migration-2.sql bis migration-5.sql wurden schon ausgeführt (migration-6.sql ist dafür nicht nötig).
 --
 -- Sicherheitsregeln:
 --   * Admin-Zugang hängt an der Nutzer-ID in public.site_admins (nie an einer E-Mail-Adresse).

@@ -1,4 +1,4 @@
--- Prüfungen für migration-6.sql (Admin-Bereich). Läuft nach tests/sql/run.sh auf einer frischen Testdatenbank.
+-- Prüfungen für migration-7.sql (Admin-Bereich). Läuft nach tests/sql/run.sh auf einer frischen Testdatenbank.
 \set ON_ERROR_STOP 1
 \pset pager off
 set client_min_messages = warning;
