@@ -44,6 +44,7 @@ function setup(sc) {
     M(17, G, CARO, '', 2e6, { media_type: 'image', media_path: G + '/a2.jpg' }),
     M(18, G, ALICE, '', 1e6, { media_type: 'audio', media_path: G + '/v2.m4a' }),
     M(19, G, CARO, 'Weitergeleitet aus dem Lehrerzimmer: Treffpunkt 8 Uhr', 5e5, { forwarded: true }),
+    M(9, G, BOB, 'Klassenfoto', 40 * 864e5, { media_type: 'image', media_path: G + '/b1.jpg', media: [{ p: G + '/b1.jpg', w: 800, h: 600 }, { p: G + '/b2.jpg', w: 800, h: 600 }, { p: G + '/b3.jpg', w: 800, h: 600 }] }),
     M(1, STD, BOB, 'Willkommen alle!', 36e5),
     M(2, D, BOB, 'Hi Alice', 18e5),
   ];
@@ -231,6 +232,61 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   const ins = await page.evaluate(() => window.__MOCK.db.messages.filter(m => m.media_type === 'audio').at(-1));
   ok(ins && ins.media_duration >= 1 && ins.media_duration < 3 && Array.isArray(ins.waveform) && ins.waveform.length === 48 && ins.waveform.every(x => x >= 0 && x <= 100), 'Aufnahme: Dauer und 48 Wellenform-Werte gespeichert');
   ok(await page.locator('#msgs .m').last().locator('.vp').count() === 1, 'Neue Sprachnachricht mit Player');
+  await ctx.close();
+}
+
+// 3) Geteilte Medien
+{
+  const { page, ctx, requested } = await newPage(browser, {});
+  await openGroup(page);
+  ok(!requested.some(u => u.endsWith('/media.js')), 'Medien: media.js erst beim Öffnen geladen');
+  await page.click('#btn-media');
+  await page.waitForSelector('#media .mg-tile');
+  ok(requested.some(u => u.endsWith('/media.js')), 'Medien: per dynamic import geladen');
+  ok(await page.locator('#media .mg-tile').count() === 5, 'Fotos: alle Fotos, auch die einer Mehrfoto-Nachricht (5)');
+  ok(await page.locator('#media .mg-month').count() === 2 && await page.locator('#media .mg-multi').count() === 1, 'Fotos: nach Monaten, Kennzeichen für mehrere Fotos');
+  const sm = await page.evaluate(() => window.__calls.filter(c => c[0] === 'signMany'));
+  ok(sm.length === 1 && sm[0][2] === 2, 'Fotos: fehlende signierte URLs in einem Aufruf, schon im Chat geladene wiederverwendet');
+  await page.waitForTimeout(300);
+  ok(await page.locator('#media .mg-tile.bad').count() === 0, 'Fotos: Vorschaubilder geladen');
+  await shot(page, 'medien-ipad-quer-hell');
+  await page.locator('#media .mg-tile').first().click();
+  await page.waitForSelector('#media .mg-viewer');
+  ok((await page.locator('.mg-cnt').innerText()) === '1 / 5' && (await page.locator('.mg-vinfo b').innerText()) === 'caro.m', 'Vollbild: Zähler und Absender');
+  await page.keyboard.press('ArrowRight');
+  ok((await page.locator('.mg-cnt').innerText()) === '2 / 5', 'Vollbild: Pfeiltaste blättert');
+  await shot(page, 'medien-vollbild-ipad-quer');
+  await page.keyboard.press('Escape');
+  ok(await page.locator('#media .mg-viewer').count() === 0 && await page.locator('#media').count() === 1, 'Escape schließt erst das Vollbild');
+  await page.getByRole('tab', { name: 'Links' }).click();
+  await page.waitForSelector('#media .mg-link');
+  const links = await page.locator('#media .mg-link').evaluateAll(as => as.map(a => a.href));
+  ok(links.length === 2 && links[0].includes('zoo-berlin.de') && links[1] === 'https://www.schule.de/plan', 'Links: alle Links aus den Nachrichten');
+  ok(await page.locator('#media .mg-link[target=_blank][rel*=noopener]').count() === 2, 'Links öffnen in neuem Tab (noopener)');
+  await page.getByRole('tab', { name: 'Sprachnachrichten' }).click();
+  await page.waitForSelector('#media .mg-voice');
+  ok(await page.locator('#media .mg-voice .vp').count() === 2, 'Sprachnachrichten: Liste mit Player');
+  await shot(page, 'medien-sprache-ipad-quer-hell');
+  await page.locator('#media .mg-voice').first().getByRole('button', { name: 'Im Chat zeigen' }).click();
+  await page.waitForTimeout(200);
+  ok(await page.locator('#media').count() === 0 && await page.locator('#msgs .m.flash').count() === 1, '„Im Chat zeigen“ springt zur Nachricht');
+  // Eintrag im Info-Sheet
+  await page.click('#btn-info');
+  await page.locator('#box .mg-entry').click();
+  await page.waitForSelector('#media .mg-tile');
+  ok(await page.locator('#modal').isHidden(), 'Info-Sheet: Eintrag öffnet die Medien');
+  await ctx.close();
+}
+// Handy: Zurück-Geste schließt erst das Vollbild, dann die Medien
+{
+  const { page, ctx } = await newPage(browser, {}, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
+  await page.locator('.ri', { hasText: 'Klasse 8b' }).click(); await page.waitForSelector('#msgs .m[data-id="19"]');
+  await page.click('#btn-media'); await page.waitForSelector('#media .mg-tile');
+  await page.locator('#media .mg-tile').nth(2).click(); await page.waitForSelector('.mg-viewer');
+  await page.goBack(); await page.waitForTimeout(150);
+  ok(await page.locator('.mg-viewer').count() === 0 && await page.locator('#media').count() === 1, 'Handy: Zurück schließt das Vollbild');
+  await page.goBack(); await page.waitForTimeout(150);
+  ok(await page.locator('#media').count() === 0 && await page.evaluate(() => document.body.classList.contains('in-chat')), 'Handy: Zurück schließt die Medien, Chat bleibt offen');
   await ctx.close();
 }
 

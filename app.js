@@ -94,6 +94,9 @@ const CTX = {
   mk, ico, iconBtn, toast: t => toast(t), avatar: (u, c) => avatar(u, c), nameOf: id => nameOf(id), openProfile: id => openProfile(id),
   openModal: b => openModal(b), closeModal: () => closeModal(), isBanError: e => isBanError(e), setBanned: on => setBanned(on),
   addIncoming: (m, mine) => addIncoming(m, mine), refreshMsg: id => refreshMsg(id),
+  roomTitle: r => roomTitle(r), userOf: id => userOf(id), get mobileMq() { return mobileMq; }, linkSegments: t => linkSegments(t),
+  lpGet: u => lpGet(u), jumpTo: id => jumpTo(id), voicePlayer: m => voicePlayer(m),
+  cacheUrl: (p, url) => urlCache.set('chat-media:' + p, { url, exp: Date.now() + 3300e3 }),
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
@@ -1586,12 +1589,25 @@ function openNameSheet(back) {
   });
 }
 
+/* Geteilte Medien (media.js wird erst beim Öffnen geladen) */
+function openMediaView(tab) {
+  if (!S.active) return;
+  closeModal(); closePops();
+  import('./media.js').then(mod => mod.openMedia(CTX, S.active, tab)).catch(e => toast('Medien konnten nicht geladen werden: ' + (e.message || e)));
+}
+$('#btn-media').onclick = () => openMediaView('photos');
+
 /* Info */
 $('#btn-info').onclick = openInfo;
 function openInfo() {
   const r = S.rooms.get(S.active); if (!r) return;
   openModal(box => {
     if (r.kind === 'dm') box.append(mk('h3', null, roomTitle(r))); else groupHead(r, box);
+    const md = mk('div', 'li mg-entry'); md.setAttribute('role', 'button'); md.tabIndex = 0;
+    const mt = mk('div', 'grow'); mt.append(mk('b', null, 'Medien, Links und Sprachnachrichten'));
+    md.append(ico('image'), mt, ico('chev')); md.onclick = () => openMediaView('photos');
+    md.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openMediaView('photos'); } };
+    box.append(md);
     if (r.kind === 'dm') {
       const o = otherOf(r); const li = mk('div', 'li'); li.append(avatar(o, 'sm'));
       const g = mk('div', 'grow'); g.append(mk('b', null, o?.username || '?')); if (o?.status) g.append(mk('span', 'stat', o.status));
