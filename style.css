@@ -60,8 +60,8 @@ label input:focus,.box input:focus{border-color:var(--gold)}
 .avatar.sm{width:34px;height:34px;font-size:16px}
 .avatar.grp{border-radius:14px}
 .dot{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--ok);border:2px solid var(--bg2)}
-.me{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
-.me b{font-weight:500}.me small{color:var(--mut);display:block}
+.myself{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+.myself b{font-weight:500}.myself small{color:var(--mut);display:block}
 
 #main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg);min-height:0}
 .empty{margin:auto;text-align:center;color:var(--mut);padding:30px}
@@ -117,6 +117,35 @@ label input:focus,.box input:focus{border-color:var(--gold)}
 .only-mobile{display:none}
 ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 
+/* Neu: Medien, Pins, Aufnahme, Lesebestätigung */
+.avatar.img{background-size:cover!important;background-position:center!important;color:transparent}
+.pinbar{display:flex;gap:10px;align-items:center;padding:8px 16px;background:var(--bg3);border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.pinbar b{color:var(--gold);font-weight:600}
+.pinbar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mut)}
+.m.flash .bub{animation:flash 1.4s ease}
+@keyframes flash{0%,60%{box-shadow:0 0 0 3px var(--gold)}100%{box-shadow:0 0 0 0 transparent}}
+.bub img.pic{display:block;max-width:100%;max-height:300px;border-radius:10px;cursor:zoom-in;margin-bottom:2px;background:var(--bg3);min-width:120px;min-height:80px}
+.bub audio{display:block;width:230px;max-width:100%;height:40px}
+.bub .ph{color:var(--mut);font-size:13px;padding:10px 0}
+.m .time .rcpt{margin-left:5px;letter-spacing:-2px;cursor:pointer}
+.m .time .rcpt.read{color:var(--gold)}
+.m .time .ed{opacity:.8;margin-right:4px}
+.pinmark{font-size:11px;margin-right:4px}
+.recbar{display:flex;align-items:center;gap:10px;margin:0 14px;padding:8px 12px;border:1px solid var(--danger);border-radius:12px;color:var(--danger);font-size:14px}
+.rec-dot{width:10px;height:10px;border-radius:50%;background:var(--danger);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.2}}
+.composer .icon{width:40px;height:44px;flex:none}
+.badge-admin{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);border:1px solid var(--gold);border-radius:6px;padding:1px 6px;margin-left:6px}
+.stat{font-size:12px;color:var(--mut);font-weight:400;display:block}
+.myself.click{cursor:pointer}
+.linkbox{display:block;width:100%;margin:8px 0;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.lightbox{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;padding:10px}
+.lightbox img{max-width:100%;max-height:100%;border-radius:8px}
+.hit{padding:9px 10px;border-radius:11px;cursor:pointer}
+.hit:hover{background:var(--bg3)}
+.hit small{color:var(--mut);display:block;font-size:11.5px}
+.hit div{white-space:pre-wrap;word-break:break-word}
+.box input[type=file]{display:none}
 @media(max-width:760px){
   #side{width:100%;border-right:0}
   #main{position:fixed;inset:0;z-index:5;transform:translateX(100%);transition:transform .25s}
