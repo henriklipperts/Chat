@@ -67,6 +67,7 @@ const ICONS = {
   lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  film: '<rect x="3" y="3" width="18" height="18" rx="3"/><polygon points="10 8.5 15.5 12 10 15.5 10 8.5" fill="currentColor"/>',
   pads: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
   poll: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   forward: '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>',
@@ -400,7 +401,14 @@ function openRoomFromHash() {
   history.replaceState(null, '', location.pathname + location.search);
   if (S.rooms.has(m[1])) openRoom(m[1]);
 }
-addEventListener('hashchange', () => { if (S.me) openRoomFromHash(); });
+// Geteiltes Video: #video=<id>
+function openVideoFromHash() {
+  const m = location.hash.match(/video=([0-9a-f-]{36})/i); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  setTab('vid');
+  videosModule().then(mod => mod.openVideo(videoCtx(), $('#vid'), m[1])).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
+}
+addEventListener('hashchange', () => { if (S.me) { openRoomFromHash(); openVideoFromHash(); } });
 
 /* ---------- Push-Nachrichten (Web Push) ---------- */
 const pushConfigured = !!VAPID_PUBLIC_KEY && !VAPID_PUBLIC_KEY.includes('DEIN');
@@ -488,6 +496,7 @@ async function startApp(user) {
   setBanned(!!p.banned_at);
   checkSiteAdmin();
   setTab(lsGet('tab', 'chats'), false);
+  openVideoFromHash();
   await loadRooms();
   subscribe();
   renderRooms();
@@ -616,12 +625,27 @@ function soundsModule() {
 }
 // Weitere Tabs: Knopf <button data-tab="x" data-tico="symbol"> in #tabbar, Bereich <section class="tabview" data-view="x"> in #views
 // und hier in TABS eine Funktion, die beim Öffnen des Tabs aufgerufen wird (Modul laden, anzeigen).
+// Videos-Tab (videos.js, videos.css): ebenfalls erst beim Öffnen geladen
+let videosP = null;
+function videosModule() {
+  videosP ||= import('./videos.js').catch(e => { videosP = null; throw e; });
+  return videosP;
+}
+const videoCtx = () => ({
+  sb: S.sb, me: S.me, mk, toast, openModal, closeModal, avatar, userOf, users: S.users,
+  isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned,
+});
 const TABS = {
   sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
+  vid: () => videosModule().then(m => m.show(videoCtx(), $('#vid'))).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e))),
+};
+// Wird beim Verlassen eines Tabs aufgerufen (z. B. Videos anhalten)
+const TABS_HIDE = {
+  vid: () => videosP?.then(m => m.hide()).catch(() => {}),
 };
 function setTab(t, save = true) {
   if (t !== 'chats' && !TABS[t]) t = 'chats';
-  if (t !== S.tab) closePops();
+  if (t !== S.tab) { closePops(); TABS_HIDE[S.tab]?.(); }
   S.tab = t;
   document.body.dataset.tab = t;
   document.querySelectorAll('#tabbar [data-tab]').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
