@@ -45,6 +45,18 @@ function clip(s: string, max = 100): string {
   return chars.length <= max ? chars.join("") : chars.slice(0, max - 1).join("") + "…";
 }
 
+// Kommt „@name“ im Text vor? Davor kein Namenszeichen, danach weder Namenszeichen noch „.“ plus Namenszeichen.
+function mentions(text: string, name: string): boolean {
+  const t = text.toLowerCase(), n = "@" + name.toLowerCase(), ch = /[a-z0-9_-]/;
+  for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
+    const before = i === 0 ? "" : t[i - 1], after = t[i + n.length] ?? "", after2 = t[i + n.length + 1] ?? "";
+    if (before && /[a-z0-9_.@-]/.test(before)) continue;
+    if (ch.test(after) || (after === "." && ch.test(after2))) continue;
+    return true;
+  }
+  return false;
+}
+
 interface MessageRecord {
   id: number;
   room_id: string;
@@ -78,7 +90,7 @@ Deno.serve(async (req) => {
   if (!userIds.length) return json(200, { sent: 0 });
 
   const { data: subs, error: eS } = await sb
-    .from("push_subscriptions").select("endpoint,p256dh,auth").in("user_id", userIds);
+    .from("push_subscriptions").select("endpoint,p256dh,auth,user_id").in("user_id", userIds);
   if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
   if (!subs?.length) return json(200, { sent: 0 });
 
@@ -102,13 +114,20 @@ Deno.serve(async (req) => {
   const avatarPath = room?.kind === "group" ? room?.avatar_path : sender?.avatar_path;
   const icon = avatarPath ? `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/avatars/${avatarPath}` : undefined;
   const message = JSON.stringify({ title, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
+  // @-Erwähnungen in Gruppen: Erwähnte bekommen „… hat dich in … erwähnt“ (gleiche Regeln wie extras.js in der App)
+  const mentioned = new Set<string>();
+  if (room?.kind === "group" && (m.body ?? "").includes("@")) {
+    const { data: names } = await sb.from("profiles").select("id,username").in("id", userIds);
+    for (const u of names ?? []) if (mentions(m.body ?? "", u.username as string)) mentioned.add(u.id as string);
+  }
+  const mentionMessage = JSON.stringify({ title: `${who} hat dich in ${room?.name ?? "einer Gruppe"} erwähnt`, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
 
   let sent = 0, removed = 0, failed = 0;
   await Promise.all(subs.map(async (s) => {
     try {
       await webpush.sendNotification(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        message,
+        mentioned.has(s.user_id) ? mentionMessage : message,
         { TTL: 60 * 60 * 24, urgency: "high" },
       );
       sent++;

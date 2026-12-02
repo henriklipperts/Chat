@@ -30,7 +30,7 @@ function setup(sc) {
     { id: D, name: null, kind: 'dm', is_public: false, created_at: iso(2e9), avatar_path: null },
   ];
   const mem = (room, user, role = 'member') => ({ room_id: room, user_id: user, role, last_read: iso(0), joined_at: iso(3e9) });
-  const room_members = [mem(STD, me), mem(STD, BOB), mem(G, me, sc.groupAdmin ? 'admin' : 'member'), mem(G, BOB, 'admin'), mem(G, CARO), mem(D, me), mem(D, BOB)];
+  const room_members = [mem(STD, me), mem(STD, BOB), { ...mem(G, me, sc.groupAdmin ? 'admin' : 'member'), last_read: sc.unreadMention ? iso(4.5e6) : iso(0) }, mem(G, BOB, 'admin'), mem(G, CARO), mem(D, me), mem(D, BOB)];
   const M = (id, room, user, body, ago, extra = {}) => ({ id, room_id: room, user_id: user, body, created_at: iso(ago), media_path: null, media_type: null, reply_to: null, edited_at: null, forwarded: false, ...extra });
   const wave = Array.from({ length: 48 }, (_, i) => Math.round(18 + 70 * Math.abs(Math.sin(i / 4)) * (0.5 + (i % 5) / 10)));
   const messages = [
@@ -157,6 +157,7 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   await page.fill('#box input[aria-label="Frage"]', 'Welcher Tag passt?');
   await page.fill('#box input[aria-label="Antwort 1"]', 'Montag');
   await page.fill('#box input[aria-label="Antwort 2"]', 'montag');
+  await page.waitForFunction(() => (document.querySelector('#box .pn-hint')?.textContent || '').includes('nur einmal'), null, { timeout: 3000 }).catch(() => {});
   ok(await go.isDisabled() && (await page.locator('#box .pn-hint').innerText()).includes('nur einmal'), 'Neue Umfrage: doppelte Antwort erkannt');
   await page.fill('#box input[aria-label="Antwort 2"]', 'Dienstag');
   await page.locator('#box').getByRole('button', { name: /Antwort hinzufügen/ }).click();
@@ -291,6 +292,132 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   await page.goBack(); await page.waitForTimeout(150);
   ok(await page.locator('#media').count() === 0 && await page.evaluate(() => document.body.classList.contains('in-chat')), 'Handy: Zurück schließt die Medien, Chat bleibt offen');
   await ctx.close();
+}
+
+// 4) Weiterleiten
+{
+  const { page, ctx } = await newPage(browser, {});
+  await openGroup(page);
+  ok((await page.locator('.m[data-id="19"] .fwd').innerText()).includes('Weitergeleitet'), 'Etikett „Weitergeleitet“');
+  await page.locator('.m[data-id="11"]  .time').click();
+  ok(await page.locator('.m[data-id="11"] .acts').getByRole('button', { name: 'Weiterleiten' }).count() === 0, 'Umfragen werden nicht weitergeleitet');
+  await page.locator('.m[data-id="12"]  .time').click();
+  await page.locator('.m[data-id="12"] .acts').getByRole('button', { name: 'Weiterleiten' }).click();
+  await page.waitForSelector('#box .fw-row');
+  const go = page.locator('#box').getByRole('button', { name: /senden/i });
+  ok(await go.isDisabled() && await page.locator('#box .fw-row').count() === 3, 'Weiterleiten: alle Chats, Senden erst nach Auswahl');
+  await page.fill('#box input[type=search]', 'bo');
+  ok(await page.locator('#box .fw-row').count() === 1, 'Weiterleiten: Suche');
+  await page.locator('#box .fw-row', { hasText: 'bob' }).locator('input').check();
+  await page.fill('#box input[type=search]', '');
+  await page.locator('#box .fw-row', { hasText: 'Allgemein' }).locator('input').check();
+  ok((await go.innerText()) === 'An 2 Chats senden', 'Weiterleiten: zwei Chats gewählt');
+  await shot(page, 'weiterleiten-ipad-quer-hell');
+  await go.click(); await page.waitForTimeout(400);
+  const res = await page.evaluate(() => ({ copies: window.__MOCK.copies || [], msgs: window.__MOCK.db.messages.filter(m => m.forwarded && m.id !== 19) }));
+  ok(res.copies.length === 2 && res.copies.every(c => c.from === '6a000000-0000-0000-0000-00000000000a/a1.jpg') && res.copies.some(c => c.to.startsWith('d0000000-0000-0000-0000-00000000000d/')) && res.copies.some(c => c.to.startsWith('00000000-0000-0000-0000-000000000001/')), 'Foto in den Ordner jedes Ziel-Chats kopiert');
+  ok(res.msgs.length === 2 && res.msgs.every(m => m.media_type === 'image' && m.forwarded === true && m.media_path.startsWith(m.room_id + '/')), 'Zwei neue Nachrichten mit forwarded = true');
+  ok((await page.locator('#toast').innerText()).includes('An 2 Chats weitergeleitet'), 'Rückmeldung');
+  // Text in den Privatchat
+  await page.locator('.m[data-id="10"]  .time').click();
+  await page.locator('.m[data-id="10"] .acts').getByRole('button', { name: 'Weiterleiten' }).click();
+  await page.locator('#box .fw-row', { hasText: 'bob' }).locator('input').check();
+  await page.locator('#box').getByRole('button', { name: 'Senden' }).click(); await page.waitForTimeout(300);
+  await page.locator('.ri', { hasText: 'bob' }).click(); await page.waitForTimeout(300);
+  const last = page.locator('#msgs .m').last();
+  ok((await last.innerText()).includes('Hallo 8b! Morgen Ausflug') && await last.locator('.fwd').count() === 1, 'Weitergeleiteter Text im Privatchat mit Etikett');
+  await ctx.close();
+}
+{
+  const { page, ctx } = await newPage(browser, { banned: true });
+  await openGroup(page);
+  await page.locator('.m[data-id="10"]  .time').click();
+  ok(await page.locator('.m[data-id="10"] .acts').getByRole('button', { name: 'Weiterleiten' }).count() === 0, 'Gesperrt: kein Weiterleiten');
+  await ctx.close();
+}
+
+// 5) @-Erwähnungen
+{
+  const { page, ctx } = await newPage(browser, { unreadMention: true });
+  ok(await page.locator('.ri', { hasText: 'Klasse 8b' }).locator('.badge.at').count() === 1, 'Chatliste: @ bei ungelesener Erwähnung');
+  await openGroup(page);
+  ok(await page.locator('.ri', { hasText: 'Klasse 8b' }).locator('.badge.at').count() === 0, 'Nach dem Öffnen: @ weg');
+  const m15 = page.locator('.m[data-id="15"]');
+  ok(await m15.locator('.mention').count() === 2 && await m15.locator('.mention.me').count() === 1 && (await m15.locator('.mention').nth(1).innerText()) === '@caro.m', 'Erwähnungen hervorgehoben (auch Namen mit Punkt), eigene stärker');
+  ok((await m15.getAttribute('class')).includes('ment'), 'Nachricht, die mich erwähnt, ist markiert');
+  await m15.locator('.mention').nth(1).click();
+  await page.waitForSelector('#box .pf');
+  ok((await page.locator('#box').innerText()).includes('caro.m'), 'Tipp auf @Name öffnet das Profil');
+  await page.keyboard.press('Escape');
+  await page.click('#inp'); await page.keyboard.type('Hey @ca');
+  await page.waitForSelector('.mlist');
+  ok((await page.locator('.mlist').innerText()).includes('caro.m') && !(await page.locator('.mlist').innerText()).includes('alice'), 'Vorschläge: Mitglieder ohne mich');
+  await shot(page, 'erwaehnung-ipad-quer-hell');
+  await page.keyboard.press('Enter');
+  ok(await page.inputValue('#inp') === 'Hey @caro.m ' && await page.locator('.mlist').count() === 0, 'Enter übernimmt den Namen (sendet nicht)');
+  await page.keyboard.type('und @'); await page.waitForSelector('.mlist');
+  ok(await page.locator('.mlist button').count() === 2, 'Nur „@“: alle anderen Mitglieder');
+  await page.keyboard.press('Escape');
+  ok(await page.locator('.mlist').count() === 0, 'Escape schließt die Vorschläge');
+  await page.locator('.ri', { hasText: 'bob' }).click(); await page.waitForTimeout(200);
+  await page.fill('#inp', ''); await page.click('#inp'); await page.keyboard.type('@b'); await page.waitForTimeout(100);
+  ok(await page.locator('.mlist').count() === 0, 'Privatchat: keine Vorschläge');
+  await ctx.close();
+}
+
+// 6) Wischen zum Antworten (Handy)
+{
+  const { page, ctx } = await newPage(browser, {}, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
+  await page.locator('.ri', { hasText: 'Klasse 8b' }).click(); await page.waitForSelector('#msgs .m[data-id="19"]');
+  const swipe = (id, dx, dy = 0) => page.evaluate(([id, dx, dy]) => {
+    const b = document.querySelector(`.m[data-id="${id}"] .bub`); b.scrollIntoView({ block: 'center' });
+    const r = b.getBoundingClientRect(), x = r.left + 30, y = r.top + r.height / 2;
+    const ev = (t, cx, cy) => b.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: cx, clientY: cy }));
+    ev('pointerdown', x, y);
+    for (let i = 1; i <= 8; i++) ev('pointermove', x + dx * i / 8, y + dy * i / 8);
+    ev('pointerup', x + dx, y + dy);
+  }, [id, dx, dy]);
+  await swipe(10, 40); await page.waitForTimeout(100);
+  ok(await page.locator('#replybar').isHidden(), 'Kurzes Wischen: keine Antwort');
+  await swipe(10, 140, 6); await page.waitForTimeout(100);
+  ok(await page.locator('#replybar').isVisible() && (await page.locator('#reply-text').innerText()).includes('bob'), 'Wischen nach rechts: Antwort an bob');
+  ok(!(await page.locator('.m[data-id="10"]').getAttribute('class')).includes('sel') && await page.locator('.swipe-hint').count() === 0, 'Nach dem Wischen: kein Menü, Pfeil weg');
+  await page.click('#reply-x');
+  await swipe(14, 20, 160); await page.waitForTimeout(100);
+  ok(await page.locator('#replybar').isHidden(), 'Senkrechtes Wischen: keine Antwort');
+  await swipe(14, -140); await page.waitForTimeout(100);
+  ok(await page.locator('#replybar').isHidden(), 'Nach links wischen: keine Antwort');
+  await ctx.close();
+}
+
+// 7) Screenshots: Handy und iPad, hell und dunkel
+if (SHOTS) {
+  const sizes = [['handy', { width: 390, height: 844 }], ['ipad-hoch', { width: 820, height: 1180 }], ['ipad-quer', { width: 1180, height: 820 }]];
+  for (const [name, vp] of sizes) for (const scheme of ['light', 'dark']) {
+    const s = scheme === 'light' ? 'hell' : 'dunkel';
+    const { page, ctx } = await newPage(browser, { unreadMention: true }, vp, scheme, { touch: true, mobile: name === 'handy', dsf: 2 });
+    if (name === 'handy') await shot(page, `x-${name}-${s}-chatliste`);
+    await openGroup(page);
+    await page.locator('.m[data-id="11"]').scrollIntoViewIfNeeded(); await page.evaluate(() => { const b = document.querySelector('#msgs'); b.scrollTop = document.querySelector('.m[data-id="11"]').offsetTop - 70; });
+    await shot(page, `x-${name}-${s}-umfrage`);
+    await page.evaluate(() => { const b = document.querySelector('#msgs'); b.scrollTop = document.querySelector('.m[data-id="13"]').offsetTop - 70; });
+    await shot(page, `x-${name}-${s}-sprache-erwaehnung`);
+    await page.click('#inp'); await page.keyboard.type('@'); await page.waitForSelector('.mlist');
+    await shot(page, `x-${name}-${s}-vorschlaege`);
+    await page.keyboard.press('Escape'); await page.fill('#inp', '');
+    await page.locator('.m[data-id="10"] .time').click();
+    await page.locator('.m[data-id="10"] .acts').getByRole('button', { name: 'Weiterleiten' }).click(); await page.waitForSelector('#box .fw-row');
+    await page.locator('#box .fw-row').first().locator('input').check();
+    await shot(page, `x-${name}-${s}-weiterleiten`);
+    await page.keyboard.press('Escape');
+    await page.click('#btn-media'); await page.waitForSelector('#media .mg-tile'); await page.waitForTimeout(200);
+    await shot(page, `x-${name}-${s}-medien-fotos`);
+    await page.getByRole('tab', { name: 'Links' }).click(); await page.waitForSelector('#media .mg-link');
+    await shot(page, `x-${name}-${s}-medien-links`);
+    await page.getByRole('tab', { name: 'Fotos' }).click(); await page.locator('#media .mg-tile').first().click(); await page.waitForSelector('.mg-viewer');
+    await shot(page, `x-${name}-${s}-medien-vollbild`);
+    await ctx.close();
+  }
 }
 
 await browser.close();

@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll } from './polls.js';
-import { initExtras, popMenu } from './extras.js';
+import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 
 const $ = s => document.querySelector(s);
@@ -16,7 +16,7 @@ const uuid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000
 const S = {
   sb: null, me: null, profile: null,
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
-  online: new Set(), unread: new Map(), preview: new Map(),
+  online: new Set(), unread: new Map(), preview: new Map(), mentions: new Set(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
   siteAdmin: false, banned: false, tab: 'chats',
   theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
@@ -102,6 +102,8 @@ const CTX = {
   addIncoming: (m, mine) => addIncoming(m, mine), refreshMsg: id => refreshMsg(id),
   roomTitle: r => roomTitle(r), userOf: id => userOf(id), get mobileMq() { return mobileMq; }, linkSegments: t => linkSegments(t),
   lpGet: u => lpGet(u), jumpTo: id => jumpTo(id), voicePlayer: m => voicePlayer(m),
+  previewText: m => previewText(m), roomAvatar: (r, c) => roomAvatar(r, c), isMissingColumn: e => isMissingColumn(e),
+  afterInput: () => { autosize(); }, forward: m => openForward(m),
   cacheUrl: (p, url) => urlCache.set('chat-media:' + p, { url, exp: Date.now() + 3300e3 }),
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
 };
@@ -188,7 +190,7 @@ function previewText(m) {
 function richText(text) {
   const f = document.createDocumentFragment();
   for (const s of linkSegments(text)) {
-    if (!s.href || !/^(?:https?:|mailto:)/i.test(s.href)) { f.append(document.createTextNode(s.text)); continue; }
+    if (!s.href || !/^(?:https?:|mailto:)/i.test(s.href)) { f.append(mentionText(s.text)); continue; }   // @Namen hervorheben (nur Gruppen)
     const a = mk('a', 'lnk', s.text); a.href = s.href; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
     if (s.title) a.title = s.title;
     f.append(a);
@@ -545,6 +547,9 @@ async function loadRooms() {
       if (!pv || tsOf(m) >= tsOf(pv) || !pv.id) S.preview.set(m.room_id, m);
     });
     rooms.forEach((r, id) => { const pv = S.preview.get(id); if (pv && tsOf(pv) > tsOf({ created_at: r.lastTs })) r.lastTs = pv.created_at; });
+    // ungelesene Erwähnungen unter den letzten Nachrichten (für das @ in der Chatliste)
+    S.mentions.clear();
+    (last || []).forEach(m => { const r = rooms.get(m.room_id); if (r?.kind === 'group' && m.user_id !== S.me.id && new Date(m.created_at) > new Date(r.last_read) && mentionsMe(m.body, S.profile?.username)) S.mentions.add(m.room_id); });
   }
   S.rooms = rooms; S.reads = reads;
   // eigener, noch nicht gespeicherter Gelesen-Stand gewinnt
@@ -730,6 +735,7 @@ function roomItem(r) {
   let ptxt = r.kind === 'group' ? (r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe') : (o?.status || 'Direktnachricht');
   if (pv) ptxt = (pv.user_id === S.me.id ? 'Du: ' : '') + previewText(pv);
   const bot = mk('div', 'rbot'); bot.append(mk('div', 'p', ptxt));
+  if (unread && S.mentions.has(r.id)) bot.append(mk('div', 'badge at', '@'));   // du wurdest erwähnt
   if (unread) bot.append(mk('div', 'badge', unread > 99 ? '99+' : unread));
   mid.append(top, bot);
   it.append(av, mid);
@@ -744,7 +750,7 @@ async function openRoom(id) {
   if (S.tab !== 'chats') setTab('chats');
   closePops();
   if (S.active !== id) clearDraft();
-  S.active = id; S.replyTo = null; S.editing = null; S.pins = [];
+  S.active = id; S.replyTo = null; S.editing = null; S.pins = []; S.mentions.delete(id);
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
   document.body.classList.add('in-chat');
@@ -1120,6 +1126,8 @@ function msgEl(m, first, last) {
   if (!mine && r.kind === 'group') el.append(last ? makeClk(avatar(u, 'sm'), () => openProfile(m.user_id)) : mk('div', 'sp'));
   const col = mk('div', 'mcol'), b = mk('div', 'bub');
   if (first && !mine && r.kind === 'group') b.append(makeClk(mk('div', 'who', u?.username || '…'), () => openProfile(m.user_id)));
+  if (m.forwarded) { const fw = mk('div', 'fwd'); fw.append(ico('forward'), mk('span', null, 'Weitergeleitet')); b.append(fw); }
+  if (!mine && r.kind === 'group' && mentionsMe(m.body, S.profile?.username)) el.classList.add('ment');
   if (m.reply_to) {
     const q = findMsg(m.reply_to) || QC.get(m.reply_to);
     const txt = q ? `${S.users.get(q.user_id)?.username || '…'}: ${previewText(q)}` : QC.get(m.reply_to) === null ? 'Nachricht nicht mehr vorhanden' : 'Ältere Nachricht…';
@@ -1180,6 +1188,7 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
+    if (!S.banned && !m.game_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
     if (mine && m.body && !poll && !m.game_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
@@ -1268,6 +1277,9 @@ $('#reply-x').onclick = () => { if (S.editing) { S.editing = null; inp.value = '
 
 /* ---------- Senden ---------- */
 const inp = $('#inp');
+initMentions(inp);
+// Wischen nach rechts auf einer Nachricht = antworten (Touch)
+initSwipe($('#msgs'), id => { const m = findMsg(id); if (m && !m._state && !S.banned) setReply(m); });
 // Auf schmalen Bildschirmen reicht der Platz bei 16 px Schrift nicht für den langen Platzhalter
 const narrowMq = matchMedia('(max-width:430px)');
 const setPlaceholder = () => { inp.placeholder = DRAFT.items.length ? (narrowMq.matches ? 'Text…' : 'Text zu den Fotos…') : narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
@@ -1773,7 +1785,8 @@ setInterval(renderTyping, 1000);
 function notify(m) {
   if (S.pushOn || !S.notif || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
   const r = S.rooms.get(m.room_id); const u = S.users.get(m.user_id);
-  try { new Notification(r?.kind === 'group' ? `${u?.username || '?'} in ${r.name}` : (u?.username || 'Neue Nachricht'), { body: previewText(m), tag: m.room_id, icon: 'icon-192.png' }); } catch {}
+  const at = r?.kind === 'group' && mentionsMe(m.body, S.profile?.username);
+  try { new Notification(at ? `${u?.username || '?'} hat dich in ${r.name} erwähnt` : r?.kind === 'group' ? `${u?.username || '?'} in ${r.name}` : (u?.username || 'Neue Nachricht'), { body: previewText(m), tag: m.room_id, icon: 'icon-192.png' }); } catch {}
 }
 const reading = id => S.active === id && !document.hidden && S.tab === 'chats';
 // Neue Nachricht aus dem Live-Kanal oder dem Nachholen nach einer Verbindungspause
@@ -1793,7 +1806,7 @@ async function ingest(m, live) {
   if (m.sound_id) await loadSoundInfos([m.sound_id]).catch(() => {});
   addIncoming(m, false);
   if (reading(m.room_id)) markRead(m.room_id);
-  else if (live) { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); updateTitle(); renderRooms(); beep(); notify(m); }
+  else if (live) { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); if (S.rooms.get(m.room_id)?.kind === 'group' && mentionsMe(m.body, S.profile?.username)) S.mentions.add(m.room_id); updateTitle(); renderRooms(); beep(); notify(m); }
 }
 const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
 

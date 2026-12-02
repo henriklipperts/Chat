@@ -15,6 +15,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    6. `migration-6.sql` (Zwischenspeicher für die Link-Vorschau, siehe „Links und Link-Vorschau“)
    7. `migration-7.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
    8. `migration-8.sql` (Soundboard, siehe „Soundboard“)
+   9. `migration-11.sql` (Umfragen, Sprachnachrichten mit Wellenform, Weiterleiten, siehe „Umfragen, Sprachnachrichten, Medien, Erwähnungen“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -251,6 +252,45 @@ am Tag möglich. Ein neues Spiel der Art „n in einer Reihe“ braucht nur eine
 
 Tests: `tests/sql/40-game-tests.sql` (läuft mit `tests/sql/run.sh`, inkl. Schummelversuchen), `node tests/unit/game-rules.test.mjs`
 (Regeln und Computer-Gegner) und `node tests/smoke/games.mjs [--shots ordner]`.
+
+## Umfragen, Sprachnachrichten, Medien, Erwähnungen
+
+- **Umfragen (nur in Gruppen):** Kamera-Symbol → *Umfrage*. Frage, 2 bis 10 Antworten, auf Wunsch *Mehrere Antworten erlauben*.
+  Antippen stimmt ab, nochmal antippen zieht die Stimme zurück, eine andere Antwort wechselt sie. Zahlen und Balken ändern sich bei
+  allen sofort. *„N Personen haben abgestimmt“* zeigt, wer was gewählt hat (Stimmen sind nicht geheim). Wer die Umfrage erstellt hat
+  und Gruppen-Admins können sie *beenden*, *wieder öffnen* und löschen. In Chatliste, Push und Suche erscheint sie als „📊 Frage“.
+- **Sprachnachrichten:** eigener Player mit Wellenform. Tippen oder Wischen über die Wellenform spult, der Knopf rechts schaltet das
+  Tempo 1× → 1,5× → 2× (gilt für alle Sprachnachrichten und wird gemerkt). Es läuft immer nur eine; direkt folgende Sprachnachrichten
+  spielen automatisch weiter. Die Wellenform und die Dauer misst die App schon beim Aufnehmen (die Aufnahmeleiste zeigt den Pegel live)
+  und speichert sie mit der Nachricht. Zum Anzeigen wird deshalb nichts heruntergeladen, erst beim Abspielen. Ältere Sprachnachrichten
+  zeigen ein gleichmäßiges Ersatzmuster.
+- **Geteilte Medien:** Bild-Symbol im Chat-Kopf oder ⓘ → *Medien, Links und Sprachnachrichten*. Reiter *Fotos* (nach Monaten, auch alle
+  Fotos aus Nachrichten mit mehreren Fotos; Antippen öffnet das Vollbild, wischen oder Pfeiltasten blättern, nach unten wischen schließt,
+  *Im Chat zeigen*, *Weiterleiten*), *Links* (alle Links aus Nachrichten, mit Titel aus der Link-Vorschau) und *Sprachnachrichten*.
+  Geladen wird seitenweise, Bilder erst wenn sie sichtbar werden. `media.js` wird erst beim ersten Öffnen geladen.
+- **Wischen zum Antworten:** Auf Handy und iPad eine Nachricht nach rechts ziehen, bis der Pfeil kräftig wird, dann loslassen.
+  Am linken Bildschirmrand bleibt die Zurück-Geste von iOS frei.
+- **Weiterleiten:** Nachricht antippen → Pfeil-Symbol. Bis zu 5 Chats auf einmal, mit Suche. Die Nachricht erscheint dort als neue
+  Nachricht mit „Weitergeleitet“. Fotos und Sprachnachrichten werden dafür im Speicher in den Ordner des Ziel-Chats kopiert (die
+  Speicher-Regeln erlauben Zugriff nur pro Chat); das belegt zusätzlichen Platz. Umfragen lassen sich nicht weiterleiten.
+- **@-Erwähnungen (Gruppen):** `@` tippen zeigt die Mitglieder, Antippen (oder Enter/Tab) fügt den Namen ein. Erwähnte Namen sind
+  hervorgehoben, Antippen öffnet das Profil. Nachrichten, die dich erwähnen, haben einen farbigen Rand, und in der Chatliste steht ein
+  **@** neben der Zahl ungelesener Nachrichten. Push-Nachrichten lauten dann „bob hat dich in Klasse 8b erwähnt“.
+- **Gesperrte Konten** können nicht abstimmen, keine Umfrage erstellen und nichts weiterleiten (die Datenbank prüft das, siehe
+  `block_banned_writes`).
+
+**Einrichtung:** `migration-11.sql` einmal im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen, braucht `migration-7.sql`).
+Sie legt die Tabellen `polls` und `poll_votes` (nur über die Funktionen `create_poll`, `vote_poll`, `close_poll`, `delete_poll`
+beschreibbar), die Spalten `messages.media_duration`, `messages.waveform` und `messages.forwarded` und einen Index für die Medien an.
+Ohne die Migration läuft die App weiter: Umfragen melden „noch nicht eingerichtet“, Sprachnachrichten werden ohne Wellenform gesendet,
+Weiterleiten funktioniert ohne Etikett. Für den Erwähnungs-Push die Function neu ausliefern:
+`supabase functions deploy send-push --no-verify-jwt` (ohne das kommt weiter der normale Push).
+
+Tests: `tests/sql/run.sh` (enthält `tests/sql/50-umfragen-tests.sql`) und `node tests/smoke/extras.mjs [--shots <ordner>]`.
+
+**Nur auf einem echten Gerät prüfbar:** Wischen mit dem Finger und die iOS-Zurück-Geste daneben, Vibration beim Wischen (iPhone
+vibriert im Browser nicht, Android schon), Aufnahme mit dem echten Mikrofon auf iPhone/iPad (Pegel und Wellenform), Abspieltempo und
+Sperrbildschirm-Steuerung in Safari, die Tastatur zusammen mit der @-Vorschlagsliste, Push-Nachricht bei Erwähnung.
 
 ## Aussehen
 

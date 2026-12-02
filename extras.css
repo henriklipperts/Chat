@@ -136,3 +136,33 @@
 .box .mg-entry{margin:0 0 6px;background:var(--card2)}
 .box .mg-entry > .ico{color:var(--accent-ink)}
 .box .mg-entry > .i-chev{color:var(--mut)}
+
+/* ---------- Weitergeleitet ---------- */
+.m .fwd{display:flex;align-items:center;gap:4px;font-size:12px;font-style:italic;color:var(--mut);margin:1px 0 2px}
+.m .fwd .ico{width:14px;height:14px}
+.m.me .fwd{color:var(--on-accent);opacity:.85}
+.bub:has(> .pics) > .fwd,.bub:has(> img.pic) > .fwd{padding:2px 8px 0}
+.box .fw-prev{margin:0 0 12px;padding:10px 12px;border-left:3px solid var(--accent-ink);border-radius:4px 12px 12px 4px;background:rgba(var(--accent-rgb)/.08);font-size:14px;color:var(--mut);white-space:pre-wrap;overflow-wrap:anywhere;max-height:84px;overflow:hidden}
+.fw-list{max-height:min(46vh,420px);overflow-y:auto;margin:0 -6px 14px;padding:0 6px}
+.fw-row{cursor:pointer}
+.fw-row input{width:22px;height:22px;margin:0 6px 0 0;accent-color:var(--accent);flex:none}
+.fw-row .stat{display:block;font-size:13px;color:var(--mut)}
+
+/* ---------- @-Erwähnungen ---------- */
+.m .mention{font-weight:600;color:var(--accent-ink);border-radius:4px;cursor:pointer}
+.m .mention.me{background:rgba(var(--accent-rgb)/.16);padding:0 3px;margin:0 -1px}
+.m.me .mention{color:var(--on-accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.m.ment .bub{box-shadow:inset 3px 0 0 var(--accent-ink),var(--shadow-s)}
+.badge.at{min-width:22px;margin-right:4px;font-weight:800}
+.mlist{position:fixed;z-index:30;max-height:min(260px,40vh);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);padding:6px;box-shadow:var(--shadow-m);animation:pop .14s ease}
+.mlist button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:4px 10px;border-radius:10px;font-size:16px;text-align:left;color:var(--ink)}
+.mlist button.on,.mlist button:hover{background:var(--card2)}
+.mlist button span{font-weight:600}
+
+/* ---------- Wischen zum Antworten ---------- */
+#msgs .m{touch-action:pan-y}
+.m.swiping .acts{display:none!important}
+.swipe-hint{position:absolute;left:-2px;top:50%;width:34px;height:34px;margin-top:-17px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--card2);color:var(--mut);opacity:0;pointer-events:none;transition:background .12s,color .12s}
+.swipe-hint .ico{width:18px;height:18px}
+.swipe-hint.on{background:var(--accent);color:var(--on-accent)}
+.m.me .swipe-hint{left:auto;right:calc(100% + 4px)}
