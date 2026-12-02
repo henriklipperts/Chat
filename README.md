@@ -64,4 +64,5 @@ Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abge
 ## Hinweise
 - Bilder werden vor dem Hochladen verkleinert (max. 1600 px), Sprachnachrichten dauern höchstens 2 Minuten.
 - Der Speicher im kostenlosen Supabase-Plan ist 1 GB.
+- Reaktionen: Nachricht antippen → ☺ → Schnellleiste oder ＋ für alle Emojis (Suche z. B. „herz“). Wer womit reagiert hat, zeigt langes Drücken auf den Chip (Touch), Rechtsklick oder Klick auf die Zahl (Maus). Die Emoji-Liste steht in `emoji.js`.
 - Einladungslink: Gruppe öffnen → ⓘ → *Link erzeugen und kopieren* (nur für Admins).

@@ -1,13 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
+import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-
-const EMOJIS = ['😀','😂','😍','😎','🥹','😭','🤔','😴','🙌','👍','👎','🙏','🔥','❤️','🎉','✨','💯','👀'];
-const REACT = ['👍','❤️','😂','😮','😢','🔥'];
 
 const S = {
   sb: null, me: null, profile: null,
@@ -277,6 +275,7 @@ $('#q').addEventListener('input', e => { S.filter = e.target.value.trim(); rende
 /* ---------- Raum öffnen ---------- */
 async function openRoom(id) {
   const r = S.rooms.get(id); if (!r) return;
+  closePops();
   S.active = id; S.replyTo = null; S.editing = null; S.pins = [];
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
@@ -289,7 +288,7 @@ async function openRoom(id) {
   const { data } = await S.sb.from('messages').select('*, reactions(emoji,user_id)').eq('room_id', id).order('created_at', { ascending: false }).limit(150);
   if (S.active !== id) return;
   S.msgs = (data || []).reverse();
-  await Promise.all([...new Set(S.msgs.map(m => m.user_id))].map(userOf));
+  await Promise.all([...new Set(S.msgs.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]))].map(userOf));
   renderMsgs(true);
   loadPins(id);
   markRead(id);
@@ -367,6 +366,7 @@ function renderMsgs(forceBottom) {
   if (!S.msgs.length) box.append(mk('div', 'day empty-note', 'Noch keine Nachrichten. Sag Hallo.'));
   S.msgs.forEach((m, i) => { const prev = S.msgs[i - 1]; dayBreak(box, m, prev); box.append(msgEl(m, isFirst(m, prev))); });
   if (forceBottom || near) box.scrollTop = box.scrollHeight;
+  if (RX.id) renderRxPop();
 }
 function appendMsg(m, mine) {
   const box = $('#msgs'); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
@@ -417,8 +417,11 @@ function msgEl(m, first) {
   if (Object.keys(rx).length) {
     const row = mk('div', 'rx');
     Object.entries(rx).forEach(([e, ids]) => {
-      const bt = mk('button', ids.includes(S.me.id) ? 'mine' : '', `${e} ${ids.length}`);
-      bt.onclick = ev => { ev.stopPropagation(); toggleReact(m, e); };
+      const bt = mk('button', ids.includes(S.me.id) ? 'mine' : ''); bt.type = 'button';
+      const cnt = mk('span', 'rx-n', String(ids.length));
+      bt.append(mk('span', 'rx-e', e), cnt);
+      bt.title = `${e} ${ids.map(nameOf).join(', ')}`;   // Desktop-Tooltip mit Namen
+      chipEvents(bt, cnt, m, e);
       row.append(bt);
     });
     b.append(row);
@@ -430,7 +433,7 @@ function msgEl(m, first) {
   if (mine) { const chk = mk('span', 'rcpt'); setChk(chk, m); tm.append(chk); }
   b.append(tm); el.append(b);
   const acts = mk('div', 'acts');
-  const bEmo = mk('button', null, '☺'); bEmo.onclick = ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, REACT, e => toggleReact(m, e)); };
+  const bEmo = mk('button', null, '☺'); bEmo.onclick = ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); };
   const bRe = mk('button', null, '↩'); bRe.onclick = ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); };
   acts.append(bEmo, bRe);
   if (canPin(r)) { const bp = mk('button', null, '📌'); bp.onclick = ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }; acts.append(bp); }
@@ -441,14 +444,30 @@ function msgEl(m, first) {
   return el;
 }
 async function toggleReact(m, emoji) {
-  const had = (m.reactions || []).some(x => x.emoji === emoji && x.user_id === S.me.id);
+  if ([...emoji].length > MAX_EMOJI_LEN) return toast('Dieses Emoji ist zu lang.');
+  const mine = x => x.emoji === emoji && x.user_id === S.me.id;
+  const had = (m.reactions || []).some(mine);
   m.reactions = m.reactions || [];
-  if (had) m.reactions = m.reactions.filter(x => !(x.emoji === emoji && x.user_id === S.me.id));
-  else m.reactions.push({ emoji, user_id: S.me.id });
+  if (had) m.reactions = m.reactions.filter(x => !mine(x));
+  else { m.reactions.push({ emoji, user_id: S.me.id }); recentAdd(emoji); }
   renderMsgs();
   const q = had ? S.sb.from('reactions').delete().eq('message_id', m.id).eq('user_id', S.me.id).eq('emoji', emoji)
                 : S.sb.from('reactions').insert({ message_id: m.id, user_id: S.me.id, emoji });
-  const { error } = await q; if (error) toast('Reaktion fehlgeschlagen');
+  const { error } = await q;
+  if (error && error.code !== '23505') {   // 23505: gab es schon (anderes Gerät), dann stimmt der Stand
+    toast('Reaktion fehlgeschlagen');
+    m.reactions = m.reactions.filter(x => !mine(x)); if (had) m.reactions.push({ emoji, user_id: S.me.id });
+    renderMsgs();
+  }
+}
+// Reaktionen einzelner Nachrichten neu laden (Rückfall, falls ein Live-Ereignis unvollständig ist)
+async function reloadReactions(ids) {
+  if (!ids.length) return;
+  const { data, error } = await S.sb.from('reactions').select('message_id,emoji,user_id').in('message_id', ids);
+  if (error || !data) return;
+  await Promise.all([...new Set(data.map(r => r.user_id))].map(userOf));
+  ids.forEach(id => { const m = S.msgs.find(x => x.id === id); if (m) m.reactions = data.filter(r => r.message_id === id).map(r => ({ emoji: r.emoji, user_id: r.user_id })); });
+  renderMsgs();
 }
 async function delMsg(m) {
   const { error } = await S.sb.from('messages').delete().eq('id', m.id);
@@ -475,6 +494,10 @@ $('#reply-x').onclick = () => { if (S.editing) { S.editing = null; inp.value = '
 
 /* ---------- Senden ---------- */
 const inp = $('#inp');
+// Auf schmalen Bildschirmen reicht der Platz bei 16 px Schrift nicht für den langen Platzhalter
+const narrowMq = matchMedia('(max-width:430px)');
+const setPlaceholder = () => { inp.placeholder = narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
+setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
 function autosize() { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 140) + 'px'; }
 inp.addEventListener('input', () => { autosize(); sendTyping(); });
 inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth > 760) { e.preventDefault(); send(); } });
@@ -557,18 +580,191 @@ function stopRec(cancel) { if (!rec) return; rec.cancel = cancel; if (rec.mr.sta
 $('#btn-mic').onclick = () => rec ? stopRec(false) : startRec();
 $('#rec-cancel').onclick = () => stopRec(true);
 
-/* ---------- Emoji ---------- */
-function popEmoji(anchor, list, pick) {
-  const p = $('#pop'); p.replaceChildren();
-  list.forEach(e => { const b = mk('button', null, e); b.onclick = ev => { ev.stopPropagation(); p.classList.add('hidden'); pick(e); }; p.append(b); });
-  p.style.gridTemplateColumns = `repeat(${Math.min(6, list.length)},1fr)`;
-  p.classList.remove('hidden');
-  const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
-  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
-  p.style.top = (r.top - h - 8 > 8 ? r.top - h - 8 : r.bottom + 8) + 'px';
+/* ---------- Emoji: Schnellleiste, Picker, Reaktions-Popover ---------- */
+const recentGet = () => { try { const l = JSON.parse(lsGet('emoji_recent', '[]')); return Array.isArray(l) ? l.filter(e => typeof e === 'string') : []; } catch { return []; } };
+function recentAdd(e) { lsSet('emoji_recent', JSON.stringify([e, ...recentGet().filter(x => x !== e)].slice(0, 24))); }
+function vp() { const v = window.visualViewport; return { x: v?.offsetLeft || 0, y: v?.offsetTop || 0, w: v?.width || innerWidth, h: v?.height || innerHeight }; }
+function rectOf(a) { const r = a.getBoundingClientRect ? a.getBoundingClientRect() : a; return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }
+function nameOf(id) { return id === S.me.id ? 'Du' : (S.users.get(id)?.username || '…'); }
+
+const EP = { el: null, open: false, pick: null, rect: null };   // Picker mit allen Emojis
+const RX = { el: null, id: null, tab: '', rect: null, asked: new Set() };   // Popover "Reaktionen"
+function closePops() {
+  $('#pop').classList.add('hidden');
+  EP.open = false; EP.el?.classList.add('hidden');
+  RX.id = null; RX.el?.classList.add('hidden');
 }
-document.addEventListener('click', () => $('#pop').classList.add('hidden'));
-$('#btn-emo').onclick = ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, EMOJIS, e => { inp.value += e; inp.focus(); }); };
+// Tipp daneben schließt. Es gibt bewusst kein Overlay, damit Scrollen und Klicken in der Liste weiter funktionieren.
+document.addEventListener('click', e => { if (!e.target.closest?.('#epick, #rxpop')) closePops(); });
+function replaceOpenPops() { if (EP.open) placePicker(); if (RX.id) placeRx(); }   // z. B. wenn die Tastatur erscheint
+window.visualViewport?.addEventListener('resize', replaceOpenPops);
+window.visualViewport?.addEventListener('scroll', replaceOpenPops);
+addEventListener('resize', replaceOpenPops);
+
+/* Schnellleiste mit "+" */
+function popEmoji(anchor, list, pick, more) {
+  closePops();
+  const p = $('#pop'); p.replaceChildren(); const rect = rectOf(anchor);
+  list.forEach(e => { const b = mk('button', null, e); b.onclick = ev => { ev.stopPropagation(); p.classList.add('hidden'); pick(e); }; p.append(b); });
+  if (more) {
+    const b = mk('button', 'plus', '＋'); b.title = 'Weitere Emojis'; b.setAttribute('aria-label', 'Weitere Emojis');
+    b.onclick = ev => { ev.stopPropagation(); p.classList.add('hidden'); openPicker(rect, pick); };
+    p.append(b);
+  }
+  p.style.gridTemplateColumns = `repeat(${Math.min(7, list.length + (more ? 1 : 0))},1fr)`;
+  p.classList.remove('hidden');
+  const v = vp(), w = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = Math.max(v.x + 8, Math.min(v.x + v.w - w - 8, rect.left)) + 'px';
+  p.style.top = (rect.top - h - 8 > v.y + 8 ? rect.top - h - 8 : rect.bottom + 8) + 'px';
+}
+
+/* Picker mit Suche, Kategorien und "Zuletzt benutzt" */
+function buildPicker() {
+  const el = mk('div', 'epick hidden'); el.id = 'epick'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Emoji auswählen');
+  const search = mk('input', 'esearch'); search.type = 'search'; search.placeholder = 'Emoji suchen, z. B. herz'; search.autocomplete = 'off';
+  search.autocapitalize = 'off'; search.spellcheck = false; search.setAttribute('aria-label', 'Emoji suchen');
+  const tabs = mk('div', 'etabs'), scroll = mk('div', 'escroll');
+  const grid = list => { const g = mk('div', 'egrid'); list.forEach(e => { const b = mk('button', null, e); b.type = 'button'; b.dataset.e = e; g.append(b); }); return g; };
+  const recent = mk('div'), cats = mk('div'), found = mk('div', 'hidden');
+  const sec = (title, list, id) => { const d = mk('div', 'esec'); d.dataset.sec = id; d.append(mk('h5', null, title), grid(list)); return d; };
+  CATS.forEach(c => cats.append(sec(c.name, c.list, c.id)));
+  scroll.append(recent, cats, found);
+  const tabBtn = (icon, title, id) => { const b = mk('button', null, icon); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.dataset.go = id; tabs.append(b); return b; };
+  const recTab = tabBtn('🕘', 'Zuletzt benutzt', 'recent');
+  CATS.forEach(c => tabBtn(c.icon, c.name, c.id));
+  const goto = id => { const t = id === 'recent' ? recent : cats.querySelector(`[data-sec="${id}"]`); if (t) scroll.scrollTop = t.offsetTop; };
+  tabs.onclick = ev => { const b = ev.target.closest('button[data-go]'); if (b) { ev.stopPropagation(); goto(b.dataset.go); } };
+  scroll.onclick = ev => {
+    const b = ev.target.closest('button[data-e]'); if (!b) return;
+    ev.stopPropagation(); const e = b.dataset.e, pick = EP.pick;
+    recentAdd(e); closePops(); pick && pick(e);
+  };
+  const markTab = () => {
+    if (!found.classList.contains('hidden')) return;
+    let cur = recent.childElementCount ? 'recent' : CATS[0].id;
+    if (recent.childElementCount && scroll.scrollTop + 4 < cats.offsetTop) cur = 'recent';
+    else CATS.forEach(c => { if (cats.querySelector(`[data-sec="${c.id}"]`).offsetTop <= scroll.scrollTop + 8) cur = c.id; });
+    tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.go === cur));
+  };
+  scroll.addEventListener('scroll', markTab, { passive: true });
+  let timer = 0;
+  const runSearch = () => {
+    const q = search.value.trim();
+    found.replaceChildren(); found.classList.toggle('hidden', !q); cats.classList.toggle('hidden', !!q); recent.classList.toggle('hidden', !!q);
+    tabs.classList.toggle('dim', !!q);
+    if (q) { const r = searchEmoji(q); found.append(r.length ? grid(r) : mk('p', 'enone', 'Nichts gefunden. Probiere ein anderes Wort oder stöbere in den Kategorien.')); }
+    scroll.scrollTop = 0; markTab();
+  };
+  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(runSearch, 120); });
+  search.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); found.querySelector('button')?.click(); } });
+  el.append(search, tabs, scroll);
+  document.body.append(el);
+  // Beim Öffnen: Suche leeren, "Zuletzt benutzt" auffrischen
+  EP.refresh = () => {
+    clearTimeout(timer); search.value = '';
+    recent.replaceChildren();
+    const rec = recentGet().slice(0, 16);
+    if (rec.length) { const d = mk('div', 'esec'); d.append(mk('h5', null, 'Zuletzt benutzt'), grid(rec)); recent.append(d); }
+    recTab.classList.toggle('hidden', !rec.length);
+    runSearch();
+  };
+  EP.search = search; EP.scroll = scroll;
+  return el;
+}
+function placePicker() {
+  const el = EP.el, v = vp(), r = EP.rect;
+  el.style.height = Math.min(380, v.h - 16) + 'px';
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(v.x + 8, Math.min(v.x + v.w - w - 8, r.left)) + 'px';
+  let top = r.top - h - 8; if (top < v.y + 8) top = r.bottom + 8;
+  el.style.top = Math.max(v.y + 8, Math.min(v.y + v.h - h - 8, top)) + 'px';
+}
+function openPicker(anchor, pick) {
+  closePops();
+  EP.el ||= buildPicker();
+  EP.pick = pick; EP.rect = rectOf(anchor); EP.open = true;
+  EP.refresh();
+  EP.el.classList.remove('hidden'); placePicker();
+  if (matchMedia('(pointer:fine)').matches) EP.search.focus({ preventScroll: true });   // auf Touch-Geräten nicht, sonst springt die Tastatur auf
+}
+function insertEmoji(e) {
+  const s0 = inp.selectionStart ?? inp.value.length, s1 = inp.selectionEnd ?? s0;
+  const v = (inp.value.slice(0, s0) + e + inp.value.slice(s1)).slice(0, inp.maxLength > 0 ? inp.maxLength : undefined);
+  inp.value = v; const c = Math.min(s0 + e.length, v.length); inp.setSelectionRange(c, c); autosize(); inp.focus();
+}
+$('#btn-emo').onclick = ev => { ev.stopPropagation(); openPicker(ev.currentTarget, insertEmoji); };
+
+/* Chips: Klick = eigene Reaktion umschalten. Langes Drücken (Touch), Rechtsklick oder Klick auf die Zahl (Maus) = Wer hat reagiert? */
+let lpFired = false;
+function chipEvents(bt, cnt, m, e) {
+  let timer = 0, sx = 0, sy = 0, ptype = 'mouse';
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  bt.addEventListener('pointerdown', ev => {
+    lpFired = false; stop(); ptype = ev.pointerType || 'mouse';
+    if (ptype === 'mouse') return;
+    sx = ev.clientX; sy = ev.clientY; const rect = rectOf(bt);
+    timer = setTimeout(() => { timer = 0; lpFired = true; openRxPop(m.id, e, rect); }, 400);
+  });
+  bt.addEventListener('pointermove', ev => { if (timer && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 10) stop(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => bt.addEventListener(t, stop));
+  bt.addEventListener('contextmenu', ev => { ev.preventDefault(); stop(); lpFired = true; openRxPop(m.id, e, bt); });
+  bt.addEventListener('click', ev => { ev.stopPropagation(); if (lpFired) { lpFired = false; return; } toggleReact(m, e); });
+  cnt.addEventListener('click', ev => {
+    if (ptype !== 'mouse') return;   // Touch: ein Tipp schaltet um, das Popover kommt über langes Drücken
+    ev.stopPropagation(); openRxPop(m.id, e, bt);
+  });
+}
+
+/* Popover "Reaktionen": Tabs je Emoji, darunter die Namen */
+function buildRx() {
+  const el = mk('div', 'rxpop hidden'); el.id = 'rxpop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Reaktionen');
+  const head = mk('div', 'rxhead'); head.append(mk('b', null, 'Reaktionen'));
+  const x = mk('button', 'icon', '✕'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.onclick = ev => { ev.stopPropagation(); closePops(); };
+  head.append(x);
+  RX.tabs = mk('div', 'rxtabs'); RX.list = mk('div', 'rxlist');
+  el.append(head, RX.tabs, RX.list); document.body.append(el);
+  return el;
+}
+function openRxPop(id, tab, anchor) {
+  closePops();
+  RX.el ||= buildRx();
+  RX.id = id; RX.tab = tab || ''; RX.rect = rectOf(anchor);
+  RX.el.classList.remove('hidden'); renderRxPop();
+}
+function renderRxPop() {
+  const m = S.msgs.find(x => x.id === RX.id);
+  const g = new Map(); (m?.reactions || []).forEach(x => { if (!g.has(x.emoji)) g.set(x.emoji, []); g.get(x.emoji).push(x.user_id); });
+  if (!g.size) return closePops();   // Nachricht oder alle Reaktionen sind weg
+  if (RX.tab && !g.has(RX.tab)) RX.tab = '';
+  RX.tabs.replaceChildren();
+  const tab = (key, label, n) => {
+    const b = mk('button', RX.tab === key ? 'on' : ''); b.type = 'button'; b.append(mk('span', null, label), mk('span', 'n', String(n)));
+    b.onclick = ev => { ev.stopPropagation(); RX.tab = key; renderRxPop(); }; RX.tabs.append(b);
+  };
+  tab('', 'Alle', [...g.values()].reduce((a, l) => a + l.length, 0));
+  g.forEach((ids, e) => tab(e, e, ids.length));
+  const rows = []; g.forEach((ids, e) => { if (!RX.tab || RX.tab === e) ids.forEach(uid => rows.push([e, uid])); });
+  rows.sort((a, b) => ((b[1] === S.me.id) - (a[1] === S.me.id)) || nameOf(a[1]).localeCompare(nameOf(b[1]), 'de'));
+  RX.list.replaceChildren();
+  rows.forEach(([e, uid]) => {
+    const r = mk('div', 'rxrow'); r.append(avatar(S.users.get(uid), 'sm'), mk('span', 'grow', nameOf(uid)));
+    if (!RX.tab) r.append(mk('span', 'rxe', e));
+    RX.list.append(r);
+    if (uid !== S.me.id && !S.users.has(uid) && !RX.asked.has(uid)) { RX.asked.add(uid); userOf(uid).then(() => { if (RX.id) renderRxPop(); }); }
+  });
+  placeRx();
+}
+function placeRx() {
+  const el = RX.el, v = vp(), r = RX.rect;
+  const w = Math.min(320, v.w - 16); el.style.width = w + 'px';
+  el.style.left = Math.max(v.x + 8, Math.min(v.x + v.w - w - 8, r.left)) + 'px';
+  const above = r.top - (v.y + 8) - 8, below = (v.y + v.h - 8) - r.bottom - 8;
+  if (above >= Math.min(300, below)) {   // lieber über dem Chip, wächst nach oben
+    el.style.top = 'auto'; el.style.bottom = (document.documentElement.clientHeight - r.top + 8) + 'px'; el.style.maxHeight = Math.max(120, Math.min(360, above)) + 'px';
+  } else {
+    el.style.bottom = 'auto'; el.style.top = (r.bottom + 8) + 'px'; el.style.maxHeight = Math.max(120, Math.min(360, below)) + 'px';
+  }
+}
 
 /* ---------- Live ---------- */
 let typingCh = null, lastTypingSent = 0;
@@ -609,12 +805,18 @@ function subscribe() {
       const id = p.old.id; if (S.msgs.some(x => x.id === id)) { S.msgs = S.msgs.filter(x => x.id !== id); renderMsgs(); }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, p => {
-      const row = p.new?.message_id ? p.new : p.old; const m = S.msgs.find(x => x.id === row.message_id); if (!m) return;
-      if (row.user_id === S.me.id) return;
+      // DELETE liefert nur den Primärschlüssel (message_id, user_id, emoji). Das reicht; fehlt trotzdem etwas, wird nachgeladen.
+      if (p.eventType !== 'INSERT' && p.eventType !== 'DELETE') return;
+      const row = (p.eventType === 'DELETE' ? p.old : p.new) || {};
+      if (!row.message_id) { if (S.msgs.length) reloadReactions(S.msgs.map(x => x.id)); return; }
+      const m = S.msgs.find(x => x.id === row.message_id); if (!m) return;
+      if (!row.emoji || !row.user_id) return reloadReactions([m.id]);
+      const same = x => x.emoji === row.emoji && x.user_id === row.user_id;
       m.reactions = m.reactions || [];
-      if (p.eventType === 'INSERT') m.reactions.push({ emoji: row.emoji, user_id: row.user_id });
-      else m.reactions = m.reactions.filter(x => !(x.emoji === row.emoji && x.user_id === row.user_id));
+      if (p.eventType === 'INSERT') { if (!m.reactions.some(same)) m.reactions.push({ emoji: row.emoji, user_id: row.user_id }); }
+      else m.reactions = m.reactions.filter(x => !same(x));
       renderMsgs();
+      if (!S.users.has(row.user_id)) userOf(row.user_id).then(() => renderMsgs());
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'room_pins' }, p => {
       const row = p.new?.room_id ? p.new : p.old; if (row.room_id === S.active) loadPins(S.active);
@@ -669,7 +871,7 @@ function openModal(build) {
 }
 function closeModal() { $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); document.querySelector('.lightbox')?.remove(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePops(); document.querySelector('.lightbox')?.remove(); } });
 
 /* Suche im Chat */
 $('#btn-search').onclick = () => openModal(box => {

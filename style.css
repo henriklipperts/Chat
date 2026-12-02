@@ -82,7 +82,8 @@ label input:focus,.box input:focus{border-color:var(--gold)}
 .m .time{font-size:10.5px;color:var(--mut);margin-top:3px;text-align:right}
 .quote{border-left:2px solid var(--gold);background:rgba(201,169,110,.08);padding:3px 8px;border-radius:6px;margin-bottom:5px;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .rx{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
-.rx button{background:var(--bg3);border:1px solid var(--line);border-radius:12px;padding:1px 8px;font-size:13px}
+.rx button{position:relative;display:inline-flex;align-items:center;gap:4px;background:var(--bg3);border:1px solid var(--line);border-radius:12px;padding:1px 8px;font-size:13px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.rx .rx-n{font-size:12px;opacity:.85;padding:0 1px}
 .rx button.mine{border-color:var(--gold);background:rgba(201,169,110,.15)}
 .acts{position:absolute;top:-14px;right:8px;display:none;gap:2px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:2px}
 .m.me .acts{right:auto;left:8px}
@@ -99,7 +100,8 @@ label input:focus,.box input:focus{border-color:var(--gold)}
 
 /* Popups */
 .pop{position:fixed;z-index:30;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:8px;display:grid;grid-template-columns:repeat(6,1fr);gap:2px;box-shadow:0 12px 40px rgba(0,0,0,.4)}
-.pop button{font-size:22px;width:38px;height:38px;border-radius:9px}
+.pop button{font-size:22px;width:40px;height:40px;border-radius:9px}
+.pop button.plus{border:1px dashed var(--gold);color:var(--gold);font-size:20px}
 .pop button:hover{background:var(--bg3)}
 .modal{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px)}
 .box{width:100%;max-width:440px;max-height:88vh;overflow-y:auto;background:var(--bg2);border:1px solid var(--line);border-radius:20px;padding:22px}
@@ -153,4 +155,41 @@ label input:focus,.box input:focus{border-color:var(--gold)}
   .only-mobile{display:inline-flex}
   .m{max-width:90%}
   .acts{display:none!important}.m.sel .acts{display:flex!important}
+}
+
+/* Reaktionen: Picker mit allen Emojis, Popover "Wer hat reagiert?" */
+.epick,.rxpop{position:fixed;z-index:35;display:flex;flex-direction:column;overflow:hidden;background:var(--bg2);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.4);width:min(352px,calc(100vw - 16px))}
+.epick .esearch{display:block;flex:none;margin:8px 8px 4px;width:calc(100% - 16px);min-height:40px;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:8px 12px;font-size:16px;outline:none}
+.epick .esearch:focus{border-color:var(--gold)}
+.etabs{flex:none;display:flex;gap:2px;padding:0 6px 4px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.etabs::-webkit-scrollbar{display:none}
+.etabs.dim{opacity:.35;pointer-events:none}
+.etabs button{flex:none;width:40px;height:40px;font-size:20px;border-radius:10px;opacity:.6}
+.etabs button:hover{background:var(--bg3);opacity:1}
+.etabs button.on{opacity:1;background:var(--bg3);box-shadow:inset 0 -2px 0 var(--gold)}
+.escroll{flex:1;min-height:0;position:relative;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:2px 8px 8px}
+.escroll h5{margin:10px 2px 4px;font-size:11px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
+.egrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}
+.egrid button{height:40px;font-size:24px;border-radius:9px;line-height:1}
+.egrid button:hover{background:var(--bg3)}
+.enone{color:var(--mut);font-size:14px;margin:14px 4px}
+.rxhead{flex:none;display:flex;align-items:center;justify-content:space-between;padding:6px 8px 2px 14px}
+.rxhead b{font-family:var(--serif);font-size:20px;font-weight:600}
+.rxhead .icon{width:40px;height:40px}
+.rxtabs{flex:none;display:flex;gap:6px;padding:4px 10px 8px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.rxtabs::-webkit-scrollbar{display:none}
+.rxtabs button{flex:none;display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:20px;background:var(--bg3);font-size:15px}
+.rxtabs button .n{font-size:13px;color:var(--mut)}
+.rxtabs button.on{border-color:var(--gold);background:rgba(201,169,110,.15)}
+.rxtabs button.on .n{color:var(--gold)}
+.rxlist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 8px}
+.rxrow{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 6px;border-radius:11px}
+.rxrow .rxe{font-size:22px}
+@media(pointer:coarse){
+  .rx{gap:8px 10px;margin-top:9px}
+  .rx button{min-height:32px;padding:0 12px;font-size:15px}
+  .rx .rx-n{font-size:14px}
+  .rx button::after{content:'';position:absolute;inset:-5px -4px}   /* 32 px sichtbar + 4 px Trefferfläche je Seite = 40 px */
+  /* mind. 16 px in Eingabefeldern, sonst zoomt iOS beim Antippen */
+  input,textarea,label input,.box input[type=text],.box input[type=search]{font-size:16px}
 }
