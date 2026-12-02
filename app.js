@@ -4,6 +4,7 @@ import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll } from './polls.js';
 import { initExtras, popMenu } from './extras.js';
+import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -93,8 +94,9 @@ const CTX = {
   mk, ico, iconBtn, toast: t => toast(t), avatar: (u, c) => avatar(u, c), nameOf: id => nameOf(id), openProfile: id => openProfile(id),
   openModal: b => openModal(b), closeModal: () => closeModal(), isBanError: e => isBanError(e), setBanned: on => setBanned(on),
   addIncoming: (m, mine) => addIncoming(m, mine), refreshMsg: id => refreshMsg(id),
+  mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
 };
-initPolls(CTX); initExtras(CTX);
+initPolls(CTX); initExtras(CTX); initVoice(CTX);
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
 function show(id) { for (const x of ['#setup', '#auth', '#app']) $(x).classList.toggle('hidden', x !== id); }
 function hue(u) { return (u && u.color != null) ? u.color : 40; }
@@ -791,9 +793,7 @@ function msgEl(m, first, last) {
     img.onclick = ev => { ev.stopPropagation(); lightbox(img.src); };
     b.append(img);
   } else if (m.media_type === 'audio' && m.media_path) {
-    const au = mk('audio'); au.controls = true; au.preload = 'none';
-    mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
-    au.onclick = ev => ev.stopPropagation(); b.append(au);
+    b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(soundChip(m));
   const poll = isPollText(m) ? pollCard(m) : null;
   if (poll) b.append(poll);
@@ -937,14 +937,17 @@ function addIncoming(m, mine) {
 }
 
 /* ---------- Bilder und Sprache senden ---------- */
-async function sendMedia(kind, blob, ext) {
+// extra: zusätzliche Spalten (Sprachnachricht: Dauer und Wellenform). Fehlen sie in der Datenbank (migration-11.sql
+// noch nicht ausgeführt), wird ohne sie gesendet.
+async function sendMedia(kind, blob, ext, extra = {}) {
   if (!S.active) return;
   const rid = S.active, path = `${rid}/${crypto.randomUUID()}.${ext}`;
   toast('Wird gesendet…');
   const { error: e1 } = await S.sb.storage.from('chat-media').upload(path, blob, { contentType: blob.type || undefined });
   if (e1) return toast('Upload fehlgeschlagen: ' + e1.message);
-  const { data, error } = await S.sb.from('messages').insert({ room_id: rid, user_id: S.me.id, body: '', media_path: path, media_type: kind, reply_to: S.replyTo?.id || null })
-    .select('*, reactions(emoji,user_id)').single();
+  const row = { room_id: rid, user_id: S.me.id, body: '', media_path: path, media_type: kind, reply_to: S.replyTo?.id || null };
+  let { data, error } = await S.sb.from('messages').insert({ ...row, ...extra }).select('*, reactions(emoji,user_id)').single();
+  if (error && Object.keys(extra).length && isMissingColumn(error)) ({ data, error } = await S.sb.from('messages').insert(row).select('*, reactions(emoji,user_id)').single());
   if (error) { S.sb.storage.from('chat-media').remove([path]); if (isBanError(error)) { setBanned(true); return toast('Dein Konto ist gesperrt'); } return toast('Senden fehlgeschlagen: ' + error.message); }
   S.replyTo = null; $('#replybar').classList.add('hidden');
   addIncoming(data, true);
@@ -963,22 +966,27 @@ $('#file-img').onchange = async e => {
 };
 
 let rec = null;
+const isMissingColumn = e => e?.code === 'PGRST204' || e?.code === '42703' || /column .* does not exist|could not find the .* column/i.test(e?.message || '');
 async function startRec() {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('Aufnahme wird hier nicht unterstützt.');
+  const wr = waveRecorder();   // noch im Tipp anlegen (iOS)
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const lw = $('#recbar .grow'); lw.replaceChildren(); lw.classList.add('rec-wave'); lw.setAttribute('aria-label', 'Aufnahme läuft');
+    wr.attach(stream, liveWave(lw));
     const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
     const mr = new MediaRecorder(stream, mt ? { mimeType: mt } : undefined);
     const chunks = []; mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    rec = { mr, stream, chunks, start: Date.now(), cancel: false, room: S.active };
+    rec = { mr, stream, chunks, start: Date.now(), cancel: false, room: S.active, wr };
     mr.onstop = async () => {
       const r = rec; clearInterval(r.timer); r.stream.getTracks().forEach(t => t.stop());
+      const waveform = r.wr.stop(), dur = Math.round((Date.now() - r.start) / 100) / 10;
       $('#recbar').classList.add('hidden'); $('#btn-mic').classList.remove('on'); $('#btn-mic').setAttribute('aria-label', 'Sprachnachricht aufnehmen'); rec = null;
       if (r.cancel || Date.now() - r.start < 800) return;
       const type = mr.mimeType || mt || 'audio/mp4';
       const blob = new Blob(r.chunks, { type });
       if (S.active !== r.room) return toast('Aufnahme verworfen: Chat gewechselt.');
-      await sendMedia('audio', blob, type.includes('mp4') ? 'm4a' : 'webm');
+      await sendMedia('audio', blob, type.includes('mp4') ? 'm4a' : 'webm', { media_duration: Math.min(600, dur), ...(waveform ? { waveform } : {}) });
     };
     mr.start();
     $('#recbar').classList.remove('hidden'); $('#btn-mic').classList.add('on'); $('#btn-mic').setAttribute('aria-label', 'Aufnahme beenden und senden');
@@ -987,7 +995,7 @@ async function startRec() {
       $('#rec-time').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
       if (s >= 120) stopRec(false);
     }, 500);
-  } catch { toast('Kein Zugriff auf das Mikrofon.'); }
+  } catch { wr.stop(); toast('Kein Zugriff auf das Mikrofon.'); }
 }
 function stopRec(cancel) { if (!rec) return; rec.cancel = cancel; if (rec.mr.state !== 'inactive') rec.mr.stop(); }
 $('#btn-mic').onclick = () => rec ? stopRec(false) : startRec();

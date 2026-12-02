@@ -107,7 +107,7 @@ const calls = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0]
 const shot = async (page, name) => { if (SHOTS) { await page.mouse.move(0, 0); await page.waitForTimeout(400); await page.screenshot({ path: join(SHOTS, name + '.png') }); } };
 const openGroup = async page => { await page.locator('.ri', { hasText: 'Klasse 8b' }).click(); await page.waitForSelector('#msgs .m[data-id="19"]'); };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
 
 // 1) Umfragen
 {
@@ -188,6 +188,49 @@ const browser = await chromium.launch();
   await openGroup(page);
   await page.locator('.m[data-id="11"] .popt').first().click(); await page.waitForTimeout(100);
   ok((await calls(page, 'vote_poll')).length === 0 && (await page.locator('#toast').innerText()).includes('gesperrt'), 'Gesperrt: Abstimmen nicht möglich');
+  await ctx.close();
+}
+
+// 2) Sprachnachrichten
+{
+  const { page, ctx } = await newPage(browser, {});
+  await openGroup(page);
+  ok(await page.locator('#msgs audio').count() === 0 && await page.locator('#msgs .vp').count() === 2, 'Sprachnachrichten: eigener Player statt Audio-Leiste');
+  const v1 = page.locator('.m[data-id="13"] .vp');
+  ok(await v1.locator('.vp-wave i').count() === 40 && !(await v1.locator('.vp-wave').getAttribute('class')).includes('est'), 'Player: 40 Balken aus der gespeicherten Wellenform');
+  ok((await v1.locator('.vp-t').innerText()) === '0:14', 'Player: Dauer aus der Datenbank, ohne Download');
+  ok((await page.locator('.m[data-id="18"] .vp-wave').getAttribute('class')).includes('est'), 'Ohne Wellenform: Ersatzmuster');
+  ok(await page.evaluate(() => window.__calls.filter(c => c[0] === 'sign' && /\.m4a$/.test(c[2])).length) >= 1, 'Signierte URL vorab geholt');
+  await v1.locator('.vp-rate').click();
+  ok((await v1.locator('.vp-rate').innerText()) === '1,5×' && (await page.locator('.m[data-id="18"] .vp-rate').innerText()) === '1,5×', 'Tempo 1,5× (für alle Player)');
+  await v1.locator('.vp-rate').click();
+  ok((await v1.locator('.vp-rate').innerText()) === '2×' && await page.evaluate(() => localStorage.getItem('voice_rate')) === '2', 'Tempo 2×, gemerkt');
+  await v1.locator('.vp-play').click();
+  await page.waitForTimeout(250);
+  ok((await v1.getAttribute('class')).includes('playing') && (await v1.locator('.vp-play').getAttribute('aria-label')) === 'Pause', 'Abspielen');
+  ok(!(await page.locator('.m[data-id="13"]').getAttribute('class')).includes('sel'), 'Player-Tipp öffnet nicht das Nachrichtenmenü');
+  await page.locator('.m[data-id="18"] .vp-play').click(); await page.waitForTimeout(150);
+  ok(!(await v1.getAttribute('class')).includes('playing') && (await page.locator('.m[data-id="18"] .vp').getAttribute('class')).includes('playing'), 'Nur eine Sprachnachricht gleichzeitig');
+  await page.locator('.m[data-id="18"] .vp-play').click(); await page.waitForTimeout(100);
+  const w = page.locator('.m[data-id="13"] .vp-wave'); await w.scrollIntoViewIfNeeded(); const bb = await w.boundingBox();
+  await page.mouse.move(bb.x + bb.width * 0.2, bb.y + bb.height / 2); await page.mouse.down();
+  await page.mouse.move(bb.x + bb.width * 0.6, bb.y + bb.height / 2, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(200);
+  const on = await page.locator('.m[data-id="13"] .vp-wave i.on').count();
+  if (process.env.DBG) console.log(await page.locator('.m[data-id="13"] .vp-wave').getAttribute('aria-valuetext'), JSON.stringify(bb));
+  ok(on >= 20 && on <= 28, 'Spulen per Wischen über die Wellenform (' + on + ' von 40)');
+  // Neuzeichnen der Liste stoppt die Wiedergabe nicht
+  await page.locator('.m[data-id="13"] .vp-play').click(); await page.waitForTimeout(100);
+  await page.evaluate(() => { document.querySelector('.m[data-id="10"] .bub').click(); });
+  await page.waitForTimeout(60);
+  ok(await page.locator('.m[data-id="13"] .vp.playing').count() === 1, 'Wiedergabe läuft über ein Neuzeichnen hinweg');
+  await shot(page, 'sprache-ipad-quer-hell');
+  // Aufnahme mit künstlichem Mikrofon: Dauer und Wellenform werden mitgesendet
+  await page.click('#btn-mic'); await page.waitForTimeout(1600);
+  ok(await page.locator('#recbar .rec-wave i').count() > 10, 'Aufnahme: Live-Pegel');
+  await page.click('#btn-mic'); await page.waitForTimeout(500);
+  const ins = await page.evaluate(() => window.__MOCK.db.messages.filter(m => m.media_type === 'audio').at(-1));
+  ok(ins && ins.media_duration >= 1 && ins.media_duration < 3 && Array.isArray(ins.waveform) && ins.waveform.length === 48 && ins.waveform.every(x => x >= 0 && x <= 100), 'Aufnahme: Dauer und 48 Wellenform-Werte gespeichert');
+  ok(await page.locator('#msgs .m').last().locator('.vp').count() === 1, 'Neue Sprachnachricht mit Player');
   await ctx.close();
 }
 

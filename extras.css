@@ -52,3 +52,31 @@
 .pn-row .pn-x:disabled{opacity:.3;cursor:default}
 .box .pn-add{width:100%;min-height:44px;margin:2px 0 4px;color:var(--accent-ink)}
 .box .pn-hint{min-height:20px;margin:4px 6px 10px;font-size:14px;color:var(--danger)}
+
+/* ---------- Sprachnachrichten-Player ---------- */
+.vp{display:flex;align-items:center;gap:10px;width:min(280px,66vw);padding:4px 2px 2px 0}
+.vp-play{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent);color:var(--on-accent);transition:transform var(--ease)}
+.vp-play:active{transform:scale(.94)}
+.vp-play .ico{width:18px;height:18px;stroke-width:0}
+.vp-play .i-play{margin-left:3px}
+.m.me .vp-play{background:var(--on-accent);color:var(--accent)}
+.vp-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.vp-wave{position:relative;display:flex;align-items:center;gap:2px;height:30px;cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none;outline-offset:3px}
+.vp-wave i{flex:1;min-width:2px;max-width:4px;min-height:3px;border-radius:2px;background:var(--line2);transition:background .12s}
+.vp-wave i.on{background:var(--accent-ink)}
+.vp-wave.est i{opacity:.75}
+.m.me .vp-wave i{background:rgba(var(--on-accent-rgb)/.38)}
+.m.me .vp-wave i.on{background:var(--on-accent)}
+.vp.scrub .vp-wave i{transition:none}
+.vp-meta{display:flex;align-items:center;justify-content:space-between;font-size:12px;line-height:1;color:var(--mut);font-variant-numeric:tabular-nums}
+.m.me .vp-meta{color:var(--on-accent)}
+.vp-rate{min-width:44px;min-height:28px;margin:-6px -4px -6px 0;padding:0 8px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card2);color:var(--ink)}
+.m.me .vp-rate{background:rgba(var(--on-accent-rgb)/.2);color:var(--on-accent)}
+.vp.playing .vp-rate{background:rgba(var(--accent-rgb)/.16);color:var(--accent-ink)}
+.m.me .vp.playing .vp-rate{background:var(--on-accent);color:var(--accent)}
+.vp-rate{position:relative}
+.vp-rate::after{content:"";position:absolute;inset:-8px -2px}
+.bub:has(> .vp){padding-top:5px}
+/* Live-Pegel beim Aufnehmen */
+.recbar .rec-wave{display:flex;align-items:center;gap:2px;height:28px;overflow:hidden}
+.recbar .rec-wave i{flex:1;max-width:4px;min-width:2px;border-radius:2px;background:var(--danger);height:6%;transition:height .06s linear}
