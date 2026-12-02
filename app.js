@@ -2,6 +2,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
+import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll } from './polls.js';
+import { initExtras, popMenu } from './extras.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -61,6 +63,11 @@ const ICONS = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   pads: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+  poll: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  forward: '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/>',
   sound: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
   play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor"/>',
   star: '<polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/>',
@@ -80,6 +87,14 @@ document.querySelectorAll('[data-ico]').forEach(b => b.dataset.ico.split(' ').fo
 document.querySelectorAll('[data-tico]').forEach(b => b.prepend(ico(b.dataset.tico)));   // Tab-Leiste: Symbol über der Beschriftung
 
 /* ---------- Hilfen ---------- */
+// Kontext für polls.js und extras.js (Getter, weil S.sb erst nach dem Start existiert)
+const CTX = {
+  get sb() { return S.sb; }, me: () => S.me, rooms: () => S.rooms, users: () => S.users, banned: () => S.banned, active: () => S.active,
+  mk, ico, iconBtn, toast: t => toast(t), avatar: (u, c) => avatar(u, c), nameOf: id => nameOf(id), openProfile: id => openProfile(id),
+  openModal: b => openModal(b), closeModal: () => closeModal(), isBanError: e => isBanError(e), setBanned: on => setBanned(on),
+  addIncoming: (m, mine) => addIncoming(m, mine), refreshMsg: id => refreshMsg(id),
+};
+initPolls(CTX); initExtras(CTX);
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
 function show(id) { for (const x of ['#setup', '#auth', '#app']) $(x).classList.toggle('hidden', x !== id); }
 function hue(u) { return (u && u.color != null) ? u.color : 40; }
@@ -621,6 +636,8 @@ async function openRoom(id) {
   await Promise.all([...new Set(S.msgs.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]))].map(userOf));
   const sids = S.msgs.filter(m => m.sound_id).map(m => m.sound_id);
   if (sids.length) await loadSoundInfos(sids).catch(() => {});
+  if (r.kind === 'group') await loadRoomPolls(id).catch(() => {});
+  if (S.active !== id) return;
   renderMsgs(true);
   loadPins(id);
   markRead(id);
@@ -634,6 +651,7 @@ function renderHeader() {
   const av = roomAvatar(r); av.id = 'ch-av'; makeClk(av, open);
   $('#ch-av').replaceWith(av);
   const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
+  const at = r.kind === 'group' ? 'Foto oder Umfrage senden' : 'Foto senden'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
   updateSub();
 }
 function updateSub() {
@@ -732,6 +750,14 @@ function appendMsg(m, mine) {
   if (prev && !first) box.querySelector(`.m[data-id="${prev.id}"]`)?.replaceWith(msgEl(prev, isFirst(prev, S.msgs[S.msgs.length - 3]), false));
   if (mine || near) box.scrollTop = box.scrollHeight;
 }
+// Eine Nachricht neu zeichnen (z. B. neue Stimmen einer Umfrage), ohne die ganze Liste
+function refreshMsg(id) {
+  const i = S.msgs.findIndex(x => x.id === id); if (i < 0) return;
+  const el = document.querySelector(`#msgs .m[data-id="${id}"]`); if (!el) return;
+  const m = S.msgs[i], n = msgEl(m, isFirst(m, S.msgs[i - 1]), isLast(m, S.msgs[i + 1]));
+  if (el.classList.contains('sel')) n.classList.add('sel');
+  el.replaceWith(n);
+}
 function readersOf(m) {
   const r = S.rooms.get(S.active); const rd = S.reads.get(S.active); if (!r || !rd) return [];
   return r.members.filter(id => id !== S.me.id && rd.get(id) && new Date(rd.get(id)) >= new Date(m.created_at));
@@ -769,7 +795,9 @@ function msgEl(m, first, last) {
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
   } else if (m.media_type === 'sound') b.append(soundChip(m));
-  if (m.body && m.media_type !== 'sound') {
+  const poll = isPollText(m) ? pollCard(m) : null;
+  if (poll) b.append(poll);
+  else if (m.body && m.media_type !== 'sound') {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
     if (sys) body.textContent = m.body; else body.append(richText(m.body));
     b.append(body);
@@ -804,8 +832,11 @@ function msgEl(m, first, last) {
   acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
   acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
   if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => p.message_id === m.id) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-  if (mine && m.body && !m.media_type) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+  if (mine && m.body && !m.media_type && !poll) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
   if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); delMsg(m); }));
+  else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
+    ev.stopPropagation(); if (await deletePoll(m)) { S.msgs = S.msgs.filter(x => x.id !== m.id); renderMsgs(); refreshPreview(S.active); }
+  }));
   col.prepend(acts, b);   // Aktionsleiste liegt über der Blase
   const rxRow = col.querySelector('.rx'); if (rxRow) col.append(rxRow);   // Reaktionen unter der Blase
   el.append(col);
@@ -918,7 +949,13 @@ async function sendMedia(kind, blob, ext) {
   S.replyTo = null; $('#replybar').classList.add('hidden');
   addIncoming(data, true);
 }
-$('#btn-attach').onclick = () => $('#file-img').click();
+// In Gruppen öffnet der Knopf ein kleines Menü: Foto oder Umfrage. Im Privatchat direkt die Fotoauswahl.
+$('#btn-attach').onclick = ev => {
+  const r = S.rooms.get(S.active);
+  if (r?.kind !== 'group') return $('#file-img').click();
+  ev.stopPropagation();
+  popMenu(ev.currentTarget, [['camera', 'Foto', () => $('#file-img').click()], ['poll', 'Umfrage', () => openCreatePoll(r.id)]]);
+};
 $('#file-img').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try { const blob = await compress(f, 1600, .82, false); await sendMedia('image', blob, 'jpg'); }

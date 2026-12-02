@@ -22,6 +22,11 @@ class Q {
   ilike(k, p) { const re = new RegExp('^' + p.replace(/\\(.)/g, '$1').replace(/[.*+?^${}()|[\]]/g, '\\$&').replace(/%/g, '.*') + '$', 'i'); this.f.push(r => re.test(r[k] || '')); return this; }
   order(k, o = {}) { this.ord = [k, o.ascending !== false]; return this; }
   limit(n) { this.lim = n; return this; }
+  range(a, b) { this.from0 = a; this.lim = b - a + 1; return this; }
+  not(k, op, v) { this.f.push(r => !(op === 'is' && v === null ? r[k] == null : r[k] === v)); return this; }
+  // nur „spalte.ilike.muster,…“ (geteilte Medien: Links)
+  or(expr) { const parts = expr.split(',').map(x => x.split('.ilike.')).map(([k, p]) => [k, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i')]);
+    this.f.push(r => parts.some(([k, re]) => re.test(r[k] || ''))); return this; }
   single() { this.one = 'single'; return this; }
   maybeSingle() { this.one = 'maybe'; return this; }
   insert(row) { this.op = 'insert'; this.row = row; return this; }
@@ -42,13 +47,14 @@ class Q {
     if (this.head) return { data: null, count: out.length, error: null };
     out = clone(out);
     if (this.ord) { const [k, asc] = this.ord; out.sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * (asc ? 1 : -1)); }
-    if (this.lim != null) out = out.slice(0, this.lim);
+    if (this.lim != null) out = out.slice(this.from0 || 0, (this.from0 || 0) + this.lim);
     const byId = (t, id) => clone((db[t] || []).find(x => x.id === id) || null);
     out.forEach(r => {
       if (this.sel.includes('rooms(')) r.rooms = byId('rooms', r.room_id);
       if (this.sel.includes('profiles(')) r.profiles = byId('profiles', r.user_id);
       if (this.sel.includes('messages(')) r.messages = byId('messages', r.message_id);
       if (this.t === 'messages' && this.sel.includes('reactions(') && r.media_type === 'sound' && !r.reactions) r.reactions = [];
+      if (this.sel.includes('poll_votes(')) r.poll_votes = (db.poll_votes || []).filter(x => x.poll_id === r.id).map(x => ({ user_id: x.user_id, option_idx: x.option_idx }));
       if (this.sel.includes('reactions(')) r.reactions = (db.reactions || []).filter(x => x.message_id === r.id).map(x => ({ emoji: x.emoji, user_id: x.user_id }));
     });
     if (this.one) return { data: out[0] || null, error: null };
@@ -81,6 +87,7 @@ export function createClient() {
         createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s); return { data: ps.map(p => ({ path: p, signedUrl: WAV_URL, error: null })), error: null }; },
         createSignedUrl: async (p, s) => { log('sign', b, p, s); if (b === 'sounds') return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`) }, error: null }; },
         upload: async (p, blob, o) => { log('upload', b, p, blob?.size, o?.contentType); (M().uploads ||= []).push({ bucket: b, path: p, size: blob?.size, type: o?.contentType }); return { error: null }; },
+        copy: async (from, to) => { log('copy', b, from, to); (M().copies ||= []).push({ bucket: b, from, to }); return { data: { path: to }, error: null }; },
         remove: async paths => { log('remove', b, paths); return { data: [], error: null }; },
       }),
     },

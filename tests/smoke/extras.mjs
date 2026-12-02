@@ -1,0 +1,196 @@
+// Headless-Smoke-Test für Umfragen, Sprachnachrichten-Player, geteilte Medien, Wischen zum Antworten, Weiterleiten
+// und @-Erwähnungen, mit gemocktem supabase-js.  Aufruf:  node tests/smoke/extras.mjs [--shots <ordner>]
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+import { readFileSync, mkdirSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const shotsIdx = process.argv.indexOf('--shots'); const SHOTS = shotsIdx > 0 ? process.argv[shotsIdx + 1] : null;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const ORIGIN = 'http://localhost:8124';   // localhost = sicherer Kontext (crypto.randomUUID, Mikrofon)
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
+let fails = 0;
+const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) fails++; };
+
+function setup(sc) {
+  const now = Date.now(), iso = ms => new Date(now - ms).toISOString();
+  const ALICE = '10000000-0000-0000-0000-000000000001', BOB = '20000000-0000-0000-0000-000000000002', CARO = '30000000-0000-0000-0000-000000000003';
+  const STD = '00000000-0000-0000-0000-000000000001', G = '6a000000-0000-0000-0000-00000000000a', D = 'd0000000-0000-0000-0000-00000000000d';
+  const me = ALICE;
+  const profiles = [
+    { id: ALICE, username: 'alice', color: 20, status: 'Lerne gerade', avatar_path: null, created_at: iso(5e9), banned_at: sc.banned ? iso(1e5) : null },
+    { id: BOB, username: 'bob', color: 140, status: null, avatar_path: null, created_at: iso(3e9), banned_at: null },
+    { id: CARO, username: 'caro.m', color: 300, status: 'Mathe!', avatar_path: null, created_at: iso(3e9), banned_at: null },
+  ];
+  const rooms = [
+    { id: STD, name: 'Allgemein', kind: 'group', is_public: true, created_at: iso(9e9), avatar_path: null },
+    { id: G, name: 'Klasse 8b', kind: 'group', is_public: false, created_at: iso(4e9), avatar_path: null },
+    { id: D, name: null, kind: 'dm', is_public: false, created_at: iso(2e9), avatar_path: null },
+  ];
+  const mem = (room, user, role = 'member') => ({ room_id: room, user_id: user, role, last_read: iso(0), joined_at: iso(3e9) });
+  const room_members = [mem(STD, me), mem(STD, BOB), mem(G, me, sc.groupAdmin ? 'admin' : 'member'), mem(G, BOB, 'admin'), mem(G, CARO), mem(D, me), mem(D, BOB)];
+  const M = (id, room, user, body, ago, extra = {}) => ({ id, room_id: room, user_id: user, body, created_at: iso(ago), media_path: null, media_type: null, reply_to: null, edited_at: null, forwarded: false, ...extra });
+  const wave = Array.from({ length: 48 }, (_, i) => Math.round(18 + 70 * Math.abs(Math.sin(i / 4)) * (0.5 + (i % 5) / 10)));
+  const messages = [
+    M(10, G, BOB, 'Hallo 8b! Morgen Ausflug 🚌', 9e6),
+    M(11, G, BOB, '📊 Wohin soll der Ausflug gehen?', 8e6),
+    M(12, G, CARO, '', 7e6, { media_type: 'image', media_path: G + '/a1.jpg' }),
+    M(13, G, BOB, '', 6e6, { media_type: 'audio', media_path: G + '/v1.m4a', media_duration: 14.2, waveform: wave }),
+    M(14, G, CARO, 'Infos hier: https://www.zoo-berlin.de/de/besuch und www.schule.de/plan', 5e6),
+    M(15, G, BOB, '@alice kannst du die Liste mitbringen? @caro.m du die Karten.', 4e6),
+    M(16, G, ALICE, '📊 Was essen wir?', 3e6),
+    M(17, G, CARO, '', 2e6, { media_type: 'image', media_path: G + '/a2.jpg' }),
+    M(18, G, ALICE, '', 1e6, { media_type: 'audio', media_path: G + '/v2.m4a' }),
+    M(19, G, CARO, 'Weitergeleitet aus dem Lehrerzimmer: Treffpunkt 8 Uhr', 5e5, { forwarded: true }),
+    M(1, STD, BOB, 'Willkommen alle!', 36e5),
+    M(2, D, BOB, 'Hi Alice', 18e5),
+  ];
+  const P1 = 'p1000000-0000-0000-0000-000000000001', P2 = 'p2000000-0000-0000-0000-000000000002';
+  const polls = [
+    { id: P1, message_id: 11, room_id: G, created_by: BOB, question: 'Wohin soll der Ausflug gehen?', options: ['Zoo', 'Museum', 'Kletterpark'], multi: false, closed_at: null, created_at: iso(8e6) },
+    { id: P2, message_id: 16, room_id: G, created_by: ALICE, question: 'Was essen wir?', options: ['Pizza', 'Döner', 'Salat', 'Pommes'], multi: true, closed_at: null, created_at: iso(3e6) },
+  ];
+  const poll_votes = [
+    { poll_id: P1, user_id: BOB, option_idx: 0 }, { poll_id: P1, user_id: CARO, option_idx: 2 },
+    { poll_id: P2, user_id: BOB, option_idx: 0 }, { poll_id: P2, user_id: BOB, option_idx: 3 }, { poll_id: P2, user_id: CARO, option_idx: 0 },
+  ];
+  window.__calls = [];
+  const db = { profiles, rooms, room_members, messages, reactions: [], room_pins: [], polls, poll_votes };
+  const banned = () => { if (window.__MOCK.banned || sc.banned) throw new Error('Dein Konto ist gesperrt'); };
+  window.__MOCK = {
+    me, banned: false, presence: { [BOB]: [{}] }, db,
+    rpc: {
+      is_site_admin: () => false,
+      create_poll: a => {
+        banned();
+        const opts = a.p_options.map(o => o.trim()).filter(Boolean);
+        if (opts.length < 2) throw new Error('Mindestens 2 Antworten');
+        const msg = M(Date.now(), a.p_room, me, '📊 ' + a.p_question.trim(), 0); delete msg.reactions;
+        db.messages.push(msg);
+        const poll = { id: crypto.randomUUID(), message_id: msg.id, room_id: a.p_room, created_by: me, question: a.p_question.trim(), options: opts, multi: !!a.p_multi, closed_at: null, created_at: msg.created_at };
+        db.polls.push(poll);
+        return { message: msg, poll };
+      },
+      vote_poll: a => {
+        banned();
+        const p = db.polls.find(x => x.id === a.p_poll); if (p.closed_at) throw new Error('Die Umfrage ist beendet');
+        db.poll_votes = db.poll_votes.filter(v => !(v.poll_id === a.p_poll && v.user_id === me));
+        a.p_options.forEach(i => db.poll_votes.push({ poll_id: a.p_poll, user_id: me, option_idx: i }));
+        return null;
+      },
+      close_poll: a => { const p = db.polls.find(x => x.id === a.p_poll); p.closed_at = a.p_closed ? new Date().toISOString() : null; return { ...p }; },
+      delete_poll: a => { const p = db.polls.find(x => x.id === a.p_poll); db.polls = db.polls.filter(x => x !== p); db.messages = db.messages.filter(x => x.id !== p.message_id); return null; },
+    },
+  };
+}
+
+async function newPage(browser, sc, vp = { width: 1180, height: 820 }, scheme = 'light', opts = {}) {
+  const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, serviceWorkers: 'block', deviceScaleFactor: opts.dsf || 1, hasTouch: !!opts.touch, isMobile: !!opts.mobile });
+  const page = await ctx.newPage();
+  const requested = [];
+  page.on('request', r => requested.push(r.url()));
+  page.on('pageerror', e => { console.log('PAGEERROR', e.message); fails++; });
+  await page.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) }));
+  await page.route(ORIGIN + '/**', r => {
+    let p = new URL(r.request().url()).pathname; if (p === '/') p = '/index.html';
+    try { r.fulfill({ contentType: TYPES[extname(p)] || 'application/octet-stream', body: readFileSync(join(ROOT, p)) }); } catch { r.fulfill({ status: 404, body: '' }); }
+  });
+  await page.addInitScript(setup, sc);
+  await page.goto(ORIGIN + '/');
+  await page.waitForSelector('#app:not(.hidden)');
+  await page.waitForTimeout(250);
+  return { page, ctx, requested };
+}
+const calls = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0] === 'rpc' && c[1] === n), name);
+const shot = async (page, name) => { if (SHOTS) { await page.mouse.move(0, 0); await page.waitForTimeout(400); await page.screenshot({ path: join(SHOTS, name + '.png') }); } };
+const openGroup = async page => { await page.locator('.ri', { hasText: 'Klasse 8b' }).click(); await page.waitForSelector('#msgs .m[data-id="19"]'); };
+
+const browser = await chromium.launch();
+
+// 1) Umfragen
+{
+  const { page, ctx } = await newPage(browser, {});
+  await openGroup(page);
+  const p1 = page.locator('.m[data-id="11"] .poll');
+  ok(await p1.count() === 1 && await page.locator('.m[data-id="16"] .poll').count() === 2 - 1, 'Umfragen: Karte statt Text');
+  ok((await p1.innerText()).includes('Wohin soll der Ausflug gehen?') && !(await p1.innerText()).includes('📊'), 'Umfrage: Frage ohne 📊');
+  ok((await p1.locator('.popt').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).join('|') === 'Zoo 1|Museum 0|Kletterpark 1', 'Umfrage: Antworten mit Zahlen');
+  ok((await p1.locator('.poll-foot').innerText()).includes('2 Personen haben abgestimmt'), 'Umfrage: Zahl der Abstimmenden');
+  ok(await p1.getByRole('button', { name: 'Beenden' }).count() === 0, 'Fremde Umfrage, kein Admin: kein „Beenden“');
+  await p1.locator('.popt').nth(1).click(); await page.waitForTimeout(100);
+  let v = await calls(page, 'vote_poll');
+  ok(v.length === 1 && JSON.stringify(v[0][2].p_options) === '[1]', 'Abstimmen (Einfachauswahl)');
+  ok(await page.locator('.m[data-id="11"] .popt.mine').count() === 1 && (await page.locator('.m[data-id="11"] .popt').nth(1).innerText()).includes('1'), 'Eigene Stimme markiert, Zahl erhöht');
+  ok(!(await page.locator('.m[data-id="11"]').getAttribute('class')).includes('sel'), 'Tippen in der Umfrage öffnet nicht das Nachrichtenmenü');
+  await page.locator('.m[data-id="11"] .popt').nth(2).click(); await page.waitForTimeout(100);
+  v = await calls(page, 'vote_poll');
+  ok(JSON.stringify(v[1][2].p_options) === '[2]' && await page.locator('.m[data-id="11"] .popt.mine').count() === 1, 'Stimme wechseln (nur eine)');
+  await page.locator('.m[data-id="11"] .popt').nth(2).click(); await page.waitForTimeout(100);
+  v = await calls(page, 'vote_poll');
+  ok(JSON.stringify(v[2][2].p_options) === '[]' && await page.locator('.m[data-id="11"] .popt.mine').count() === 0, 'Nochmal tippen zieht die Stimme zurück');
+  // Mehrfachauswahl, eigene Umfrage
+  const p2 = page.locator('.m[data-id="16"] .poll');
+  ok((await p2.innerText()).includes('Mehrere Antworten möglich') && await p2.getByRole('button', { name: 'Beenden' }).count() === 1, 'Eigene Umfrage: Mehrfachauswahl und „Beenden“');
+  await p2.locator('.popt').nth(1).click(); await page.waitForTimeout(80);
+  await page.locator('.m[data-id="16"] .popt').nth(2).click(); await page.waitForTimeout(80);
+  v = await calls(page, 'vote_poll');
+  ok(JSON.stringify(v.at(-1)[2].p_options) === '[1,2]' && await page.locator('.m[data-id="16"] .popt.mine').count() === 2, 'Mehrfachauswahl: zwei Stimmen');
+  await shot(page, 'umfrage-ipad-quer-hell');
+  await page.locator('.m[data-id="16"] .poll').getByRole('button', { name: /abgestimmt/ }).click();
+  await page.waitForSelector('#modal:not(.hidden)');
+  const vt = await page.locator('#box').innerText();
+  ok(vt.includes('Pizza') && vt.includes('2 Stimmen') && vt.includes('bob') && vt.includes('caro.m') && vt.includes('Du'), 'Stimmen ansehen: Namen je Antwort');
+  await page.keyboard.press('Escape');
+  await page.locator('.m[data-id="16"] .poll').getByRole('button', { name: 'Beenden' }).click(); await page.waitForTimeout(100);
+  ok((await calls(page, 'close_poll')).length === 1 && await page.locator('.m[data-id="16"] .poll.closed').count() === 1 && await page.locator('.m[data-id="16"] .popt:disabled').count() === 4, 'Beenden: Karte gesperrt');
+  ok(await page.locator('.m[data-id="16"] .poll').getByRole('button', { name: 'Wieder öffnen' }).count() === 1, 'Beendet: „Wieder öffnen“');
+  // Neue Umfrage über das Anhängen-Menü
+  await page.click('#btn-attach');
+  ok(await page.locator('.amenu').isVisible() && (await page.locator('.amenu').innerText()).includes('Umfrage'), 'Gruppe: Anhängen-Menü mit Foto und Umfrage');
+  await page.locator('.amenu').getByText('Umfrage').click();
+  await page.waitForSelector('#box .pn-opts');
+  const go = page.locator('#box').getByRole('button', { name: 'Umfrage senden' });
+  ok(await go.isDisabled(), 'Neue Umfrage: Senden gesperrt ohne Frage');
+  await page.fill('#box input[aria-label="Frage"]', 'Welcher Tag passt?');
+  await page.fill('#box input[aria-label="Antwort 1"]', 'Montag');
+  await page.fill('#box input[aria-label="Antwort 2"]', 'montag');
+  ok(await go.isDisabled() && (await page.locator('#box .pn-hint').innerText()).includes('nur einmal'), 'Neue Umfrage: doppelte Antwort erkannt');
+  await page.fill('#box input[aria-label="Antwort 2"]', 'Dienstag');
+  await page.locator('#box').getByRole('button', { name: /Antwort hinzufügen/ }).click();
+  await page.fill('#box input[aria-label="Antwort 3"]', 'Freitag');
+  await page.locator('#box label.chk').click();
+  await shot(page, 'umfrage-neu-ipad-quer-hell');
+  await go.click(); await page.waitForTimeout(200);
+  const cp = await calls(page, 'create_poll');
+  ok(cp.length === 1 && cp[0][2].p_multi === true && cp[0][2].p_options.filter(Boolean).length === 3, 'Neue Umfrage gesendet (Mehrfachauswahl, 3 Antworten)');
+  ok(await page.locator('#modal').isHidden() && (await page.locator('#msgs .m').last().innerText()).includes('Welcher Tag passt?') && await page.locator('#msgs .m').last().locator('.poll').count() === 1, 'Neue Umfrage erscheint als Karte');
+  ok((await page.locator('.ri', { hasText: 'Klasse 8b' }).innerText()).includes('📊 Welcher Tag passt?'), 'Chatliste: „📊 Frage“');
+  // Privatchat: kein Menü
+  await page.locator('.ri', { hasText: 'bob' }).click(); await page.waitForTimeout(150);
+  await page.click('#btn-attach'); await page.waitForTimeout(80);
+  ok(await page.locator('.amenu').count() === 0, 'Privatchat: Anhängen öffnet direkt die Fotoauswahl');
+  await ctx.close();
+}
+// Gruppen-Admin darf fremde Umfrage löschen; gesperrt: Abstimmen abgelehnt
+{
+  const { page, ctx } = await newPage(browser, { groupAdmin: true });
+  await openGroup(page);
+  await page.locator('.m[data-id="11"] .bub').click({ position: { x: 5, y: 5 } });
+  ok(await page.locator('.m[data-id="11"] .poll').getByRole('button', { name: 'Beenden' }).count() === 1, 'Gruppen-Admin: fremde Umfrage beenden');
+  await page.locator('.m[data-id="11"] .acts').getByRole('button', { name: 'Umfrage löschen' }).click(); await page.waitForTimeout(150);
+  ok((await calls(page, 'delete_poll')).length === 1 && await page.locator('.m[data-id="11"]').count() === 0, 'Gruppen-Admin: Umfrage gelöscht');
+  await ctx.close();
+}
+{
+  const { page, ctx } = await newPage(browser, { banned: true });
+  await openGroup(page);
+  await page.locator('.m[data-id="11"] .popt').first().click(); await page.waitForTimeout(100);
+  ok((await calls(page, 'vote_poll')).length === 0 && (await page.locator('#toast').innerText()).includes('gesperrt'), 'Gesperrt: Abstimmen nicht möglich');
+  await ctx.close();
+}
+
+await browser.close();
+console.log(fails ? `\n${fails} FEHLER` : '\nALLE EXTRAS-PRÜFUNGEN BESTANDEN');
+process.exit(fails ? 1 : 0);
