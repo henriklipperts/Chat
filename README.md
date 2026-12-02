@@ -9,6 +9,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
 1. **Supabase-Projekt** anlegen. Im **SQL Editor** nacheinander ausführen:
    1. `supabase.sql` (Grundlage)
    2. `migration-2.sql` (Bilder, Sprache, Pins, Einladungslinks, Profil)
+   3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -17,6 +18,48 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
 
 ## Als App installieren (iPad/iPhone)
 In Safari auf Teilen → **Zum Home-Bildschirm**. Dann startet der Chat im Vollbild wie eine App.
+
+## Push-Nachrichten (auch bei geschlossener App)
+
+Echte Web-Push-Nachrichten (VAPID). Am wichtigsten: iPad/iPhone mit der als Home-Bildschirm-App installierten Seite
+(iOS 16.4 oder neuer), außerdem Desktop-Chrome und Android. Ablauf: Neue Nachricht → Datenbank-Trigger →
+Edge Function `send-push` → Push-Dienst von Apple/Google → Gerät.
+
+Einmalig einrichten, in dieser Reihenfolge:
+
+1. **VAPID-Schlüssel erzeugen** (auf einem Rechner mit Node.js):
+   ```
+   npx web-push generate-vapid-keys
+   ```
+   Den **Public Key** in `config.js` bei `VAPID_PUBLIC_KEY` eintragen und committen. Der **Private Key** gehört
+   nur in die Secrets der Edge Function (Schritt 3), niemals ins Repo.
+2. **Webhook-Geheimwort wählen**, z. B. mit `openssl rand -hex 32` (nur Buchstaben und Zahlen). Es sichert die Edge
+   Function ab, sodass nur dein Datenbank-Trigger sie aufrufen kann.
+3. **Edge Function ausliefern** (Supabase CLI, im Repo-Ordner):
+   ```
+   supabase login
+   supabase link --project-ref rikdgmekrzedxjkjosdl
+   supabase secrets set WEBHOOK_SECRET=<Geheimwort aus Schritt 2> \
+                        VAPID_PUBLIC_KEY=<Public Key> \
+                        VAPID_PRIVATE_KEY=<Private Key> \
+                        VAPID_SUBJECT=mailto:deine@mailadresse.de
+   supabase functions deploy send-push --no-verify-jwt
+   ```
+   `--no-verify-jwt` ist nötig, weil der Aufruf vom Datenbank-Trigger kommt und nicht vom Browser; geschützt ist die
+   Function stattdessen durch den Header `x-webhook-secret`. `VAPID_SUBJECT` muss mit `mailto:` oder `https://`
+   beginnen (Apple lehnt sonst ab). `SUPABASE_URL` und `SUPABASE_SERVICE_ROLE_KEY` sind in Edge Functions automatisch da.
+4. **`migration-3.sql` im SQL Editor ausführen. Vorher** in der Datei den Platzhalter `DEIN_WEBHOOK_SECRET` durch das
+   Geheimwort aus Schritt 2 ersetzen (genau der Wert aus `WEBHOOK_SECRET`). Das echte Geheimwort darf **nicht** ins
+   Repo: ersetze es nur im SQL Editor, nicht in der Datei auf GitHub. Kommt die Meldung, dass
+   `supabase_functions.http_request` fehlt, im Dashboard unter *Database → Webhooks* einmal *Enable webhooks* wählen und
+   das Skript erneut ausführen.
+5. **Auf jedem Gerät aktivieren:** Seite öffnen (auf iPad/iPhone zuerst in Safari *Teilen → Zum Home-Bildschirm*, dann die
+   Home-Bildschirm-App starten), anmelden, *Einstellungen → Hinweise bei neuen Nachrichten → An* und die Abfrage
+   bestätigen. Danach kommen Nachrichten auch bei geschlossener App an; ein Tipp auf die Benachrichtigung öffnet den Chat.
+
+Fehlersuche: Im Dashboard unter *Edge Functions → send-push → Logs* stehen Aufrufe und Fehler. `401` heißt, das Geheimwort im
+Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abgelaufene Geräte werden automatisch aus
+`push_subscriptions` entfernt. Beim Abmelden wird das Gerät vom Konto getrennt.
 
 ## Hinweise
 - Bilder werden vor dem Hochladen verkleinert (max. 1600 px), Sprachnachrichten dauern höchstens 2 Minuten.

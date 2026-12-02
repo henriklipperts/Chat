@@ -1,0 +1,119 @@
+// Edge Function send-push
+// Wird vom Datenbank-Trigger "messages_push" bei jeder neuen Nachricht aufgerufen
+// und verschickt Web-Push-Nachrichten an alle anderen Mitglieder des Raums.
+//
+// Deploy:  supabase functions deploy send-push --no-verify-jwt
+// Secrets: WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+// (SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY sind in Edge Functions automatisch vorhanden.)
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET") ?? "";
+const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
+const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
+const VAPID_SUBJECT = Deno.env.get("VAPID_SUBJECT") ?? "";
+
+const sb = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  { auth: { persistSession: false, autoRefreshToken: false } },
+);
+
+let vapidReady = false;
+function initVapid(): boolean {
+  if (vapidReady) return true;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) return false;
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+  return vapidReady = true;
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+// Vergleich ohne frühen Abbruch, damit die Antwortzeit nichts über das Secret verrät.
+function safeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+// Auf 100 Zeichen kürzen, ohne Emojis in der Mitte zu zerschneiden.
+function clip(s: string, max = 100): string {
+  const chars = Array.from(s.replace(/\s+/g, " ").trim());
+  return chars.length <= max ? chars.join("") : chars.slice(0, max - 1).join("") + "…";
+}
+
+interface MessageRecord {
+  id: number;
+  room_id: string;
+  user_id: string;
+  body: string | null;
+  media_type: string | null;
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return json(405, { error: "method not allowed" });
+
+  const secret = req.headers.get("x-webhook-secret") ?? "";
+  if (!WEBHOOK_SECRET || !safeEqual(secret, WEBHOOK_SECRET)) return json(401, { error: "unauthorized" });
+
+  if (!initVapid()) {
+    console.error("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY oder VAPID_SUBJECT fehlt");
+    return json(500, { error: "vapid not configured" });
+  }
+
+  let payload: { type?: string; record?: MessageRecord };
+  try { payload = await req.json(); } catch { return json(400, { error: "invalid json" }); }
+  const m = payload.record;
+  if (payload.type !== "INSERT" || !m?.room_id || !m.user_id) return json(200, { skipped: "not a new message" });
+
+  // Alle Mitglieder außer dem Absender
+  const { data: members, error: eM } = await sb
+    .from("room_members").select("user_id").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  if (eM) { console.error("room_members", eM); return json(500, { error: "db error" }); }
+  const userIds = (members ?? []).map((x) => x.user_id as string);
+  if (!userIds.length) return json(200, { sent: 0 });
+
+  const { data: subs, error: eS } = await sb
+    .from("push_subscriptions").select("endpoint,p256dh,auth").in("user_id", userIds);
+  if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
+  if (!subs?.length) return json(200, { sent: 0 });
+
+  const [{ data: sender }, { data: room }] = await Promise.all([
+    sb.from("profiles").select("username").eq("id", m.user_id).maybeSingle(),
+    sb.from("rooms").select("name,kind").eq("id", m.room_id).maybeSingle(),
+  ]);
+  const who = sender?.username ?? "Neue Nachricht";
+  const title = room?.kind === "group" ? `${who} in ${room.name ?? "Gruppe"}` : who;
+  const body = m.media_type === "image" ? "📷 Foto"
+    : m.media_type === "audio" ? "🎤 Sprachnachricht"
+    : clip(m.body ?? "");
+
+  const message = JSON.stringify({ title, body, tag: m.room_id, url: `#room=${m.room_id}` });
+
+  let sent = 0, removed = 0, failed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification(
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        message,
+        { TTL: 60 * 60 * 24, urgency: "high" },
+      );
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) {
+        // Gerät hat sich abgemeldet oder die Anmeldung ist abgelaufen
+        await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+        removed++;
+      } else {
+        failed++;
+        console.error("push failed", code, (e as Error).message);
+      }
+    }
+  }));
+
+  return json(200, { sent, removed, failed });
+});
