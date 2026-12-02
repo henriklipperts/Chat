@@ -12,6 +12,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
    4. `migration-4.sql` (Gruppenbild und Gruppenname ändern, siehe „Profil und Gruppen bearbeiten“)
    5. `migration-5.sql` (eigenen Namen ändern, siehe „Profil und Gruppen bearbeiten“)
+   6. `migration-6.sql` (Zwischenspeicher für die Link-Vorschau, siehe „Links und Link-Vorschau“)
    7. `migration-7.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
@@ -85,6 +86,24 @@ Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abge
   (`supabase functions deploy send-push --no-verify-jwt`), damit das Gruppenbild auch im Push erscheint. Ohne diesen Schritt
   funktionieren Pushes unverändert weiter.
 
+## Links und Link-Vorschau
+
+- **Anklickbare Links:** In Nachrichten werden `http://`, `https://`, `www.`, Adressen wie `beispiel.de/pfad` und E-Mail-Adressen
+  (`mailto:`) automatisch zu Links, rein im Browser (`links.js`). Der Text wird nie als HTML eingefügt; andere Protokolle
+  (`javascript:`, `data:` …) bleiben normaler Text. Links öffnen in einem neuen Tab bzw. auf iOS in Safari. Ein Tipp auf einen Link öffnet nicht das
+  Nachrichtenmenü. In Zitaten, der Pin-Leiste, Suchtreffern und der Chatliste bleibt der Text ohne Link; beim Bearbeiten steht der Rohtext im Eingabefeld.
+- **Link-Vorschau:** Unter Nachrichten mit Link erscheint eine Karte (Titel, Beschreibung, Bild, Domain) für den ersten Link. Dafür holt die
+  Edge Function `link-preview` die Seite serverseitig (dein Gerät ruft die fremde Seite nur für das Vorschaubild ab). Einrichten:
+  1. `migration-6.sql` im SQL Editor ausführen (Tabelle `link_previews`, Zwischenspeicher; kein Zugriff aus dem Browser).
+  2. Function ausliefern, **ohne** `--no-verify-jwt`, denn nur angemeldete Nutzer dürfen sie aufrufen:
+     ```
+     supabase functions deploy link-preview
+     ```
+     Zusätzliche Secrets sind nicht nötig. Ohne diese Function bleiben Links trotzdem anklickbar, es gibt nur keine Karte.
+  Schutz: nur http/https auf Port 80/443, Auflösung per DNS und Sperre für private, Loopback-, Link-Local- und Metadaten-Adressen (auch bei jeder
+  Weiterleitung, höchstens 3), 5 Sekunden Zeitlimit, höchstens 1 MB, nur HTML wird gelesen. Bilder lädt die Function nicht, sie liefert nur
+  https-Bild-URLs. Ergebnisse werden 7 Tage zwischengespeichert (fehlgeschlagene 1 Stunde). Direkte Links auf Bilddateien bekommen keine Karte,
+  YouTube-Links nutzen oEmbed. Fehlersuche: *Edge Functions → link-preview → Logs*.
 ## Admin-Bereich
 
 Ein Bereich nur für den Betreiber der App (Site-Admin). Er erscheint unter *Einstellungen → Admin → Admin-Bereich*, und zwar nur
