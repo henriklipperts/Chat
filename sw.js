@@ -1,6 +1,6 @@
 // Service Worker: macht die Seite installierbar und lädt schneller. Netz zuerst, Cache als Rückfall.
-const V = 'chat-v8';
-const ASSETS = ['./', './index.html', './style.css', './app.js', './admin.js', './emoji.js', './links.js', './config.js', './manifest.json', './icon-192.png'];
+const V = 'chat-v9';
+const ASSETS = ['./', './index.html', './style.css', './app.js', './admin.js', './emoji.js', './links.js', './sounds.js', './config.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -13,7 +13,7 @@ const S = {
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
   online: new Set(), unread: new Map(), preview: new Map(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
-  siteAdmin: false, banned: false,
+  siteAdmin: false, banned: false, tab: 'chats',
   theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
 };
 
@@ -59,6 +59,13 @@ const ICONS = {
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  pads: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+  sound: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+  play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor"/>',
+  star: '<polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/>',
+  more: '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -70,6 +77,7 @@ function iconBtn(name, title, fn) {
 }
 // Symbole der festen Knöpfe aus index.html (data-ico="name" oder "name1 name2")
 document.querySelectorAll('[data-ico]').forEach(b => b.dataset.ico.split(' ').forEach(n => b.append(ico(n))));
+document.querySelectorAll('[data-tico]').forEach(b => b.prepend(ico(b.dataset.tico)));   // Tab-Leiste: Symbol über der Beschriftung
 
 /* ---------- Hilfen ---------- */
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
@@ -129,8 +137,11 @@ function roomTitle(r) {
   return (S.users.get(o)?.username) || 'Unbekannt';
 }
 function otherOf(r) { return r.kind === 'dm' ? S.users.get(r.members.find(m => m !== S.me.id)) : null; }
-function updateTitle() { const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat'; }
-function previewText(m) { return m.media_type === 'image' ? '📷 Foto' : m.media_type === 'audio' ? '🎤 Sprachnachricht' : (m.body || ''); }
+function updateTitle() {
+  const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat';
+  const tb = $('#tab-badge'); tb.textContent = n > 99 ? '99+' : String(n); tb.classList.toggle('hidden', !n);
+}
+function previewText(m) { return m.media_type === 'image' ? '📷 Foto' : m.media_type === 'audio' ? '🎤 Sprachnachricht' : m.media_type === 'sound' ? '🔊 ' + (m.body || 'Sound') : (m.body || ''); }
 /* ---------- Links im Nachrichtentext ---------- */
 // Baut den Text aus Textknoten und <a>-Elementen (nie als HTML). Nur http, https und mailto werden zu Links.
 function richText(text) {
@@ -228,12 +239,94 @@ async function compress(file, max, q, square) {
 
 /* ---------- Medien-URLs (privater Speicher) ---------- */
 const urlCache = new Map();
-async function mediaUrl(path) {
-  const c = urlCache.get(path); if (c && c.exp > Date.now()) return c.url;
-  const { data, error } = await S.sb.storage.from('chat-media').createSignedUrl(path, 3600);
+async function mediaUrl(path, bucket = 'chat-media') {
+  const k = bucket + ':' + path, c = urlCache.get(k); if (c && c.exp > Date.now()) return c.url;
+  const { data, error } = await S.sb.storage.from(bucket).createSignedUrl(path, 3600);
   if (error || !data) return null;
-  urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 3300e3 });
+  urlCache.set(k, { url: data.signedUrl, exp: Date.now() + 3300e3 });
   return data.signedUrl;
+}
+// Sofort verfügbare (zwischengespeicherte) URL. iOS spielt Ton nur ab, wenn play() direkt im Tipp passiert, also ohne Warten auf das Netz.
+function cachedUrl(path, bucket = 'chat-media') { const c = urlCache.get(bucket + ':' + path); return c && c.exp > Date.now() ? c.url : null; }
+// Viele Sound-URLs auf einmal holen (Soundboard), damit ein Tipp sofort abspielen kann
+async function prefetchSoundUrls(paths) {
+  const need = [...new Set(paths)].filter(p => !cachedUrl(p, 'sounds'));
+  for (let i = 0; i < need.length; i += 100) {
+    const part = need.slice(i, i + 100);
+    const { data } = await S.sb.storage.from('sounds').createSignedUrls(part, 3600);
+    (data || []).forEach(d => { if (d.signedUrl && d.path) urlCache.set('sounds:' + d.path, { url: d.signedUrl, exp: Date.now() + 3300e3 }); });
+  }
+}
+
+/* ---------- Sounds abspielen ---------- */
+// Ein gemeinsamer Player für Soundboard und Sound-Nachrichten: es spielt immer nur ein Sound. Schlüssel = Sound-ID.
+// Elemente mit data-clip="<id>" bekommen beim Abspielen die Klasse .playing und den Fortschritt als --p (0..1).
+const PL = { a: null, key: null, dur: 0, raf: 0 };
+function plPaint(all) {
+  const a = PL.a, d = (a && isFinite(a.duration) && a.duration) || PL.dur;
+  const p = PL.key && a && d ? Math.min(1, a.currentTime / d) : 0;
+  const els = all ? document.querySelectorAll('[data-clip]') : document.querySelectorAll(`[data-clip="${PL.key}"]`);
+  els.forEach(el => { const on = !!PL.key && el.dataset.clip === PL.key; el.classList.toggle('playing', on); el.style.setProperty('--p', on ? p.toFixed(3) : '0'); });
+}
+function plLoop() { cancelAnimationFrame(PL.raf); if (!PL.key) return; plPaint(false); PL.raf = requestAnimationFrame(plLoop); }
+function stopClip() {
+  if (PL.a) PL.a.pause();
+  PL.key = null; cancelAnimationFrame(PL.raf); plPaint(true);
+}
+function playClip(key, url, durMs) {
+  if (!url) return toast('Sound ist gerade nicht erreichbar');
+  if (!PL.a) {
+    PL.a = new Audio(); PL.a.preload = 'auto'; PL.a.setAttribute('playsinline', '');
+    PL.a.addEventListener('ended', stopClip);
+  }
+  if (PL.key === key && !PL.a.paused) return stopClip();
+  PL.a.pause(); PL.key = key; PL.dur = (durMs || 0) / 1000;
+  PL.a.src = url;
+  const pr = PL.a.play();
+  if (pr) pr.catch(err => {
+    if (PL.key !== key || err.name === 'AbortError') return;
+    stopClip();
+    toast(err.name === 'NotAllowedError' ? 'Tippe nochmal zum Abspielen' : 'Dieses Format kann dein Gerät nicht abspielen');
+  });
+  plPaint(true); plLoop();
+}
+const fmtDur = ms => { const s = Math.max(0, Math.round((ms || 0) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+// Sound-Infos für Sound-Nachrichten im Chat (Emoji, Datei, Länge)
+const SND = new Map();   // id → { id, name, emoji, path, duration_ms }
+const sndReq = new Map();
+function soundInfo(id) {
+  if (SND.has(id)) return Promise.resolve(SND.get(id));
+  if (!sndReq.has(id)) sndReq.set(id, S.sb.from('sounds').select('id,name,emoji,path,duration_ms').eq('id', id).maybeSingle()
+    .then(({ data }) => { if (data) SND.set(id, data); sndReq.delete(id); return data || null; }));
+  return sndReq.get(id);
+}
+async function loadSoundInfos(ids) {
+  const need = [...new Set(ids)].filter(id => id && !SND.has(id)); if (!need.length) return;
+  const { data } = await S.sb.from('sounds').select('id,name,emoji,path,duration_ms').in('id', need);
+  (data || []).forEach(x => SND.set(x.id, x));
+  await prefetchSoundUrls((data || []).map(x => x.path));
+}
+function soundChip(m) {
+  const id = m.sound_id, info = id ? SND.get(id) : null;
+  const bt = mk('button', 'sndmsg'); bt.type = 'button';
+  const em = mk('span', 'snd-e', id ? (info?.emoji || '🔊') : '🔇');
+  const tx = mk('span', 'snd-t'), sub = mk('small', null, id ? (info ? fmtDur(info.duration_ms) : 'Sound') : 'Sound wurde gelöscht');
+  tx.append(mk('b', null, m.body || 'Sound'), sub);
+  const pi = mk('span', 'snd-p'); pi.append(ico('play'), ico('stop'));
+  bt.append(em, tx, pi);
+  if (!id) { bt.disabled = true; bt.setAttribute('aria-label', `Sound ${m.body || ''} wurde gelöscht`); return bt; }
+  bt.dataset.clip = id; bt.setAttribute('aria-label', `Sound ${m.body || ''} abspielen`);
+  if (PL.key === id) bt.classList.add('playing');
+  const ready = i => { em.textContent = i.emoji || '🔊'; sub.textContent = fmtDur(i.duration_ms); mediaUrl(i.path, 'sounds'); };
+  if (info) ready(info); else soundInfo(id).then(i => { if (i) ready(i); else { em.textContent = '🔇'; sub.textContent = 'Sound wurde gelöscht'; } });
+  bt.onclick = async ev => {
+    ev.stopPropagation();
+    if (PL.key === id && PL.a && !PL.a.paused) return stopClip();
+    const i = SND.get(id) || await soundInfo(id); if (!i) return toast('Sound wurde gelöscht');
+    playClip(id, cachedUrl(i.path, 'sounds') || await mediaUrl(i.path, 'sounds'), i.duration_ms);
+  };
+  return bt;
 }
 function lightbox(src) {
   if (!src) return;
@@ -344,6 +437,7 @@ async function startApp(user) {
   renderMe();
   setBanned(!!p.banned_at);
   checkSiteAdmin();
+  setTab(lsGet('tab', 'chats'), false);
   await loadRooms();
   subscribe();
   renderRooms();
@@ -424,6 +518,51 @@ async function openAdminArea() {
   } catch (e) { toast('Admin-Bereich konnte nicht geladen werden: ' + (e.message || e)); }
 }
 
+/* ---------- Tabs: Chats / Soundboard ---------- */
+// Das Soundboard (sounds.js) wird erst geladen, wenn es gebraucht wird: Tab öffnen oder Sound-Knopf im Chat.
+let soundsP = null;
+function soundsModule() {
+  soundsP ||= import('./sounds.js').then(mod => {
+    mod.init({
+      sb: S.sb, me: S.me, $, mk, ico, iconBtn, toast, openModal, closeModal, userOf, users: S.users, lsGet, lsSet,
+      openPicker, closePops, isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned,
+      playClip, stopClip, playing: () => (PL.key && PL.a && !PL.a.paused ? PL.key : null), plPaint,
+      mediaUrl, cachedUrl, prefetchSoundUrls, fmtDur, SND, sendSound,
+    });
+    return mod;
+  }).catch(e => { soundsP = null; throw e; });
+  return soundsP;
+}
+// Weitere Tabs: Knopf <button data-tab="x" data-tico="symbol"> in #tabbar, Bereich <section class="tabview" data-view="x"> in #views
+// und hier in TABS eine Funktion, die beim Öffnen des Tabs aufgerufen wird (Modul laden, anzeigen).
+const TABS = {
+  sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
+};
+function setTab(t, save = true) {
+  if (t !== 'chats' && !TABS[t]) t = 'chats';
+  if (t !== S.tab) closePops();
+  S.tab = t;
+  document.body.dataset.tab = t;
+  document.querySelectorAll('#tabbar [data-tab]').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  document.querySelectorAll('#views > .tabview').forEach(v => v.classList.toggle('on', v.dataset.view === t));
+  if (save) lsSet('tab', t);
+  if (TABS[t]) TABS[t]();
+  else if (S.active && !document.hidden) { markRead(S.active); renderRooms(); }
+}
+document.querySelectorAll('#tabbar [data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+// Sound aus dem Soundboard in den offenen Chat senden (Name setzt die Datenbank)
+async function sendSound(snd) {
+  if (!S.active) return false;
+  const { data, error } = await S.sb.from('messages').insert({ room_id: S.active, user_id: S.me.id, body: snd.name, media_type: 'sound', sound_id: snd.id, reply_to: S.replyTo?.id || null })
+    .select('*, reactions(emoji,user_id)').single();
+  if (error) { if (isBanError(error)) { setBanned(true); toast('Dein Konto ist gesperrt'); } else toast('Senden fehlgeschlagen: ' + error.message); return false; }
+  SND.set(snd.id, { id: snd.id, name: snd.name, emoji: snd.emoji, path: snd.path, duration_ms: snd.duration_ms });
+  S.replyTo = null; $('#replybar').classList.add('hidden');
+  addIncoming(data, true);
+  return true;
+}
+$('#btn-snd').onclick = () => { closePops(); soundsModule().then(m => m.openChatPicker()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))); };
+
 /* ---------- Raumliste ---------- */
 function renderRooms() {
   const box = $('#roomlist'); box.replaceChildren();
@@ -467,6 +606,7 @@ $('#q').addEventListener('input', e => { S.filter = e.target.value.trim(); rende
 /* ---------- Raum öffnen ---------- */
 async function openRoom(id) {
   const r = S.rooms.get(id); if (!r) return;
+  if (S.tab !== 'chats') setTab('chats');
   closePops();
   S.active = id; S.replyTo = null; S.editing = null; S.pins = [];
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
@@ -479,6 +619,8 @@ async function openRoom(id) {
   if (S.active !== id) return;
   S.msgs = (data || []).reverse();
   await Promise.all([...new Set(S.msgs.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]))].map(userOf));
+  const sids = S.msgs.filter(m => m.sound_id).map(m => m.sound_id);
+  if (sids.length) await loadSoundInfos(sids).catch(() => {});
   renderMsgs(true);
   loadPins(id);
   markRead(id);
@@ -626,8 +768,8 @@ function msgEl(m, first, last) {
     const au = mk('audio'); au.controls = true; au.preload = 'none';
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
-  }
-  if (m.body) {
+  } else if (m.media_type === 'sound') b.append(soundChip(m));
+  if (m.body && m.media_type !== 'sound') {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
     if (sys) body.textContent = m.body; else body.append(richText(m.body));
     b.append(body);
@@ -1040,12 +1182,12 @@ function subscribe() {
       await userOf(m.user_id);
       m.reactions = [];
       addIncoming(m, false);
-      if (S.active === m.room_id && !document.hidden) markRead(m.room_id);
+      if (S.active === m.room_id && !document.hidden && S.tab === 'chats') markRead(m.room_id);
       else { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); updateTitle(); renderRooms(); beep(); notify(m); }
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, p => {
       const n = p.new; const m = S.msgs.find(x => x.id === n.id); if (!m) return;
-      m.body = n.body; m.edited_at = n.edited_at; renderMsgs();
+      m.body = n.body; m.edited_at = n.edited_at; if ('sound_id' in n) m.sound_id = n.sound_id; renderMsgs();
       if (S.preview.get(n.room_id)?.id === n.id) refreshPreview(n.room_id);
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => {
@@ -1109,7 +1251,7 @@ function subscribe() {
   pr.on('presence', { event: 'sync' }, () => { S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
     .subscribe(async st => { if (st === 'SUBSCRIBED') await pr.track({ at: Date.now() }); });
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.active) { markRead(S.active); renderRooms(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); } });
 }
 
 /* ---------- Modal ---------- */
@@ -1117,7 +1259,7 @@ const INFO = { room: null, draw: null };   // offenes Gruppen-Info (für Live-Up
 const PF = { id: null };   // Person, deren Profil gerade offen ist (für Live-Updates des Namens)
 function openModal(build) {
   INFO.room = null; INFO.draw = null; PF.id = null;
-  const box = $('#box'); box.replaceChildren(); box.scrollTop = 0;
+  const box = $('#box'); box.replaceChildren(); box.className = 'box'; box.scrollTop = 0;
   // Schließen-Knopf, der beim Scrollen oben stehen bleibt (bei hohen Sheets bleibt sonst kein abgedunkelter Rand zum Antippen)
   const bar = mk('div', 'mbar'), x = mk('button', 'icon pfx'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.append(ico('close')); x.onclick = closeModal;
   bar.append(x); box.append(bar);

@@ -11,7 +11,7 @@ const PAGE = 50;
 const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['log', 'Protokoll']];
 const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
-  unban_user: 'Nutzer entsperrt', rename_group: 'Gruppe umbenannt', delete_group: 'Gruppe gelöscht',
+  unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt', delete_group: 'Gruppe gelöscht',
 };
 
 /* ---------- Hilfen ---------- */
@@ -423,6 +423,7 @@ function tabLog(wrap) {
       else if (l.action === 'remove_member') target = `${d.username || '?'} aus „${d.room_name || '?'}“`;
       else if (l.action === 'ban_user') target = `${d.username || '?'}${d.reason ? ' · Grund: ' + d.reason : ''}`;
       else if (l.action === 'unban_user') target = d.username || '?';
+      else if (l.action === 'delete_sound') target = `„${d.name || '?'}“ von ${d.author || '?'}`;
       else if (l.action === 'rename_group') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
       else if (l.action === 'delete_group') target = `„${d.name || '?'}“ · ${num(d.messages)} Nachrichten · ${num(d.members)} Mitglieder · ${num(d.files)} Dateien`;
       li.append(C.mk('div', 'adm-logt', target), C.mk('span', 'stat', 'durch ' + (l.admin_name || 'gelöschtes Konto')));
@@ -579,8 +580,9 @@ function msgEl(G, m, first, last) {
     const au = C.mk('audio'); au.controls = true; au.preload = 'none';
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
-  } else if (m.media_type) b.append(C.mk('div', 'ph', m.media_type === 'image' ? '📷 Bild nicht verfügbar' : '🎤 Audio nicht verfügbar'));
-  if (m.body) b.append(C.mk('div', 'body' + (C.isSysMsg(m.body) ? ' sys' : ''), m.body));
+  } else if (m.media_type === 'sound') b.append(C.mk('div', 'body', '🔊 ' + (m.body || 'Sound')));
+  else if (m.media_type) b.append(C.mk('div', 'ph', m.media_type === 'image' ? '📷 Bild nicht verfügbar' : '🎤 Audio nicht verfügbar'));
+  if (m.body && m.media_type !== 'sound') b.append(C.mk('div', 'body' + (C.isSysMsg(m.body) ? ' sys' : ''), m.body));
   const tm = C.mk('div', 'time');
   if (m.pinned) { const pm = C.mk('span', 'pinmark'); pm.append(C.ico('pin')); tm.append(pm); }
   if (m.edited_at) tm.append(C.mk('span', 'ed', 'bearbeitet'));

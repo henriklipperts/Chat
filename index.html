@@ -55,6 +55,7 @@
 
 <!-- App -->
 <div id="app" class="hidden">
+ <div id="views">
   <aside id="side">
     <div class="side-head">
       <h1 class="side-title">Chats</h1>
@@ -93,12 +94,23 @@
       <footer class="composer" id="composer">
         <button class="icon" id="btn-emo" title="Emoji" aria-label="Emoji" data-ico="smile"></button>
         <button class="icon" id="btn-attach" title="Foto senden" aria-label="Foto senden" data-ico="camera"></button>
+        <button class="icon" id="btn-snd" title="Sound senden" aria-label="Sound aus dem Soundboard senden" data-ico="sound"></button>
         <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…" aria-label="Nachricht"></textarea>
         <button class="icon" id="btn-mic" title="Sprachnachricht" aria-label="Sprachnachricht aufnehmen" data-ico="mic stop"></button>
         <button class="send" id="btn-send" title="Senden" aria-label="Senden" data-ico="send"></button>
       </footer>
     </div>
   </section>
+
+  <!-- Soundboard (Inhalt baut sounds.js beim ersten Öffnen) -->
+  <section id="sb" class="tabview" data-view="sb" aria-label="Soundboard"></section>
+ </div>
+
+  <!-- Tab-Leiste unten: Chats / Soundboard -->
+  <nav id="tabbar" role="tablist" aria-label="Bereiche">
+    <button type="button" role="tab" id="tab-chats" data-tab="chats" data-tico="chat" aria-selected="true"><span>Chats</span><b id="tab-badge" class="hidden"></b></button>
+    <button type="button" role="tab" id="tab-sb" data-tab="sb" data-tico="pads" aria-selected="false"><span>Soundboard</span></button>
+  </nav>
 </div>
 
 <input type="file" id="file-img" accept="image/*" class="hidden">
