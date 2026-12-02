@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
+import { linkSegments, previewUrl } from './links.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -123,6 +124,78 @@ function roomTitle(r) {
 function otherOf(r) { return r.kind === 'dm' ? S.users.get(r.members.find(m => m !== S.me.id)) : null; }
 function updateTitle() { const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat'; }
 function previewText(m) { return m.media_type === 'image' ? '📷 Foto' : m.media_type === 'audio' ? '🎤 Sprachnachricht' : (m.body || ''); }
+/* ---------- Links im Nachrichtentext ---------- */
+// Baut den Text aus Textknoten und <a>-Elementen (nie als HTML). Nur http, https und mailto werden zu Links.
+function richText(text) {
+  const f = document.createDocumentFragment();
+  for (const s of linkSegments(text)) {
+    if (!s.href || !/^(?:https?:|mailto:)/i.test(s.href)) { f.append(document.createTextNode(s.text)); continue; }
+    const a = mk('a', 'lnk', s.text); a.href = s.href; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+    if (s.title) a.title = s.title;
+    f.append(a);
+  }
+  return f;
+}
+
+/* ---------- Link-Vorschau (Edge Function link-preview) ---------- */
+const LP = { done: new Map(), req: new Map(), wait: [], run: 0, off: false };   // done: url → Daten|null, req: url → Promise
+function lpPump() {
+  while (LP.run < 3 && LP.wait.length) {
+    LP.run++;
+    LP.wait.pop()().finally(() => { LP.run--; lpPump(); });   // zuletzt angefragt (= neueste, unten sichtbare Nachricht) zuerst
+  }
+}
+function lpGet(url) {
+  if (LP.off) return Promise.resolve(null);
+  if (!LP.req.has(url)) LP.req.set(url, new Promise(res => {
+    LP.wait.push(async () => {
+      let out = null;
+      try {
+        const { data, error } = await S.sb.functions.invoke('link-preview', { body: { url } });
+        if (error?.context?.status === 404) LP.off = true;   // Function nicht ausgeliefert: für diese Sitzung nicht weiter versuchen
+        if (!error && data?.ok) out = lpClean(data);
+      } catch {}
+      LP.done.set(url, out); res(out);
+    });
+    lpPump();
+  }));
+  return LP.req.get(url);
+}
+// Antwort des Servers nie blind übernehmen: nur Text, Bild und Favicon nur über https
+function lpClean(d) {
+  const str = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : '';
+  const https = v => { try { const u = new URL(v); return u.protocol === 'https:' ? u.href : ''; } catch { return ''; } };
+  const o = { title: str(d.title, 140), description: str(d.description, 220), site: str(d.site_name, 80), image: https(d.image), favicon: https(d.favicon) };
+  return o.title || o.description ? o : null;
+}
+function lpCard(url, d, onLoad) {
+  const a = mk('a', 'lpc'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+  if (d.image) {
+    const im = mk('img', 'lpi'); im.alt = ''; im.loading = 'lazy'; im.referrerPolicy = 'no-referrer';
+    im.onerror = () => im.remove(); if (onLoad) im.onload = onLoad;
+    im.src = d.image; a.append(im);
+  }
+  const t = mk('div', 'lpt');
+  let host = ''; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+  const s = mk('div', 'lps');
+  if (d.favicon) { const fi = mk('img'); fi.alt = ''; fi.referrerPolicy = 'no-referrer'; fi.onerror = () => fi.remove(); fi.src = d.favicon; s.append(fi); }
+  s.append(mk('span', null, d.site && d.site.toLowerCase() !== host ? `${d.site} · ${host}` : host));
+  t.append(s);
+  if (d.title) t.append(mk('div', 'lpn', d.title));
+  if (d.description) t.append(mk('div', 'lpd', d.description));
+  a.append(t);
+  return a;
+}
+// Karte nachträglich in die (inzwischen evtl. neu gezeichnete) Blase setzen
+function lpInsert(m, url, d) {
+  const bub = document.querySelector(`#msgs .m[data-id="${m.id}"] .bub`);
+  if (!bub || bub.querySelector('.lpc')) return;
+  const box = $('#msgs'), near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const down = near ? () => { box.scrollTop = box.scrollHeight; } : null;
+  bub.insertBefore(lpCard(url, d, down), bub.querySelector(':scope > .time'));
+  if (down) down();
+}
+
 // Meldungen von update_group (Gruppe umbenannt, Gruppenbild geändert) sind normale Nachrichten, werden aber dezenter gezeigt
 function isSysMsg(b) { return /^(✏️ hat die Gruppe in „.*“ umbenannt|🖼️ hat das Gruppenbild (geändert|entfernt))$/.test(b || ''); }
 function canPin(r) { return r && (r.kind === 'dm' || r.role === 'admin'); }
@@ -517,7 +590,17 @@ function msgEl(m, first, last) {
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
   }
-  if (m.body) b.append(mk('div', 'body' + (isSysMsg(m.body) ? ' sys' : ''), m.body));
+  if (m.body) {
+    const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
+    if (sys) body.textContent = m.body; else body.append(richText(m.body));
+    b.append(body);
+    const lu = !sys && !m.media_type ? previewUrl(m.body) : null;
+    if (lu) {
+      const hit = LP.done.get(lu);
+      if (hit) b.append(lpCard(lu, hit));
+      else if (hit === undefined) lpGet(lu).then(d => { if (d) lpInsert(m, lu, d); });
+    }
+  }
   const rx = {};
   (m.reactions || []).forEach(x => { (rx[x.emoji] ||= []).push(x.user_id); });
   if (Object.keys(rx).length) {
@@ -547,7 +630,7 @@ function msgEl(m, first, last) {
   col.prepend(acts, b);   // Aktionsleiste liegt über der Blase
   const rxRow = col.querySelector('.rx'); if (rxRow) col.append(rxRow);   // Reaktionen unter der Blase
   el.append(col);
-  el.addEventListener('click', () => { document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.toggle('sel'); });
+  el.addEventListener('click', ev => { if (ev.target.closest('a')) return; document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.toggle('sel'); });
   return el;
 }
 async function toggleReact(m, emoji) {
