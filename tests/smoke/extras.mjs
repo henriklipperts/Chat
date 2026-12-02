@@ -171,7 +171,9 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   // Privatchat: kein Menü
   await page.locator('.ri', { hasText: 'bob' }).click(); await page.waitForTimeout(150);
   await page.click('#btn-attach'); await page.waitForTimeout(80);
-  ok(await page.locator('.amenu').count() === 0, 'Privatchat: Anhängen öffnet direkt die Fotoauswahl');
+  const dmMenu = await page.locator('.amenu').innerText();
+  ok(dmMenu.includes('Foto') && dmMenu.includes('Spiel') && !dmMenu.includes('Umfrage'), 'Privatchat: Anhängen-Menü mit Foto und Spiel, ohne Umfrage');
+  await page.keyboard.press('Escape');
   await ctx.close();
 }
 // Gruppen-Admin darf fremde Umfrage löschen; gesperrt: Abstimmen abgelehnt

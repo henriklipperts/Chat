@@ -69,6 +69,7 @@ const ICONS = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   film: '<rect x="3" y="3" width="18" height="18" rx="3"/><polygon points="10 8.5 15.5 12 10 15.5 10 8.5" fill="currentColor"/>',
   pads: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+  game: '<rect x="2" y="6" width="20" height="12" rx="6"/><line x1="7" y1="10" x2="7" y2="14"/><line x1="5" y1="12" x2="9" y2="12"/><circle cx="15.5" cy="11" r=".9" fill="currentColor"/><circle cx="18" cy="13.5" r=".9" fill="currentColor"/>',
   poll: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   forward: '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
@@ -636,6 +637,7 @@ const videoCtx = () => ({
   isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned,
 });
 const TABS = {
+  games: () => gamesModule().then(m => m.show()).catch(e => toast('Spiele konnten nicht geladen werden: ' + (e.message || e))),
   sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
   vid: () => videosModule().then(m => m.show(videoCtx(), $('#vid'))).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e))),
 };
@@ -643,6 +645,34 @@ const TABS = {
 const TABS_HIDE = {
   vid: () => videosP?.then(m => m.hide()).catch(() => {}),
 };
+/* ---------- Spiele (games.js, erst bei Bedarf geladen: Tab, Spiel-Karte im Chat oder Spiel-Knopf) ---------- */
+let gamesP = null;
+function gamesModule() {
+  gamesP ||= import('./games.js').then(mod => {
+    mod.init({
+      get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
+      isBanned: () => S.banned, isBanError, setBanned, rooms: () => S.rooms, roomTitle, activeRoom: () => S.active,
+      addIncoming, userSearch, openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); }, jumpToGame,
+    });
+    return mod;
+  }).catch(e => { gamesP = null; throw e; });
+  return gamesP;
+}
+// Zur Spiel-Karte springen (öffnet vorher den Chat, falls nötig)
+async function jumpToGame(gid, roomId) {
+  if (roomId && S.active !== roomId) await openRoom(roomId);
+  else if (S.tab !== 'chats') setTab('chats');
+  const m = S.msgs.find(x => x.game_id === gid);
+  if (m) setTimeout(() => jumpTo(m.id), 60);
+}
+function gameSlot(m) {
+  const slot = mk('div', 'gm-card');
+  slot.append(mk('div', 'gm-load', m.body || 'Spiel'));
+  gamesModule().then(mod => mod.fillCard(slot, m)).catch(() => {});
+  return slot;
+}
+function openGameStart(roomId) { closePops(); gamesModule().then(m => m.openStart(roomId)).catch(e => toast('Spiele konnten nicht geladen werden: ' + (e.message || e))); }
+
 function setTab(t, save = true) {
   if (t !== 'chats' && !TABS[t]) t = 'chats';
   if (t !== S.tab) { closePops(); TABS_HIDE[S.tab]?.(); }
@@ -747,7 +777,7 @@ function renderHeader() {
   const av = roomAvatar(r); av.id = 'ch-av'; makeClk(av, open);
   $('#ch-av').replaceWith(av);
   const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
-  const at = r.kind === 'group' ? 'Foto oder Umfrage senden' : 'Foto senden'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
+  const at = r.kind === 'group' ? 'Fotos, Umfrage oder Spiel' : 'Fotos oder Spiel'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
   updateSub();
 }
 function updateSub() {
@@ -1103,8 +1133,9 @@ function msgEl(m, first, last) {
   } else if (m.media_type === 'audio' && m.media_path) {
     b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(soundChip(m));
-  const poll = isPollText(m) ? pollCard(m) : null;
-  if (poll) b.append(poll);
+  const poll = !m.game_id && isPollText(m) ? pollCard(m) : null;
+  if (m.game_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
+  else if (poll) b.append(poll);
   else if (m.body && m.media_type !== 'sound') {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
     if (sys) body.textContent = m.body; else body.append(richText(m.body));
@@ -1149,7 +1180,7 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-    if (mine && m.body && !poll && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (mine && m.body && !poll && !m.game_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
       ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }
@@ -1467,12 +1498,14 @@ async function uploadPhotos(t) {
   if (failed) throw failed;
   t.media_path = t.media[0].p;
 }
-// In Gruppen öffnet der Knopf ein kleines Menü: Fotos oder Umfrage. Im Privatchat direkt die Fotoauswahl.
+// Der Knopf öffnet ein kleines Menü: Fotos, Umfrage (nur Gruppen) und Spiel.
 $('#btn-attach').onclick = ev => {
-  const r = S.rooms.get(S.active);
-  if (r?.kind !== 'group') return $('#file-img').click();
+  const r = S.rooms.get(S.active); if (!r) return;
   ev.stopPropagation();
-  popMenu(ev.currentTarget, [['camera', 'Fotos', () => $('#file-img').click()], ['poll', 'Umfrage', () => openCreatePoll(r.id)]]);
+  const items = [['camera', 'Fotos', () => $('#file-img').click()]];
+  if (r.kind === 'group') items.push(['poll', 'Umfrage', () => openCreatePoll(r.id)]);
+  items.push(['game', 'Spiel', () => openGameStart(r.id)]);
+  popMenu(ev.currentTarget, items);
 };
 $('#file-img').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addPhotos(fs); };
 // Fotos einfügen (Zwischenablage) und auf den Chat ziehen (Computer)
@@ -1843,6 +1876,7 @@ function subDb() {
       refreshUserViews(row.id);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'games' }, p => { if (gamesP && p.new?.id) gamesP.then(m => m.onGameChange(p)).catch(() => {}); })
     .subscribe(st => {
       if (ch !== RT.db) return;   // alter, schon ersetzter Kanal
       if (st === 'SUBSCRIBED') {

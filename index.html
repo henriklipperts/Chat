@@ -96,7 +96,7 @@
       <div id="attachbar" class="attachbar hidden" aria-label="Ausgewählte Fotos"></div>
       <footer class="composer" id="composer">
         <button class="icon" id="btn-emo" title="Emoji" aria-label="Emoji" data-ico="smile"></button>
-        <button class="icon" id="btn-attach" title="Fotos auswählen" aria-label="Fotos auswählen (bis zu 10)" data-ico="camera"></button>
+        <button class="icon" id="btn-attach" title="Fotos, Umfrage oder Spiel" aria-label="Fotos, Umfrage oder Spiel" data-ico="plus"></button>
         <button class="icon" id="btn-snd" title="Sound senden" aria-label="Sound aus dem Soundboard senden" data-ico="sound"></button>
         <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…" aria-label="Nachricht"></textarea>
         <button class="icon" id="btn-mic" title="Sprachnachricht" aria-label="Sprachnachricht aufnehmen" data-ico="mic stop"></button>
@@ -110,6 +110,9 @@
 
   <!-- Videos (Inhalt baut videos.js beim ersten Öffnen) -->
   <section id="vid" class="tabview" data-view="vid" aria-label="Videos"></section>
+
+  <!-- Spiele (Inhalt baut games.js beim ersten Öffnen) -->
+  <section id="games" class="tabview" data-view="games" aria-label="Spiele"></section>
  </div>
 
   <!-- Tab-Leiste unten: Chats / Soundboard / Videos -->
@@ -117,6 +120,7 @@
     <button type="button" role="tab" id="tab-chats" data-tab="chats" data-tico="chat" aria-selected="true"><span>Chats</span><b id="tab-badge" class="hidden"></b></button>
     <button type="button" role="tab" id="tab-sb" data-tab="sb" data-tico="pads" aria-selected="false"><span>Soundboard</span></button>
     <button type="button" role="tab" id="tab-vid" data-tab="vid" data-tico="film" aria-selected="false"><span>Videos</span></button>
+    <button type="button" role="tab" id="tab-games" data-tab="games" data-tico="game" aria-selected="false"><span>Spiele</span></button>
   </nav>
 </div>
 

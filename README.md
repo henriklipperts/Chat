@@ -224,6 +224,34 @@ Funktion `video_feed` und den privaten Bucket `videos` an (15 MB, nur MP4/WebM/M
 oder neuer) und das Wischgefühl. Hinweis: iPhones nehmen standardmäßig in HEVC auf. Klappt das Verkleinern auf einem iPhone
 nicht und wird das Original (MOV/HEVC) hochgeladen, können manche Android-Geräte es nicht abspielen.
 
+## Spiele
+
+Zwei kleine Spiele: **Tic Tac Toe** und **Vier gewinnt**. `games.js` und `game-rules.js` werden erst geladen, wenn eine
+Spiel-Karte im Chat erscheint oder der Tab *Spiele* geöffnet wird.
+
+- **Im Chat:** ＋ links neben dem Eingabefeld → *Spiel* → Spiel wählen. Das Spiel erscheint als Karte im Verlauf.
+  Im Privatchat spielt ihr sofort gegeneinander (wer startet, beginnt). In Gruppen spielt die erste Person mit, die auf
+  *Mitspielen* tippt. Feld (bzw. Spalte bei Vier gewinnt) antippen ist der eigene Zug. Wer nicht dran ist, kann nichts tippen.
+  Am Ende steht Sieg oder Unentschieden da, die Gewinnreihe ist markiert, und beide können *Revanche* starten (die Farben
+  wechseln, wer vorher Zweiter war, beginnt). *Aufgeben* (zweimal tippen) zählt als Niederlage, ein wartendes Spiel kann man
+  *zurückziehen*. Züge des Gegners kommen live an. Ist man woanders in der App, erscheint „Du bist dran“.
+- **Tab *Spiele*:** *Gegen den Computer* in drei Stufen (Leicht, Mittel, Schwer; Tic Tac Toe auf Schwer ist unschlagbar,
+  Vier gewinnt rechnet 6 Züge voraus). Wer beginnt, wechselt jede Partie. Diese Ergebnisse zählen nur auf dem Gerät,
+  weil der Server sie nicht prüfen kann. *Jemanden herausfordern* startet ein Spiel im Privatchat mit der gewählten Person.
+  *Laufende Spiele* zeigt eigene offene Spiele („Du bist dran“ zuerst). Die *Bestenliste* gibt es für alle Chats oder pro
+  Chat, für beide Spiele oder einzeln (Sieg 3 Punkte, Unentschieden 1 Punkt).
+
+**Einrichtung:** `migration-13.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen, braucht
+`migration-7.sql`). Sie legt die Tabelle `games` und die Spalte `messages.game_id` an und schaltet Live-Updates für `games` ein.
+Die Datenbank ist die Schiedsrichterin: Spiele und Züge gehen nur über die Funktionen `game_create`, `game_join`, `game_move`,
+`game_resign`, `game_rematch`. Sie prüfen, wer dran ist, ob das Feld frei bzw. die Spalte nicht voll ist, und erkennen Sieg
+und Unentschieden selbst. Direktes Schreiben in `games` ist gesperrt, Spiel-Karten kann man weder fälschen noch bearbeiten,
+nur Mitglieder des Chats sehen das Spiel, gesperrte Konten können nicht spielen, und pro Person sind höchstens 10 offene Spiele
+am Tag möglich. Ein neues Spiel der Art „n in einer Reihe“ braucht nur einen Eintrag in `game_spec()` und in `SPECS` (game-rules.js).
+
+Tests: `tests/sql/40-game-tests.sql` (läuft mit `tests/sql/run.sh`, inkl. Schummelversuchen), `node tests/unit/game-rules.test.mjs`
+(Regeln und Computer-Gegner) und `node tests/smoke/games.mjs [--shots ordner]`.
+
 ## Aussehen
 
 Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:

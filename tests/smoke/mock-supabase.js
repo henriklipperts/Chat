@@ -26,8 +26,8 @@ class Q {
   range(a, b) { this.from0 = a; this.lim = b - a + 1; return this; }
   not(k, op, v) { this.f.push(r => !(op === 'is' && v === null ? r[k] == null : r[k] === v)); return this; }
   // nur „spalte.ilike.muster,…“ (geteilte Medien: Links)
-  or(expr) { const parts = expr.split(',').map(x => x.split('.ilike.')).map(([k, p]) => [k, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i')]);
-    this.f.push(r => parts.some(([k, re]) => re.test(r[k] || ''))); return this; }
+  or(expr) { const parts = expr.split(',').map(x => x.includes('.eq.') ? [x.split('.eq.')[0], null, x.split('.eq.')[1]] : x.split('.ilike.')).map(([k, p, v]) => [k, p == null ? null : new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i'), v]);
+    this.f.push(r => parts.some(([k, re, v]) => re ? re.test(r[k] || '') : String(r[k]) === v)); return this; }   // „spalte.eq.wert“ (Spiele: player_x/player_o)
   single() { this.one = 'single'; return this; }
   maybeSingle() { this.one = 'maybe'; return this; }
   insert(row) { this.op = 'insert'; this.row = row; return this; }

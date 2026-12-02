@@ -1,0 +1,507 @@
+// Spiele: Tic Tac Toe und Vier gewinnt.
+// - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank (migration-13.sql)
+// - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
+// Wird erst geladen, wenn eine Spiel-Karte erscheint oder der Tab geöffnet wird.
+import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules.js';
+
+let C = null;                       // Hilfen aus app.js
+const G = new Map();                // Spiel-id → Zeile aus public.games
+const busy = new Set();             // Spiele, bei denen gerade ein Zug zum Server unterwegs ist
+let fetchQ = new Set(), fetchT = null;
+const T = { view: 'home', scope: 'all', kind: 'all', level: 'medium', lb: null, lbKey: '', mine: null };
+
+export function init(ctx) {
+  C = ctx;
+  T.level = C.lsGet('games_level', 'medium');
+  T.kind = C.lsGet('games_lb_kind', 'all');
+}
+
+/* ---------- Hilfen ---------- */
+const mk = (...a) => C.mk(...a);
+function btn(cls, txt, fn) { const b = mk('button', cls, txt); b.type = 'button'; if (fn) b.onclick = ev => { ev.stopPropagation(); fn(ev); }; return b; }
+const name = id => !id ? '…' : id === C.me.id ? 'Du' : (C.users.get(id)?.username || '…');
+function ensureUsers(g, redraw) {
+  const miss = [g.player_x, g.player_o, g.winner].filter(id => id && !C.users.has(id));
+  if (miss.length) Promise.all(miss.map(C.userOf)).then(redraw).catch(() => {});
+}
+// Realtime liefert Arrays manchmal als Postgres-Text "{0,1,2}"
+function arr(v) {
+  if (Array.isArray(v) || v == null) return v;
+  if (typeof v === 'string') return v.replace(/[{}]/g, '').split(',').filter(x => x !== '').map(Number);
+  return v;
+}
+function norm(row) { return row ? { ...row, board: arr(row.board) || [], win_line: arr(row.win_line) } : row; }
+const pieceOf = (g, id = C.me.id) => id && id === g.player_x ? 1 : id && id === g.player_o ? 2 : 0;
+const isMyTurn = g => g.status === 'active' && pieceOf(g) === g.turn;
+function fail(error) {
+  if (C.isBanError(error)) { C.setBanned(true); C.toast('Dein Konto ist gesperrt'); return; }
+  C.toast(error?.message || String(error));
+}
+
+/* ---------- Spielfeld ---------- */
+// opts: { line, last, play(move) | null, drop }
+function svgPiece(pc) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'gm-mark p' + pc);
+  s.innerHTML = pc === 1 ? '<line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/>' : '<circle cx="12" cy="12" r="7.5"/>';
+  return s;
+}
+export function boardEl(spec, board, opts = {}) {
+  const el = mk('div', 'gm-board gm-' + spec.kind);
+  el.style.setProperty('--cols', spec.cols); el.style.setProperty('--rows', spec.rows);
+  el.setAttribute('role', 'grid'); el.setAttribute('aria-label', spec.title);
+  const win = new Set(opts.line || []);
+  for (let i = 0; i < board.length; i++) {
+    const r = Math.floor(i / spec.cols), c = i % spec.cols, v = board[i];
+    const move = spec.gravity ? c : i;
+    const can = !!opts.play && landing(spec, board, move) >= 0;
+    const cell = mk('button', 'gm-c' + (win.has(i) ? ' win' : '') + (opts.last === i ? ' last' : ''));
+    cell.type = 'button'; cell.dataset.i = i;
+    if (spec.gravity) cell.dataset.col = c;
+    cell.setAttribute('aria-label', `${spec.gravity ? 'Spalte ' + (c + 1) : 'Feld ' + (i + 1)}, Reihe ${r + 1}: ${v === 1 ? (spec.gravity ? 'Rot' : 'X') : v === 2 ? (spec.gravity ? 'Gelb' : 'O') : 'leer'}`);
+    if (v) {
+      if (spec.gravity) { const d = mk('span', 'gm-disc p' + v); if (opts.drop && opts.last === i) { d.classList.add('drop'); d.style.setProperty('--fall', r + 1); } cell.append(d); }
+      else cell.append(svgPiece(v));
+    }
+    if (can) cell.onclick = ev => { ev.stopPropagation(); opts.play(move); };
+    else { cell.disabled = true; cell.onclick = ev => ev.stopPropagation(); }
+    el.append(cell);
+  }
+  if (opts.play) el.classList.add('live');
+  // Vier gewinnt: ganze Spalte hervorheben, über der der Finger/Mauszeiger ist
+  if (spec.gravity && opts.play) {
+    const hl = c => el.querySelectorAll('.gm-c').forEach(x => x.classList.toggle('hov', x.dataset.col === c));
+    el.addEventListener('pointerover', e => { const c = e.target.closest('.gm-c'); hl(c && !c.disabled ? c.dataset.col : null); });
+    el.addEventListener('pointerleave', () => hl(null));
+  }
+  return el;
+}
+
+/* ---------- Spiel-Karten im Chat ---------- */
+// app.js ruft fillCard(slot, m) für jede Nachricht mit game_id auf
+export function fillCard(slot, m) {
+  slot.classList.add('gm-card'); slot.dataset.game = m.game_id;
+  const g = G.get(m.game_id);
+  if (g) drawCard(slot, g);
+  else { slot.replaceChildren(mk('div', 'gm-load', m.body || 'Spiel wird geladen…')); queueFetch(m.game_id); }
+  slot.addEventListener('click', ev => ev.stopPropagation());
+}
+function queueFetch(id) {
+  fetchQ.add(id);
+  clearTimeout(fetchT);
+  fetchT = setTimeout(async () => {
+    const ids = [...fetchQ]; fetchQ = new Set();
+    const { data, error } = await C.sb.from('games').select('*').in('id', ids);
+    if (error) { ids.forEach(id => document.querySelectorAll(`[data-game="${id}"]`).forEach(s => s.replaceChildren(mk('div', 'gm-load', 'Spiel konnte nicht geladen werden.')))); return; }
+    (data || []).forEach(r => G.set(r.id, norm(r)));
+    ids.forEach(redraw);
+  }, 30);
+}
+function redraw(id) {
+  const g = G.get(id); if (!g) return;
+  document.querySelectorAll(`.gm-card[data-game="${id}"]`).forEach(s => drawCard(s, g));
+  if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine();
+}
+function statusText(g) {
+  const me = C.me.id, mine = pieceOf(g) > 0;
+  if (g.status === 'waiting') return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
+  if (g.status === 'cancelled') return 'Zurückgezogen';
+  if (g.status === 'draw') return 'Unentschieden';
+  if (g.status === 'won') {
+    const loser = g.winner === g.player_x ? g.player_o : g.player_x;
+    if (g.resigned) return loser === me ? 'Du hast aufgegeben' : `${name(loser)} hat aufgegeben`;
+    return g.winner === me ? 'Du hast gewonnen! 🎉' : mine ? `${name(g.winner)} hat gewonnen` : `${name(g.winner)} gewinnt`;
+  }
+  if (isMyTurn(g)) return 'Du bist dran';
+  return `${name(g.turn === 1 ? g.player_x : g.player_o)} ist dran`;
+}
+function playerPill(spec, g, pc) {
+  const id = pc === 1 ? g.player_x : g.player_o;
+  const p = mk('span', 'gm-pp' + (g.status === 'active' && g.turn === pc ? ' on' : '') + (g.status === 'won' && g.winner && g.winner === id ? ' won' : ''));
+  p.append(spec.gravity ? mk('span', 'gm-disc sm p' + pc) : svgPiece(pc), mk('span', 'gm-pn', id ? name(id) : 'offen'));
+  return p;
+}
+function drawCard(slot, g) {
+  const spec = SPECS[g.kind]; if (!spec) { slot.replaceChildren(mk('div', 'gm-load', 'Unbekanntes Spiel')); return; }
+  ensureUsers(g, () => drawCard(slot, G.get(g.id) || g));
+  const mine = pieceOf(g) > 0, my = isMyTurn(g) && !busy.has(g.id) && !C.isBanned();
+  const head = mk('div', 'gm-head');
+  head.append(mk('span', 'gm-t', spec.title), mk('span', 'gm-st' + (isMyTurn(g) ? ' turn' : g.status === 'won' && g.winner === C.me.id ? ' good' : ''), statusText(g)));
+  const pl = mk('div', 'gm-pl');
+  pl.append(playerPill(spec, g, 1), mk('span', 'gm-vs', 'gegen'), playerPill(spec, g, 2));
+  const prev = slot._last;   // für die Fall-Animation nur beim neuen Stein
+  slot._last = g.last_move;
+  const bd = boardEl(spec, g.board, { line: g.win_line, last: g.last_move, drop: prev !== undefined && prev !== g.last_move, play: my ? mv => move(g.id, mv) : null });
+  const acts = mk('div', 'gm-acts');
+  const me = C.me.id;
+  if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(btn('gold sm', 'Mitspielen', () => join(g.id)));
+  if (g.status === 'waiting' && g.player_x === me) acts.append(btn('ghost', 'Zurückziehen', () => resign(g.id)));
+  if (g.status === 'active' && mine) {
+    const b = btn('ghost danger', 'Aufgeben', () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich aufgeben?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Aufgeben'; } }, 3500); return; }
+      resign(g.id);
+    });
+    acts.append(b);
+  }
+  if ((g.status === 'won' || g.status === 'draw') && mine && !C.isBanned()) {
+    const rm = [...G.values()].find(x => x.rematch_of === g.id);
+    acts.append(btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => rm ? C.jumpToGame(rm) : rematch(g.id)));
+  }
+  slot.replaceChildren(head, pl, bd);
+  if (acts.childNodes.length) slot.append(acts);
+}
+
+async function move(id, mv) {
+  const g = G.get(id); if (!g || busy.has(id)) return;
+  const spec = SPECS[g.kind], pc = pieceOf(g), idx = landing(spec, g.board, mv);
+  if (idx < 0 || !isMyTurn(g)) return;
+  // sofort zeigen, Server bestätigt (oder lehnt ab)
+  const opt = { ...g, board: g.board.slice(), last_move: idx, moves: g.moves + 1 };
+  opt.board[idx] = pc;
+  const res = result(spec, opt.board, idx, pc);
+  if (res.status === 'active') opt.turn = 3 - pc; else { opt.status = res.status; opt.win_line = res.line; opt.winner = res.status === 'won' ? C.me.id : null; }
+  G.set(id, opt); busy.add(id); redraw(id);
+  if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
+  const { data, error } = await C.sb.rpc('game_move', { p_game: id, p_cell: mv });
+  busy.delete(id);
+  if (error) { G.set(id, g); fail(error); reloadGame(id); }
+  else apply(data, true);
+  redraw(id);
+}
+async function reloadGame(id) {
+  const { data } = await C.sb.from('games').select('*').eq('id', id).maybeSingle();
+  if (data) { G.set(id, norm(data)); redraw(id); }
+}
+async function join(id) {
+  const { data, error } = await C.sb.rpc('game_join', { p_game: id });
+  if (error) { fail(error); return reloadGame(id); }
+  apply(data, true); redraw(id);
+}
+async function resign(id) {
+  const { data, error } = await C.sb.rpc('game_resign', { p_game: id });
+  if (error) { fail(error); return reloadGame(id); }
+  apply(data, true); redraw(id);
+}
+async function rematch(id) {
+  const { data, error } = await C.sb.rpc('game_rematch', { p_game: id });
+  if (error) return fail(error);
+  await afterCreate(data);
+  redraw(id);
+}
+// Neues Spiel: Zeile und Karte holen (die Karte kommt auch per Echtzeit, das hier ist schneller und sicherer)
+async function afterCreate(gid) {
+  const [{ data: g }, { data: m }] = await Promise.all([
+    C.sb.from('games').select('*').eq('id', gid).maybeSingle(),
+    C.sb.from('messages').select('*, reactions(emoji,user_id)').eq('game_id', gid).maybeSingle(),
+  ]);
+  if (g) G.set(gid, norm(g));
+  if (m) { C.addIncoming(m, true); C.jumpToGame(gid); }
+}
+// Neue Zeile übernehmen, wenn sie nicht älter ist als die bekannte
+function apply(row, own) {
+  row = norm(row); if (!row?.id) return;
+  const cur = G.get(row.id);
+  if (cur && !own && busy.has(row.id)) return null;   // eigener Zug unterwegs: Antwort des Servers abwarten
+  if (cur && cur.updated_at && row.updated_at && new Date(row.updated_at) < new Date(cur.updated_at)) return null;
+  G.set(row.id, row);
+  return { prev: cur, row };
+}
+// Echtzeit (aus app.js: postgres_changes auf games)
+export function onGameChange(p) {
+  let row = norm(p.new); if (!row?.id) return;
+  const res = apply(row, false);
+  if (!res) return;
+  const cur = res.prev; row = res.row;
+  redraw(row.id);
+  // Hinweis, wenn man woanders ist und jetzt dran ist
+  if (cur && isMyTurn(row) && !isMyTurn(cur) && (C.activeRoom() !== row.room_id || document.body.dataset.tab !== 'chats')) {
+    const opp = pieceOf(row) === 1 ? row.player_o : row.player_x;
+    C.toast(`Du bist dran: ${SPECS[row.kind]?.title || 'Spiel'} gegen ${name(opp)}`);
+  }
+}
+
+/* ---------- Spiel im Chat starten ---------- */
+export function openStart(roomId) {
+  if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
+  const r = C.rooms().get(roomId); if (!r) return;
+  C.openModal(box => {
+    box.append(mk('h3', null, 'Spiel starten'));
+    box.append(mk('p', 'hint', r.kind === 'dm' ? 'Ihr spielt sofort gegeneinander. Wer startet, beginnt.' : 'Die erste Person, die auf „Mitspielen“ tippt, spielt gegen dich.'));
+    const list = mk('div', 'gm-pick');
+    for (const spec of Object.values(SPECS)) {
+      const b = btn('gm-tile', null, async () => {
+        list.querySelectorAll('button').forEach(x => x.disabled = true);
+        const { data, error } = await C.sb.rpc('game_create', { p_room: roomId, p_kind: spec.kind });
+        if (error) { list.querySelectorAll('button').forEach(x => x.disabled = false); return fail(error); }
+        C.closeModal(); await afterCreate(data);
+      });
+      b.append(tileArt(spec), mk('b', null, spec.title));
+      list.append(b);
+    }
+    box.append(list);
+  });
+}
+// kleines Vorschaubild eines Spiels
+function tileArt(spec) {
+  const b = emptyBoard(spec);
+  if (spec.gravity) [38, 37, 31, 39, 30, 24].forEach((i, k) => b[i] = k % 2 ? 2 : 1); else { b[0] = 1; b[4] = 2; b[8] = 1; b[2] = 2; }
+  const el = boardEl(spec, b, {}); el.classList.add('mini'); el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+/* ---------- Tab „Spiele“ ---------- */
+let root = null;
+export function show() {
+  root = document.getElementById('games');
+  if (!root) return;
+  if (!root.dataset.ready) {
+    root.dataset.ready = '1';
+    const head = mk('div', 'side-head'); head.append(mk('h1', 'side-title', 'Spiele'));
+    root.append(head, mk('div', 'gm-scroll'));
+  }
+  if (T.view === 'ai') drawAi(); else drawHome();
+}
+
+function sec(title, extra) {
+  const s = mk('section', 'gm-sec'); const h = mk('div', 'gm-sech'); h.append(mk('h2', null, title)); if (extra) h.append(extra); s.append(h); return s;
+}
+function drawHome() {
+  T.view = 'home';
+  const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
+  const wrap = mk('div', 'gm-wrap'); sc.append(wrap);
+
+  // Gegen den Computer
+  const ai = sec('Gegen den Computer');
+  const lv = mk('div', 'gm-seg'); lv.setAttribute('role', 'radiogroup'); lv.setAttribute('aria-label', 'Schwierigkeit');
+  LEVELS.forEach(([k, t]) => {
+    const b = btn('chip' + (T.level === k ? ' on' : ''), t, () => { T.level = k; C.lsSet('games_level', k); lv.querySelectorAll('.chip').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); }); drawTiles(); });
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(T.level === k)); lv.append(b);
+  });
+  const tiles = mk('div', 'gm-tiles');
+  const drawTiles = () => {
+    tiles.replaceChildren();
+    for (const spec of Object.values(SPECS)) {
+      const st = aiStats(spec.kind, T.level);
+      const b = btn('gm-tile', null, () => startAi(spec.kind, T.level));
+      b.append(tileArt(spec), mk('b', null, spec.title), mk('small', null, st.w + st.l + st.d ? `${st.w} S · ${st.l} N · ${st.d} U` : 'Noch nicht gespielt'));
+      tiles.append(b);
+    }
+  };
+  drawTiles();
+  const cur = loadAi();
+  if (cur && cur.status === 'active') {
+    const res = btn('ghost gm-resume', `Weiterspielen: ${SPECS[cur.kind].title} (${levelName(cur.level)})`, () => { T.view = 'ai'; drawAi(); });
+    ai.append(res);
+  }
+  ai.append(lv, tiles, mk('p', 'hint', 'Ergebnisse gegen den Computer werden nur auf diesem Gerät gezählt.'));
+  wrap.append(ai);
+
+  // Mit Freunden
+  const fr = sec('Mit Freunden');
+  const ch = btn('gold', 'Jemanden herausfordern', challenge);
+  ch.prepend(C.ico('users'));
+  fr.append(ch, mk('p', 'hint', 'Oder im Chat links neben dem Eingabefeld auf ＋ und dann „Spiel“ tippen. In Gruppen spielt mit, wer zuerst auf „Mitspielen“ tippt.'));
+  const mineBox = mk('div', 'gm-mine'); fr.append(mineBox);
+  wrap.append(fr);
+
+  // Bestenliste
+  const lb = sec('Bestenliste');
+  const filt = mk('div', 'gm-filt');
+  const sel = mk('select', 'gm-sel'); sel.setAttribute('aria-label', 'Bereich');
+  sel.append(new Option('Alle Chats', 'all'));
+  [...C.rooms().values()].sort((a, b) => C.roomTitle(a).localeCompare(C.roomTitle(b), 'de')).forEach(r => sel.append(new Option(C.roomTitle(r), r.id)));
+  if (T.scope !== 'all' && !C.rooms().has(T.scope)) T.scope = 'all';
+  sel.value = T.scope;
+  sel.onchange = () => { T.scope = sel.value; loadLb(); };
+  const kinds = mk('div', 'gm-seg');
+  [['all', 'Alle'], ...Object.values(SPECS).map(s => [s.kind, s.title])].forEach(([k, t]) => {
+    const b = btn('chip' + (T.kind === k ? ' on' : ''), t, () => { T.kind = k; C.lsSet('games_lb_kind', k); kinds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); drawLb(); });
+    kinds.append(b);
+  });
+  filt.append(sel, kinds);
+  lb.append(filt, mk('div', 'gm-lb'));
+  wrap.append(lb);
+
+  loadMine(); loadLb();
+}
+const levelName = k => (LEVELS.find(l => l[0] === k) || [, k])[1];
+
+// Laufende Spiele, an denen ich beteiligt bin
+async function loadMine() {
+  const me = C.me.id;
+  const { data, error } = await C.sb.from('games').select('*').or(`player_x.eq.${me},player_o.eq.${me}`).in('status', ['waiting', 'active']).order('updated_at', { ascending: false }).limit(30);
+  T.mine = error ? [] : (data || []).map(norm);
+  T.mine.forEach(g => { const cur = G.get(g.id); if (!cur || new Date(g.updated_at) >= new Date(cur.updated_at)) G.set(g.id, g); });
+  drawMine();
+}
+function drawMine() {
+  const box = root?.querySelector('.gm-mine'); if (!box || !T.mine) return;
+  const ids = new Set(T.mine.map(g => g.id));
+  // neue Spiele (z. B. per Echtzeit) mit aufnehmen, fertige herausnehmen
+  for (const g of G.values()) if (!ids.has(g.id) && pieceOf(g) && (g.status === 'active' || g.status === 'waiting')) { T.mine.unshift(g); ids.add(g.id); }
+  const list = T.mine.map(g => G.get(g.id) || g).filter(g => g.status === 'active' || g.status === 'waiting');
+  list.sort((a, b) => (isMyTurn(b) - isMyTurn(a)) || (new Date(b.updated_at) - new Date(a.updated_at)));
+  box.replaceChildren();
+  if (!list.length) return;
+  box.append(mk('div', 'sect', 'Laufende Spiele'));
+  list.forEach(g => {
+    const spec = SPECS[g.kind], opp = pieceOf(g) === 1 ? g.player_o : g.player_x, r = C.rooms().get(g.room_id);
+    ensureUsers(g, drawMine);
+    const row = btn('gm-row', null, () => C.jumpToGame(g.id, g.room_id));
+    const u = opp ? C.users.get(opp) : null;
+    row.append(u ? C.avatar(u, 'sm') : mk('div', 'avatar sm gm-q', '?'));
+    const t = mk('div', 'grow');
+    const where = r && r.kind === 'group' ? ' · ' + C.roomTitle(r) : '';
+    t.append(mk('b', null, spec?.title || 'Spiel'), mk('small', null, (g.status === 'waiting' ? 'wartet auf Mitspieler' : 'gegen ' + name(opp)) + where));
+    row.append(t);
+    if (isMyTurn(g)) row.append(mk('span', 'gm-badge', 'Du bist dran'));
+    row.append(C.ico('chev'));
+    box.append(row);
+  });
+}
+
+// Bestenliste
+async function loadLb() {
+  const key = T.scope;
+  T.lbKey = key; T.lb = null; drawLb();
+  const { data, error } = await C.sb.rpc('game_leaderboard', { p_room: key === 'all' ? null : key });
+  if (T.lbKey !== key) return;
+  T.lb = error ? { err: error.message } : (data || []);
+  const miss = [...new Set((Array.isArray(T.lb) ? T.lb : []).map(x => x.user_id))].filter(id => id && !C.users.has(id));
+  if (miss.length) await Promise.all(miss.map(C.userOf)).catch(() => {});
+  drawLb();
+}
+function drawLb() {
+  const box = root?.querySelector('.gm-lb'); if (!box) return;
+  box.replaceChildren();
+  if (T.lb == null) { box.append(mk('p', 'hint', 'Lade…')); return; }
+  if (T.lb.err) { box.append(mk('p', 'hint', /game_leaderboard|function/i.test(T.lb.err) ? 'Die Bestenliste ist noch nicht eingerichtet (migration-13.sql fehlt).' : 'Bestenliste konnte nicht geladen werden.')); return; }
+  const sum = new Map();
+  T.lb.filter(x => T.kind === 'all' || x.kind === T.kind).forEach(x => {
+    const s = sum.get(x.user_id) || { id: x.user_id, played: 0, wins: 0, losses: 0, draws: 0, points: 0 };
+    s.played += x.played; s.wins += x.wins; s.losses += x.losses; s.draws += x.draws; s.points += x.points;
+    sum.set(x.user_id, s);
+  });
+  const rows = [...sum.values()].sort((a, b) => b.points - a.points || b.wins - a.wins || a.played - b.played || name(a.id).localeCompare(name(b.id), 'de'));
+  const me = sum.get(C.me.id);
+  const own = mk('div', 'gm-own');
+  [['Siege', me?.wins || 0], ['Niederlagen', me?.losses || 0], ['Unentschieden', me?.draws || 0], ['Punkte', me?.points || 0]].forEach(([l, v]) => {
+    const c = mk('div', 'gm-stat'); c.append(mk('b', null, String(v)), mk('small', null, l)); own.append(c);
+  });
+  box.append(own);
+  if (!rows.length) { box.append(mk('p', 'hint', 'Noch keine fertigen Spiele. Fordere jemanden heraus!')); return; }
+  const tbl = mk('div', 'gm-tbl'); tbl.setAttribute('role', 'table');
+  const hd = mk('div', 'gm-tr gm-th'); hd.setAttribute('role', 'row');
+  ['#', 'Name', 'S', 'U', 'N', 'Pkt.'].forEach((t, i) => { const c = mk('span', i === 1 ? 'grow' : null, t); c.setAttribute('role', 'columnheader'); if (t === 'S') c.title = 'Siege'; if (t === 'U') c.title = 'Unentschieden'; if (t === 'N') c.title = 'Niederlagen'; hd.append(c); });
+  tbl.append(hd);
+  let rank = 0, prevKey = null;
+  rows.forEach((s, i) => {
+    const key = s.points + '/' + s.wins; if (key !== prevKey) rank = i + 1; prevKey = key;
+    const tr = mk('div', 'gm-tr' + (s.id === C.me.id ? ' me' : '')); tr.setAttribute('role', 'row');
+    const nm = mk('span', 'grow gm-nm'); const u = C.users.get(s.id);
+    if (u) nm.append(C.avatar(u, 'sm'));
+    nm.append(mk('span', null, u?.username || '…'));
+    tr.append(mk('span', 'gm-rk', rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : String(rank)), nm, mk('span', null, String(s.wins)), mk('span', null, String(s.draws)), mk('span', null, String(s.losses)), mk('b', null, String(s.points)));
+    tbl.append(tr);
+  });
+  box.append(tbl, mk('p', 'hint', 'Sieg 3 Punkte, Unentschieden 1 Punkt. Aufgeben zählt als Niederlage. Spiele gegen den Computer zählen hier nicht.'));
+}
+
+// Herausfordern: Person wählen → Privatchat → Spiel starten
+function challenge() {
+  if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
+  let kind = 'ttt';
+  C.openModal(box => {
+    box.append(mk('h3', null, 'Herausfordern'));
+    const seg = mk('div', 'gm-seg');
+    Object.values(SPECS).forEach(s => {
+      const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
+      seg.append(b);
+    });
+    box.append(seg, mk('p', 'hint', 'Wähle eine Person. Das Spiel startet in eurem Privatchat.'));
+    C.userSearch(box, async u => {
+      const { data: room, error } = await C.sb.rpc('start_dm', { p_username: u.username });
+      if (error) return fail(error);
+      const { data: gid, error: e2 } = await C.sb.rpc('game_create', { p_room: room, p_kind: kind });
+      if (e2) return fail(e2);
+      C.closeModal();
+      await C.reloadRooms();
+      await C.openRoom(room);
+      await afterCreate(gid);
+    });
+  });
+}
+
+/* ---------- Gegen den Computer (nur auf diesem Gerät) ---------- */
+const AI_KEY = 'games_ai_cur', ST_KEY = 'games_ai_stats';
+function loadAi() { try { const x = JSON.parse(C.lsGet(AI_KEY, 'null')); return x && SPECS[x.kind] && Array.isArray(x.board) ? x : null; } catch { return null; } }
+function saveAi(x) { C.lsSet(AI_KEY, JSON.stringify(x)); }
+function allStats() { try { return JSON.parse(C.lsGet(ST_KEY, '{}')) || {}; } catch { return {}; } }
+function aiStats(kind, level) { const s = allStats()[kind + ':' + level]; return { w: s?.w || 0, l: s?.l || 0, d: s?.d || 0 }; }
+function addStat(kind, level, k) { const a = allStats(), key = kind + ':' + level; a[key] = { ...aiStats(kind, level), [k]: aiStats(kind, level)[k] + 1 }; C.lsSet(ST_KEY, JSON.stringify(a)); }
+
+// Du spielst immer Rot/X (1), der Computer Gelb/O (2). Wer beginnt, wechselt jede Partie.
+function startAi(kind, level) {
+  const prev = loadAi();
+  const humanFirst = prev && prev.kind === kind ? !prev.humanFirst : true;
+  saveAi({ kind, level, board: emptyBoard(SPECS[kind]), turn: humanFirst ? 1 : 2, humanFirst, status: 'active', line: null, last: null });
+  T.view = 'ai';
+  if (!humanFirst) aiTurn();
+  drawAi();
+}
+let thinking = false;
+function aiPlay(mv) {
+  const g = loadAi(); if (!g || g.status !== 'active' || g.turn !== 1 || thinking) return;
+  const spec = SPECS[g.kind], i = landing(spec, g.board, mv); if (i < 0) return;
+  g.board[i] = 1; g.last = i;
+  const r = result(spec, g.board, i, 1);
+  if (r.status === 'active') g.turn = 2; else finishAi(g, r);
+  saveAi(g);
+  if (g.status === 'active') aiTurn();
+  drawAi(true);
+}
+function aiTurn() {
+  thinking = true;
+  setTimeout(() => {
+    const g = loadAi(); thinking = false;
+    if (!g || g.status !== 'active' || g.turn !== 2) return drawAi();
+    const spec = SPECS[g.kind], mv = aiMove(spec, g.board, 2, g.level), i = landing(spec, g.board, mv);
+    if (i < 0) return drawAi();
+    g.board[i] = 2; g.last = i;
+    const r = result(spec, g.board, i, 2);
+    if (r.status === 'active') g.turn = 1; else finishAi(g, r);
+    saveAi(g);
+    if (T.view === 'ai' && document.body.dataset.tab === 'games') drawAi(true);
+  }, 350 + Math.random() * 300);
+}
+function finishAi(g, r) {
+  g.status = r.status; g.line = r.line;
+  if (r.status === 'draw') addStat(g.kind, g.level, 'd');
+  else addStat(g.kind, g.level, g.board[g.last] === 1 ? 'w' : 'l');
+}
+function drawAi(drop) {
+  const g = loadAi(); if (!g) { T.view = 'home'; return drawHome(); }
+  const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
+  const spec = SPECS[g.kind], wrap = mk('div', 'gm-wrap gm-ai'); sc.append(wrap);
+  const top = mk('div', 'gm-aitop');
+  const back = btn('icon acc', null, () => { T.view = 'home'; drawHome(); }); back.append(C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
+  const tt = mk('div', 'grow'); tt.append(mk('b', null, spec.title), mk('small', null, 'Gegen den Computer · ' + levelName(g.level)));
+  top.append(back, tt);
+  const won = g.status === 'won' && g.board[g.last] === 1;
+  const st = mk('div', 'gm-big-st' + (won ? ' good' : g.status === 'active' && g.turn === 1 ? ' turn' : ''),
+    g.status === 'draw' ? 'Unentschieden' : g.status === 'won' ? (won ? 'Du hast gewonnen! 🎉' : 'Der Computer hat gewonnen') : g.turn === 1 ? 'Du bist dran' : 'Computer denkt…');
+  st.setAttribute('aria-live', 'polite');
+  const pl = mk('div', 'gm-pl big');
+  const pp = (pc, label) => { const p = mk('span', 'gm-pp' + (g.status === 'active' && g.turn === pc ? ' on' : '')); p.append(spec.gravity ? mk('span', 'gm-disc sm p' + pc) : svgPiece(pc), mk('span', 'gm-pn', label)); return p; };
+  pl.append(pp(1, 'Du'), mk('span', 'gm-vs', 'gegen'), pp(2, 'Computer'));
+  const bd = boardEl(spec, g.board, { line: g.line, last: g.last, drop, play: g.status === 'active' && g.turn === 1 && !thinking ? aiPlay : null });
+  bd.classList.add('big');
+  const s = aiStats(g.kind, g.level);
+  const score = mk('div', 'gm-own');
+  [['Siege', s.w], ['Niederlagen', s.l], ['Unentschieden', s.d]].forEach(([l, v]) => { const c = mk('div', 'gm-stat'); c.append(mk('b', null, String(v)), mk('small', null, l)); score.append(c); });
+  const acts = mk('div', 'gm-acts');
+  acts.append(btn(g.status === 'active' ? 'ghost' : 'gold', g.status === 'active' ? 'Neu starten' : 'Nochmal', () => startAi(g.kind, g.level)));
+  const lv = mk('div', 'gm-seg center');
+  LEVELS.forEach(([k, t]) => lv.append(btn('chip' + (g.level === k ? ' on' : ''), t, () => { T.level = k; C.lsSet('games_level', k); startAi(g.kind, k); })));
+  wrap.append(top, pl, st, bd, acts, score, lv);
+}
