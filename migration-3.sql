@@ -36,6 +36,12 @@ create policy push_delete on public.push_subscriptions for delete to authenticat
 
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 
+-- Die Edge Function läuft mit dem Service-Role-Key. In neueren Supabase-Projekten bekommt service_role
+-- Tabellenrechte nicht mehr automatisch, deshalb hier ausdrücklich (ohne diese Zeilen kommt kein Push an).
+grant usage on schema public to service_role;
+grant select on public.room_members, public.profiles, public.rooms to service_role;
+grant select, delete on public.push_subscriptions to service_role;
+
 -- Gerät speichern. Ein Gerät (endpoint) kann nacheinander von verschiedenen Konten
 -- genutzt werden (Abmelden/Anmelden). Eine fremde Zeile könnte der Browser wegen RLS
 -- nicht überschreiben, deshalb übernimmt diese Funktion die Zeile für das aktuelle Konto.
