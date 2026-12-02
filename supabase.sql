@@ -204,3 +204,12 @@ do $$ begin
   begin alter publication supabase_realtime add table public.reactions; exception when others then null; end;
   begin alter publication supabase_realtime add table public.room_members; exception when others then null; end;
 end $$;
+
+-- ---------- Zugriffsrechte für die API ----------
+grant usage on schema public to anon, authenticated;
+grant select, update on public.profiles to authenticated;
+grant select on public.rooms to authenticated;
+grant select, update, delete on public.room_members to authenticated;
+grant select, insert, delete on public.messages to authenticated;
+grant select, insert, delete on public.reactions to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
