@@ -12,6 +12,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
    4. `migration-4.sql` (Gruppenbild und Gruppenname ändern, siehe „Profil und Gruppen bearbeiten“)
    5. `migration-5.sql` (eigenen Namen ändern, siehe „Profil und Gruppen bearbeiten“)
+   6. `migration-6.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -83,6 +84,38 @@ Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abge
   die Live-Updates für `rooms` an. Wer die Push-Nachrichten nutzt, liefert danach die Function neu aus
   (`supabase functions deploy send-push --no-verify-jwt`), damit das Gruppenbild auch im Push erscheint. Ohne diesen Schritt
   funktionieren Pushes unverändert weiter.
+
+## Admin-Bereich
+
+Ein Bereich nur für den Betreiber der App (Site-Admin). Er erscheint unter *Einstellungen → Admin → Admin-Bereich*, und zwar nur
+für Konten, die in der Tabelle `site_admins` stehen. Für alle anderen ist nichts davon sichtbar, `admin.js` wird nie geladen.
+Die Sicherheit hängt nicht an der Oberfläche: Jede Funktion `admin_*` in der Datenbank prüft selbst `is_site_admin()`.
+
+- **Übersicht:** Nutzer (gesamt, neu heute und in 7 Tagen), aktive Nutzer, Jetzt online, Nachrichten, Anteil Text/Bild/Audio,
+  Reaktionen, Gruppen, Privatchats, Push-Geräte, Speicher und Datenbankgröße, zwei Diagramme (Nachrichten und neue Nutzer pro Tag,
+  30 Tage, Zahl beim Antippen) und die aktivsten Gruppen. Aktualisiert sich jede Minute, solange der Reiter offen ist.
+- **Gruppen:** alle Gruppen, auch private, mit Suche und Sortierung. Ein Tipp öffnet die Gruppe schreibgeschützt (Nachrichten, Bilder,
+  Sprachnachrichten, Reaktionen, Antworten, Pins). Die Mitglieder sehen davon nichts. Neue Nachrichten kommen alle 10 Sekunden.
+- **Privatchats:** nur Metadaten (Teilnehmer, Anzahl Nachrichten und Medien, erste und letzte Aktivität). Inhalte von Privatchats
+  sind nicht einsehbar. Das erzwingt die Datenbank, nicht nur die App.
+- **Nutzer:** Liste mit Suche, Details (ohne E-Mail-Adresse), Sperren mit Grund und Entsperren. Gesperrte Konten können lesen, aber
+  nicht mehr senden, bearbeiten, reagieren, Gruppen erstellen oder beitreten, und die Anmeldung ist gesperrt. Site-Admins können
+  nicht gesperrt werden.
+- **Moderation:** Nachricht löschen, Mitglied entfernen, Gruppe umbenennen und löschen (mit Eintippen des Gruppennamens, die
+  Standardgruppe „Allgemein“ ist ausgenommen). Jede Aktion steht im **Protokoll**.
+
+**Einrichtung:** `migration-6.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie trägt niemanden als
+Admin ein. Das geschieht einmalig von Hand im SQL Editor, über die Nutzer-ID:
+
+```sql
+-- Nutzer-ID nachschlagen: Authentication → Users, oder
+select id, username from public.profiles where username = 'DEIN_NAME';
+insert into public.site_admins (user_id) values ('NUTZER-ID') on conflict do nothing;
+```
+
+Weitere Admins werden genauso eingetragen, entfernt mit `delete from public.site_admins where user_id = '…';`. Nach dem Eintragen
+einmal die App neu laden. Bilder und Sprachnachrichten in Gruppen lädt der Admin über eine eng begrenzte Speicher-Regel, die nur für
+Ordner von Gruppen gilt (nie für Privatchats).
 
 ## Aussehen
 
