@@ -7,11 +7,14 @@ let C = null;          // Kontext aus app.js (Supabase-Client, Hilfsfunktionen, 
 let A = null;          // Zustand des Admin-Bereichs
 const STD_ROOM = '00000000-0000-0000-0000-000000000001';   // „Allgemein“ kann nicht gelöscht werden
 const PAGE = 50;
+const STORAGE_WARN = 800 * 1024 ** 2;   // Warnung ab 800 MB (Gratis-Plan: 1 GB Speicher)
+const BUCKETS = { 'chat-media': 'Medien', avatars: 'Bilder', sounds: 'Sounds', videos: 'Videos' };
 
-const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['log', 'Protokoll']];
+const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['videos', 'Videos'], ['log', 'Protokoll']];
 const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
-  unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt', delete_group: 'Gruppe gelöscht',
+  unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
+  delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', delete_group: 'Gruppe gelöscht',
 };
 
 /* ---------- Hilfen ---------- */
@@ -131,7 +134,7 @@ function selectTab(k) {
   A.tabBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   A.body.replaceChildren(); A.body.scrollTop = 0;
   const wrap = C.mk('div', 'adm-wrap'); A.body.append(wrap); A.wrap = wrap;
-  ({ overview: tabOverview, groups: tabGroups, dms: tabDms, users: tabUsers, log: tabLog })[k](wrap);
+  ({ overview: tabOverview, groups: tabGroups, dms: tabDms, users: tabUsers, videos: tabVideos, log: tabLog })[k](wrap);
 }
 
 /* ---------- Übersicht ---------- */
@@ -169,7 +172,8 @@ function drawOverview(wrap, s) {
     tile('Gruppen', num(Number(s.groups_public) + Number(s.groups_private)), `${num(s.groups_public)} öffentlich · ${num(s.groups_private)} privat`),
     tile('Privatchats', num(s.dms)),
     tile('Push-Geräte', num(s.push_devices)),
-    tile('Speicher', bytes(stTotal), Object.entries(storage).map(([k, v]) => `${k === 'chat-media' ? 'Medien' : k === 'avatars' ? 'Bilder' : k} ${bytes(v)}`).join(' · ') || 'leer'),
+    tile('Speicher', bytes(stTotal), (stTotal >= STORAGE_WARN ? 'Fast voll! Gratis-Plan: 1 GB. ' : 'von 1 GB im Gratis-Plan · ')
+      + (Object.entries(storage).map(([k, v]) => `${BUCKETS[k] || k} ${bytes(v)}`).join(' · ') || 'leer'), stTotal >= STORAGE_WARN ? 'warn' : ''),
     tile('Datenbank', bytes(s.db_bytes), 'von 500 MB im Gratis-Plan'),
     tile('Gesperrt', num(s.banned), s.banned ? 'Konten' : 'niemand', s.banned ? 'warn' : ''),
   );
@@ -424,11 +428,109 @@ function tabLog(wrap) {
       else if (l.action === 'ban_user') target = `${d.username || '?'}${d.reason ? ' · Grund: ' + d.reason : ''}`;
       else if (l.action === 'unban_user') target = d.username || '?';
       else if (l.action === 'delete_sound') target = `„${d.name || '?'}“ von ${d.author || '?'}`;
+      else if (l.action === 'delete_video') target = `von ${d.author || '?'}${d.description ? ': „' + d.description + '“' : ''}`;
+      else if (l.action === 'delete_video_comment') target = `von ${d.author || '?'}: „${d.body || ''}“`;
+      else if (l.action === 'resolve_video_reports') target = `${num(d.reports)} Meldung${Number(d.reports) === 1 ? '' : 'en'} zu einem Video`;
       else if (l.action === 'rename_group') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
       else if (l.action === 'delete_group') target = `„${d.name || '?'}“ · ${num(d.messages)} Nachrichten · ${num(d.members)} Mitglieder · ${num(d.files)} Dateien`;
       li.append(C.mk('div', 'adm-logt', target), C.mk('span', 'stat', 'durch ' + (l.admin_name || 'gelöschtes Konto')));
       return li;
     },
+  });
+}
+
+/* ---------- Videos: Meldungen, Speicher, Löschen (migration-9.sql) ---------- */
+const vurl = new Map();
+async function videoSigned(path) {
+  const c = vurl.get(path); if (c && c.exp > Date.now()) return c.url;
+  const { data, error } = await C.sb.storage.from('videos').createSignedUrl(path, 600);
+  if (error || !data) return null;
+  vurl.set(path, { url: data.signedUrl, exp: Date.now() + 540e3 });
+  return data.signedUrl;
+}
+function tabVideos(wrap) {
+  A.sub.textContent = 'Gemeldete Videos zuerst';
+  const stats = C.mk('div', 'adm-tiles'); stats.append(C.mk('p', 'adm-note', 'Lade…'));
+  wrap.append(stats);
+  rpc('admin_video_stats').then(s => {
+    const lim = s.limits || {}, max = Number(lim.max_total_bytes) || 500 * 1024 ** 2, used = Number(s.video_bytes) || 0;
+    stats.replaceChildren(
+      tile('Videos', num(s.videos), `höchstens ${num(lim.max_per_user || 3)} pro Person`),
+      tile('Speicher Videos', bytes(used), `von ${bytes(max)} (${pct(used, max)} %)`, used >= max * 0.9 ? 'warn' : ''),
+      tile('Offene Meldungen', num(s.open_reports), s.open_reports ? 'bitte ansehen' : 'keine', s.open_reports ? 'warn' : ''),
+      tile('Likes · Kommentare', `${num(s.likes)} · ${num(s.comments)}`),
+    );
+  }).catch(e => { if (e.message?.includes('admin_video_stats') || /PGRST202|Funktion fehlt|could not find/i.test(e.message)) stats.replaceChildren(C.mk('p', 'adm-note bad', 'migration-9.sql fehlt noch (siehe README, Abschnitt Videos).')); else stats.replaceChildren(C.mk('p', 'adm-note bad', errText(e))); });
+  let reported = true;
+  const seg = C.mk('div', 'tabs adm-seg');
+  const opts = [[true, 'Gemeldet'], [false, 'Alle']];
+  const bs = opts.map(([k, t]) => { const b = btn(k === reported ? 'on' : '', t, () => { reported = k; bs.forEach((x, i) => x.classList.toggle('on', opts[i][0] === k)); A.lists.videos.reload(); }); seg.append(b); return b; });
+  A.lists.videos = listTab(wrap, {
+    extra: seg, empty: 'Keine Videos.',
+    load: (_, off) => rpc('admin_list_videos', { p_reported: reported, p_limit: PAGE, p_offset: off }),
+    item: v => {
+      const li = C.mk('div', 'li adm-li'), th = C.mk('div', 'adm-vthumb');
+      if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) th.style.backgroundImage = `url("${u}")`; });
+      li.append(th);
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, v.username || 'gelöschtes Konto');
+      if (Number(v.open_reports)) nm.append(C.mk('span', 'adm-pill bad', `${num(v.open_reports)} gemeldet`));
+      t.append(nm);
+      if (v.description) t.append(C.mk('span', 'stat adm-wrap-text', v.description));
+      t.append(C.mk('span', 'stat', `${Math.round(v.duration)} s · ${bytes(v.size_bytes)} · ${num(v.likes)} Likes · ${num(v.comments)} Kommentare · ${fmtRel(v.created_at)}`));
+      li.append(t, chev()); li.onclick = () => openVideoAdmin(v); return li;
+    },
+  });
+}
+async function openVideoAdmin(v) {
+  let reports = [], comments = [];
+  try {
+    [reports, comments] = await Promise.all([
+      rpc('admin_get_video_reports', { p_video: v.id }),
+      C.sb.from('video_comments').select('id,user_id,parent_id,body,created_at').eq('video_id', v.id).order('created_at', { ascending: true }).limit(500).then(r => { if (r.error) throw r.error; return r.data || []; }),
+    ]);
+  } catch (e) { return C.toast(errText(e)); }
+  const names = new Map();
+  await Promise.all([...new Set(comments.map(c => c.user_id))].map(async id => { const { data } = await C.sb.from('profiles').select('id,username').eq('id', id).maybeSingle(); if (data) names.set(id, data.username); }));
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Video von ' + (v.username || 'gelöschtem Konto')));
+    const vid = document.createElement('video'); vid.className = 'adm-video'; vid.controls = true; vid.playsInline = true; vid.preload = 'metadata';
+    videoSigned(v.path).then(u => { if (u) vid.src = u; });
+    if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) vid.poster = u; });
+    box.append(vid);
+    if (v.description) box.append(C.mk('p', 'adm-wrap-text', v.description));
+    box.append(C.mk('h4', null, `Offene Meldungen (${reports.length})`));
+    if (!reports.length) box.append(C.mk('p', null, 'Keine.'));
+    reports.forEach(r => {
+      const d = C.mk('div', 'adm-log'); const top = C.mk('div', 'adm-logtop');
+      top.append(C.mk('b', null, r.reason || 'Ohne Grund'), C.mk('span', 'stat', fmtDateTime(r.created_at))); d.append(top);
+      d.append(C.mk('div', 'adm-logt', r.comment_id ? `Kommentar von ${r.comment_author || '?'}: „${r.comment_body || 'gelöscht'}“` : 'Das Video selbst'));
+      d.append(C.mk('span', 'stat', 'gemeldet von ' + (r.reporter || '?'))); box.append(d);
+    });
+    if (reports.length) box.append(btn('ghost adm-wide', 'Meldungen als erledigt markieren', () => confirmSheet({
+      title: 'Meldungen erledigen?', text: 'Das Video bleibt online. Die Meldungen verschwinden aus der Liste.', ok: 'Erledigt', danger: false,
+      onOk: async () => { await rpc('admin_resolve_video_reports', { p_video: v.id }); C.toast('Meldungen erledigt'); A.lists.videos?.reload(); },
+    })));
+    box.append(C.mk('h4', null, `Kommentare (${comments.length})`));
+    if (!comments.length) box.append(C.mk('p', null, 'Keine.'));
+    comments.forEach(c => {
+      const r = C.mk('div', 'srow adm-vcom' + (c.parent_id ? ' reply' : '')), t = C.mk('div', 'grow');
+      t.append(C.mk('b', null, names.get(c.user_id) || '?'), C.mk('span', 'stat adm-wrap-text', c.body));
+      const del = btn('ghost sm danger', 'Löschen', () => confirmSheet({
+        title: 'Kommentar löschen?', text: c.parent_id ? null : 'Antworten darauf werden mitgelöscht.', ok: 'Löschen',
+        onOk: async () => { await rpc('admin_delete_video_comment', { p_comment: c.id }); C.toast('Kommentar gelöscht'); A.lists.videos?.reload(); },
+      }));
+      r.append(t, del); box.append(r);
+    });
+    box.append(C.mk('h4', null, 'Moderation'));
+    box.append(C.mk('p', null, 'Um die Person zu sperren, öffne sie im Tab „Nutzer“.'));
+    box.append(btn('gold danger-fill', 'Video löschen', () => confirmSheet({
+      title: 'Video löschen?', text: 'Das Video wird mit allen Likes, Kommentaren und Meldungen gelöscht.', ok: 'Löschen',
+      onOk: async () => {
+        const r = await rpc('admin_delete_video', { p_video: v.id });
+        if (r?.paths?.length) await C.sb.storage.from('videos').remove(r.paths);
+        C.toast('Video gelöscht'); A.lists.videos?.reload();
+      },
+    })));
   });
 }
 

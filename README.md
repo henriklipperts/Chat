@@ -181,6 +181,49 @@ Opus/WebM. Am sichersten für alle Geräte sind mp3 und m4a; ogg/webm spielen ä
 
 Test: `node tests/smoke/chat.mjs [--shots <ordner>]`.
 
+## Videos
+
+Der dritte Tab **Videos** zeigt kurze Videos der Nutzer im Vollbild, wie bei TikTok oder Reels. `videos.js` und `videos.css`
+werden erst geladen, wenn der Tab zum ersten Mal geöffnet wird. Videos sehen nur angemeldete Nutzer.
+
+- **Für dich:** zufällige Reihenfolge, ungesehene Videos zuerst, keine Wiederholung in einer Sitzung. Hochwischen für das
+  nächste Video (am Computer: Pfeiltasten). Videos starten stumm (iOS erlaubt nichts anderes), **Tippen** schaltet den Ton
+  an oder aus, **Doppeltippen** gibt ein Gefällt mir. Rechts: Profil, ❤️ Gefällt mir, 💬 Kommentare, 🔖 Speichern,
+  Teilen (Link `#video=<id>` öffnet genau dieses Video), ⋯ (Melden, eigenes Video löschen, als Admin löschen).
+- **Kommentare:** Bottom-Sheet mit Blasen wie im Chat, eine Ebene Antworten. Eigene Kommentare kann man löschen,
+  fremde melden. Die Person, die das Video hochgeladen hat, ist als „Ersteller“ markiert.
+- **Gespeichert** und **Meine:** Raster mit Vorschaubildern. Gespeichertes ist privat.
+- **Hochladen (＋):** aus der Galerie oder direkt mit der Kamera, Beschreibung bis 150 Zeichen.
+
+**Grenzen wegen des Gratis-Plans** (1 GB Speicher für alles, begrenzter Datenverkehr):
+
+| Grenze | Wert | geprüft von |
+|---|---|---|
+| Länge | 30 Sekunden | App und Datenbank |
+| Dateigröße | 15 MB | Bucket und Datenbank |
+| Videos pro Person | 3 | Datenbank |
+| alle Videos zusammen | 500 MB | Datenbank |
+
+Vor dem Hochladen verkleinert die App das Video im Browser auf höchstens 720 p (kurze Seite) und etwa 1,2 Mbit/s
+(Canvas + MediaRecorder, ohne Build-Schritt). Das dauert ungefähr so lange wie das Video, die App muss dabei offen bleiben.
+Ergebnis: H.264/MP4, wo der Browser das kann (Safari, aktuelles Chrome), sonst WebM. Ein 30-Sekunden-Video wird so etwa
+4 bis 6 MB groß. Klappt das Verkleinern nicht oder wird die Datei nicht kleiner, wird das Original genommen, wenn es unter
+15 MB liegt. Damit der Datenverkehr reicht, lädt die App nur das aktuelle und das nächste Video und speichert jede Datei pro
+Gerät im Browser-Cache (`vid-media-v1`, höchstens 40 Videos), sie wird also nur einmal heruntergeladen.
+
+**Moderation:** Im Admin-Bereich gibt es den Tab **Videos** mit Anzahl, Speicherverbrauch, offenen Meldungen und der
+Liste (gemeldete zuerst). Dort kann man ein Video ansehen, Meldungen lesen und erledigen, einzelne Kommentare oder das ganze
+Video löschen (steht im Protokoll). Sperren geht wie bisher im Tab *Nutzer*: Gesperrte können nichts hochladen, liken,
+kommentieren oder melden, aber weiter schauen. Die Übersicht zeigt den Speicher nach Bereichen und warnt ab 800 MB.
+
+**Einrichtung:** `migration-9.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen, braucht
+`migration-7.sql`). Sie legt die Tabellen `videos`, `video_likes`, `video_saves`, `video_comments`, `video_reports`, die
+Funktion `video_feed` und den privaten Bucket `videos` an (15 MB, nur MP4/WebM/MOV und JPEG für Vorschaubilder).
+
+**Nur auf einem echten Gerät prüfbar:** Autoplay und Ton auf dem iPhone, Kamera-Aufnahme, Verkleinern in Safari (iOS 14.5
+oder neuer) und das Wischgefühl. Hinweis: iPhones nehmen standardmäßig in HEVC auf. Klappt das Verkleinern auf einem iPhone
+nicht und wird das Original (MOV/HEVC) hochgeladen, können manche Android-Geräte es nicht abspielen.
+
 ## Aussehen
 
 Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:

@@ -100,7 +100,7 @@ export function createClient() {
       from: b => ({
         getPublicUrl: p => ({ data: { publicUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#7a9"/></svg>`) } }),
         createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s, ps); return { data: ps.map(p => ({ path: p, signedUrl: b === 'sounds' || /\.(m4a|webm|wav)$/.test(p) ? WAV_URL : (M().images?.[p] || svgUrl(p)), error: null })), error: null }; },
-        createSignedUrl: async (p, s) => { log('sign', b, p, s); if (b === 'sounds' || /\.(m4a|webm|wav)$/.test(p)) return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: M().images?.[p] || svgUrl(p) }, error: null }; },
+        createSignedUrl: async (p, s) => { log('sign', b, p, s); if (M().sign) { const u = M().sign(b, p); if (u) return { data: { signedUrl: u }, error: null }; } if (b === 'sounds' || /\.(m4a|webm|wav)$/.test(p)) return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: M().images?.[p] || svgUrl(p) }, error: null }; },
         upload: async (p, blob, o) => {
           log('upload', b, p, blob?.size, o?.contentType);
           if (M().failUpload) return { error: { message: 'Failed to fetch' } };
