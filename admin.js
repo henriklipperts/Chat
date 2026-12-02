@@ -1,0 +1,673 @@
+// Admin-Bereich für den Betreiber (Site-Admin).
+// Wird von app.js nur per dynamic import geladen, wenn rpc('is_site_admin') true liefert.
+// Sicherheit hängt NICHT an diesem Code: Jede admin_*-Funktion in der Datenbank prüft selbst
+// is_site_admin(), und Privatchats liefert die Datenbank nur als Metadaten (siehe migration-6.sql).
+
+let C = null;          // Kontext aus app.js (Supabase-Client, Hilfsfunktionen, Zustand)
+let A = null;          // Zustand des Admin-Bereichs
+const STD_ROOM = '00000000-0000-0000-0000-000000000001';   // „Allgemein“ kann nicht gelöscht werden
+const PAGE = 50;
+
+const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['log', 'Protokoll']];
+const ACTIONS = {
+  delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
+  unban_user: 'Nutzer entsperrt', rename_group: 'Gruppe umbenannt', delete_group: 'Gruppe gelöscht',
+};
+
+/* ---------- Hilfen ---------- */
+const nf = new Intl.NumberFormat('de-DE');
+const num = n => nf.format(Number(n) || 0);
+function bytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' GB';
+  if (n >= 1024 ** 2) return (n / 1024 ** 2).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+function fmtDate(t) { return t ? new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) : '–'; }
+function fmtDateTime(t) { return t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–'; }
+function fmtRel(t) {
+  if (!t) return 'nie';
+  const s = (Date.now() - new Date(t).getTime()) / 1000;
+  if (s < 60) return 'gerade eben';
+  if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`;
+  if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`;
+  if (s < 172800) return 'gestern';
+  if (s < 7 * 86400) return `vor ${Math.floor(s / 86400)} Tagen`;
+  return fmtDate(t);
+}
+const pct = (a, b) => b ? Math.round(a * 100 / b) : 0;
+function btn(cls, text, fn) { const b = C.mk('button', cls, text); b.type = 'button'; if (fn) b.onclick = fn; return b; }
+async function rpc(name, args) {
+  const { data, error } = await C.sb.rpc(name, args);
+  if (error) throw new Error(error.message || 'Fehler');
+  return data;
+}
+const errText = e => String(e?.message || e || 'Fehler');
+
+// Bestätigungsdialog (Sheet). confirmText: Text, den man eintippen muss (z. B. Gruppenname)
+function confirmSheet({ title, text, ok, danger = true, input, confirmText, onOk }) {
+  C.openModal(box => {
+    box.append(C.mk('h3', null, title));
+    if (text) box.append(C.mk('p', null, text));
+    let field = null;
+    if (input || confirmText != null) {
+      field = C.mk('input'); field.type = 'text'; field.autocomplete = 'off'; field.spellcheck = false;
+      field.placeholder = input?.placeholder || confirmText || ''; field.maxLength = input?.maxLength || 200;
+      field.setAttribute('aria-label', input?.label || title);
+      if (input?.value) field.value = input.value;
+      box.append(field);
+    }
+    const go = btn(danger ? 'gold danger-fill' : 'gold', ok), cancel = btn('ghost', 'Abbrechen', C.closeModal);
+    const check = () => { go.disabled = confirmText != null && field.value.trim() !== confirmText; };
+    if (field) field.addEventListener('input', check);
+    check();
+    go.onclick = async () => {
+      go.disabled = true;
+      try { await onOk(field ? field.value.trim() : null); C.closeModal(); }
+      catch (e) { C.toast(errText(e)); go.disabled = false; }
+    };
+    const row = C.mk('div', 'adm-btns'); row.append(go, cancel); box.append(row);
+  });
+}
+
+/* ---------- Öffnen und Schließen ---------- */
+export function openAdmin(ctx) {
+  C = ctx;
+  if (A?.root?.isConnected) { A.root.classList.remove('hidden'); return; }
+  A = { tab: 'overview', timer: 0, group: null, stats: null, lists: {} };
+  const root = C.mk('div', 'adm'); root.id = 'admin'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Admin-Bereich');
+  const head = C.mk('header', 'adm-head');
+  const back = C.iconBtn('back', 'Zurück', () => goBack()); back.classList.add('icon', 'acc');
+  const tt = C.mk('div', 'grow'); tt.append(C.mk('div', 'adm-title', 'Admin-Bereich'));
+  A.sub = C.mk('div', 'adm-sub', ''); tt.append(A.sub);
+  const ref = C.iconBtn('refresh', 'Aktualisieren', () => refresh()); ref.classList.add('icon');
+  head.append(back, tt, ref);
+  const tabs = C.mk('nav', 'adm-tabs'); tabs.setAttribute('role', 'tablist');
+  A.tabBtns = TABS.map(([k, t]) => {
+    const b = btn('', t, () => selectTab(k)); b.setAttribute('role', 'tab'); b.dataset.k = k; tabs.append(b); return b;
+  });
+  A.body = C.mk('div', 'adm-body');
+  A.view = C.mk('div', 'adm-view hidden');
+  root.append(head, tabs, A.body, A.view);
+  document.body.append(root);
+  A.root = root;
+  if (C.mobileMq.matches) history.pushState({ admin: 'main' }, '');
+  addEventListener('popstate', onPop);
+  document.addEventListener('keydown', onKey, true);   // vor app.js: ein offenes Sheet schließt zuerst nur das Sheet
+  document.addEventListener('visibilitychange', onVis);
+  selectTab('overview');
+}
+function closeAdmin() {
+  stopTimers();
+  removeEventListener('popstate', onPop);
+  document.removeEventListener('keydown', onKey, true);
+  document.removeEventListener('visibilitychange', onVis);
+  A?.root?.remove(); A = null;
+}
+function onPop() {
+  if (!A) return;
+  const st = history.state?.admin;
+  if (!st) return closeAdmin();
+  if (st === 'main' && A.group) closeGroup(true);
+}
+function onKey(e) {
+  if (e.key !== 'Escape' || !A) return;
+  if (!document.getElementById('modal')?.classList.contains('hidden')) return;   // erst das Sheet schließen (macht app.js)
+  if (document.querySelector('.lightbox')) return;
+  goBack();
+}
+function onVis() { if (!document.hidden && A) { if (A.group) pollGroup(); else if (A.tab === 'overview') loadOverview(); } }
+function goBack() {
+  if (!A) return;
+  if (C.mobileMq.matches && history.state?.admin) { history.back(); return; }
+  if (A.group) closeGroup(true); else closeAdmin();
+}
+function stopTimers() { if (A) { clearInterval(A.timer); A.timer = 0; clearInterval(A.gtimer); A.gtimer = 0; } }
+function refresh() { if (A.group) pollGroup(true); else selectTab(A.tab); }
+
+function selectTab(k) {
+  A.tab = k; stopTimers();
+  A.tabBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  A.body.replaceChildren(); A.body.scrollTop = 0;
+  const wrap = C.mk('div', 'adm-wrap'); A.body.append(wrap); A.wrap = wrap;
+  ({ overview: tabOverview, groups: tabGroups, dms: tabDms, users: tabUsers, log: tabLog })[k](wrap);
+}
+
+/* ---------- Übersicht ---------- */
+function tabOverview(wrap) {
+  wrap.append(C.mk('p', 'adm-note', 'Lade Kennzahlen…'));
+  loadOverview();
+  A.timer = setInterval(() => { if (!document.hidden && A?.tab === 'overview' && !A.group) loadOverview(); }, 60000);
+}
+async function loadOverview() {
+  const wrap = A.wrap;
+  try {
+    const s = await rpc('admin_stats');
+    if (!A || A.tab !== 'overview' || A.wrap !== wrap) return;
+    A.stats = s; drawOverview(wrap, s);
+  } catch (e) { if (A?.wrap === wrap) { wrap.replaceChildren(C.mk('p', 'adm-note bad', 'Kennzahlen konnten nicht geladen werden: ' + errText(e))); } }
+}
+function tile(label, value, sub, cls) {
+  const t = C.mk('div', 'adm-tile' + (cls ? ' ' + cls : ''));
+  t.append(C.mk('div', 'adm-tl', label), C.mk('div', 'adm-tv', value));
+  if (sub) t.append(C.mk('div', 'adm-ts', sub));
+  return t;
+}
+function drawOverview(wrap, s) {
+  const y = wrap.closest('.adm-body')?.scrollTop || 0;
+  wrap.replaceChildren();
+  A.sub.textContent = 'Stand ' + new Date(s.generated_at || Date.now()).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' · aktualisiert jede Minute';
+  const storage = s.storage_bytes || {}, stTotal = Object.values(storage).reduce((a, b) => a + Number(b || 0), 0);
+  const grid = C.mk('div', 'adm-tiles');
+  grid.append(
+    tile('Nutzer', num(s.users_total), `+${num(s.users_today)} heute · +${num(s.users_7d)} in 7 Tagen`),
+    tile('Jetzt online', num(C.onlineCount()), 'Geräte mit offener App', 'live'),
+    tile('Aktive Nutzer', num(s.active_24h), `24 Std. · ${num(s.active_7d)} in 7 Tagen`),
+    tile('Nachrichten', num(s.messages_total), `${num(s.messages_today)} heute · ${num(s.messages_7d)} in 7 Tagen`),
+    tile('Reaktionen', num(s.reactions_total)),
+    tile('Gruppen', num(Number(s.groups_public) + Number(s.groups_private)), `${num(s.groups_public)} öffentlich · ${num(s.groups_private)} privat`),
+    tile('Privatchats', num(s.dms)),
+    tile('Push-Geräte', num(s.push_devices)),
+    tile('Speicher', bytes(stTotal), Object.entries(storage).map(([k, v]) => `${k === 'chat-media' ? 'Medien' : k === 'avatars' ? 'Bilder' : k} ${bytes(v)}`).join(' · ') || 'leer'),
+    tile('Datenbank', bytes(s.db_bytes), 'von 500 MB im Gratis-Plan'),
+    tile('Gesperrt', num(s.banned), s.banned ? 'Konten' : 'niemand', s.banned ? 'warn' : ''),
+  );
+  wrap.append(grid);
+
+  // Anteil Text, Bild, Audio
+  const tot = Number(s.messages_total) || 0;
+  const mix = C.mk('div', 'adm-card');
+  mix.append(C.mk('h4', null, 'Nachrichten nach Art'));
+  [['Text', s.messages_text], ['Bild', s.messages_image], ['Audio', s.messages_audio]].forEach(([l, v]) => {
+    const r = C.mk('div', 'adm-mix'), bar = C.mk('div', 'adm-mixbar'), fill = C.mk('i');
+    fill.style.width = pct(v, tot) + '%'; bar.append(fill);
+    r.append(C.mk('span', 'adm-mixl', l), bar, C.mk('span', 'adm-mixv', `${pct(v, tot)} % · ${num(v)}`));
+    mix.append(r);
+  });
+
+  const charts = C.mk('div', 'adm-charts');
+  charts.append(chartCard('Nachrichten pro Tag', s.daily || [], 'messages', 'Nachrichten'), chartCard('Neue Nutzer pro Tag', s.daily || [], 'users', 'neue Nutzer'));
+  wrap.append(charts);
+
+  const top = C.mk('div', 'adm-card');
+  top.append(C.mk('h4', null, 'Aktivste Gruppen (7 Tage)'));
+  if (!s.top_groups?.length) top.append(C.mk('p', 'adm-note', 'Noch keine Gruppen.'));
+  (s.top_groups || []).forEach((g, i) => {
+    const li = C.mk('div', 'li adm-li');
+    li.append(C.mk('span', 'adm-rank', String(i + 1)), C.groupAvatar(g.name, 'sm', g.avatar_path));
+    const t = C.mk('div', 'grow'); t.append(C.mk('b', null, g.name || 'Gruppe'), C.mk('span', 'stat', `${num(g.messages_7d)} Nachrichten · zuletzt ${fmtRel(g.last_activity)}`));
+    li.append(t, chev()); li.onclick = () => openGroup(g.id); top.append(li);
+  });
+  const two = C.mk('div', 'adm-two'); two.append(top, mix); wrap.append(two);
+  const b = wrap.closest('.adm-body'); if (b) b.scrollTop = y;
+}
+function chev() { const s = C.ico('chev'); s.classList.add('adm-chev'); return s; }
+
+// Säulendiagramm als SVG (ohne Bibliothek). Tippen oder Zeigen auf einen Tag zeigt die Zahl.
+function chartCard(title, daily, key, unit) {
+  const card = C.mk('div', 'adm-card adm-chart');
+  const total = daily.reduce((a, d) => a + Number(d[key] || 0), 0);
+  const h = C.mk('div', 'adm-chead'); h.append(C.mk('h4', null, title), C.mk('span', 'adm-csum', `${num(total)} in 30 Tagen`));
+  const box = C.mk('div', 'adm-cbox'), tip = C.mk('div', 'adm-tip hidden');
+  box.append(tip); card.append(h, box);
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const dayName = d => new Date(d + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
+  let sel = -1;
+  const draw = () => {
+    const W = Math.max(200, box.clientWidth || 300), H = 132, top = 18, bottom = 22, n = daily.length || 1;
+    const max = Math.max(1, ...daily.map(d => Number(d[key] || 0)));
+    const plotH = H - top - bottom, step = W / n, bw = Math.max(2, step - 2);
+    box.querySelector('svg')?.remove();
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${title}: ${num(total)} in 30 Tagen, höchstens ${num(max)} an einem Tag` });
+    svg.append(el('line', { x1: 0, x2: W, y1: H - bottom + .5, y2: H - bottom + .5, class: 'adm-base' }));
+    svg.append(Object.assign(el('text', { x: 0, y: 11, class: 'adm-ax' }), { textContent: 'max. ' + num(max) }));
+    daily.forEach((d, i) => {
+      const v = Number(d[key] || 0), bh = v ? Math.max(3, plotH * v / max) : 0, x = i * step + 1, yy = H - bottom - bh;
+      if (bh) {
+        const r = Math.min(3, bw / 2, bh);
+        svg.append(el('path', { class: 'adm-col' + (i === sel ? ' on' : ''), d: `M${x},${H - bottom} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${H - bottom} Z` }));
+      }
+      const hit = el('rect', { x: i * step, y: 0, width: step, height: H, class: 'adm-hit' });
+      hit.addEventListener('pointerenter', ev => { if (ev.pointerType === 'mouse') show(i); });
+      hit.addEventListener('click', ev => { ev.stopPropagation(); show(i); });
+      svg.append(hit);
+    });
+    if (daily.length) {
+      svg.append(Object.assign(el('text', { x: 0, y: H - 6, class: 'adm-ax' }), { textContent: dayName(daily[0].day) }));
+      svg.append(Object.assign(el('text', { x: W, y: H - 6, class: 'adm-ax', 'text-anchor': 'end' }), { textContent: 'heute' }));
+    }
+    svg.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') { sel = -1; tip.classList.add('hidden'); draw(); } });
+    box.append(svg);
+    if (sel >= 0) place(sel, step, W);
+  };
+  const place = (i, step, W) => {
+    const d = daily[i]; tip.textContent = `${dayName(d.day)}: ${num(d[key])} ${unit}`; tip.classList.remove('hidden');
+    const x = i * step + step / 2, w = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(W - w, x - w / 2)) + 'px';
+  };
+  const show = i => { sel = i; draw(); };
+  new ResizeObserver(() => draw()).observe(box);
+  requestAnimationFrame(draw);
+  return card;
+}
+
+/* ---------- Listen (Gruppen, Privatchats, Nutzer, Protokoll) ---------- */
+// Liste mit Suche und "Mehr laden". load(search, offset) → { items, total }
+function listTab(wrap, { placeholder, extra, load, item, empty }) {
+  const bar = C.mk('div', 'adm-bar');
+  let q = null;
+  if (placeholder) {
+    q = C.mk('input', 'adm-search'); q.type = 'search'; q.placeholder = placeholder; q.autocomplete = 'off'; q.setAttribute('aria-label', placeholder);
+    bar.append(q);
+  }
+  if (extra) bar.append(extra);
+  const count = C.mk('div', 'adm-count'), list = C.mk('div', 'adm-list'), more = btn('ghost adm-more hidden', 'Mehr laden');
+  wrap.append(bar, count, list, more);
+  let items = [], seq = 0, t = 0;
+  const run = async (append) => {
+    const my = ++seq;
+    if (!append) { items = []; list.replaceChildren(C.mk('p', 'adm-note', 'Lade…')); }
+    more.disabled = true;
+    try {
+      const r = await load(q ? q.value.trim() : null, items.length);
+      if (my !== seq || !wrap.isConnected) return;
+      if (!append) list.replaceChildren();
+      items = items.concat(r.items || []);
+      (r.items || []).forEach(x => list.append(item(x)));
+      if (!items.length) list.append(C.mk('p', 'adm-note', empty));
+      count.textContent = r.total != null ? `${num(r.total)} ${r.total === 1 ? 'Eintrag' : 'Einträge'}` : '';
+      more.classList.toggle('hidden', items.length >= (r.total || 0));
+    } catch (e) { if (my === seq) list.replaceChildren(C.mk('p', 'adm-note bad', errText(e))); }
+    more.disabled = false;
+  };
+  more.onclick = () => run(true);
+  if (q) q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => run(false), 300); });
+  run(false);
+  return { reload: () => run(false) };
+}
+
+function tabGroups(wrap) {
+  A.sub.textContent = 'Alle Gruppen, auch private';
+  let sort = 'active';
+  const seg = C.mk('div', 'tabs adm-seg'); seg.style.gridTemplateColumns = 'repeat(3,1fr)';
+  const opts = [['active', 'Aktivste'], ['new', 'Neueste'], ['members', 'Mitglieder']];
+  const bs = opts.map(([k, t]) => { const b = btn(k === sort ? 'on' : '', t, () => { sort = k; bs.forEach((x, i) => x.classList.toggle('on', opts[i][0] === k)); L.reload(); }); seg.append(b); return b; });
+  const L = listTab(wrap, {
+    placeholder: 'Gruppen suchen…', extra: seg, empty: 'Keine Gruppen gefunden.',
+    load: (s, off) => rpc('admin_list_rooms', { p_kind: 'group', p_search: s || null, p_limit: PAGE, p_offset: off, p_sort: sort }),
+    item: g => {
+      const li = C.mk('div', 'li adm-li'); li.append(C.groupAvatar(g.name, '', g.avatar_path));
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, g.name || 'Gruppe');
+      nm.append(C.mk('span', 'adm-pill', g.is_public ? 'öffentlich' : 'privat'));
+      t.append(nm, C.mk('span', 'stat', `${num(g.member_count)} Mitglieder · ${num(g.message_count)} Nachrichten · aktiv ${fmtRel(g.last_activity)}`));
+      t.append(C.mk('span', 'stat', `Erstellt ${fmtDate(g.created_at)}${g.created_by ? ' von ' + g.created_by.username : ''}`));
+      li.append(t, chev()); li.onclick = () => openGroup(g.id); return li;
+    },
+  });
+  A.lists.groups = L;
+}
+
+function pairAvatars(ps) {
+  const w = C.mk('div', 'adm-pair');
+  (ps || []).slice(0, 2).forEach(p => w.append(C.avatar(p, 'sm')));
+  return w;
+}
+const pairName = ps => (ps || []).map(p => p.username).join(' & ') || 'Unbekannt';
+function tabDms(wrap) {
+  A.sub.textContent = 'Nur Metadaten, Inhalte sind nicht einsehbar';
+  wrap.append(privacyNote());
+  listTab(wrap, {
+    placeholder: 'Nach Namen suchen…', empty: 'Keine Privatchats gefunden.',
+    load: (s, off) => rpc('admin_list_rooms', { p_kind: 'dm', p_search: s || null, p_limit: PAGE, p_offset: off }),
+    item: d => {
+      const li = C.mk('div', 'li adm-li'); li.append(pairAvatars(d.participants));
+      const t = C.mk('div', 'grow'); t.append(C.mk('b', null, pairName(d.participants)),
+        C.mk('span', 'stat', `${num(d.message_count)} Nachrichten · ${num(d.media_count)} Medien · zuletzt ${fmtRel(d.last_activity)}`));
+      li.append(t, chev()); li.onclick = () => openDmSheet(d); return li;
+    },
+  });
+}
+function privacyNote() {
+  const n = C.mk('div', 'adm-privacy'); n.append(C.ico('lock'), C.mk('span', null, 'Inhalte von Privatchats sind nicht einsehbar'));
+  return n;
+}
+function openDmSheet(d) {
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Privatchat'));
+    box.append(privacyNote());
+    (d.participants || []).forEach(p => {
+      const li = C.mk('div', 'li'); li.append(C.avatar(p, 'sm'));
+      const g = C.mk('div', 'grow'); g.append(C.mk('b', null, p.username)); li.append(g, chev());
+      li.onclick = () => openUser(p.id); box.append(li);
+    });
+    const grp = C.mk('div', 'sgrp');
+    [['Nachrichten', num(d.message_count)], ['Medien', num(d.media_count)], ['Erste Aktivität', fmtDateTime(d.first_activity)], ['Letzte Aktivität', fmtDateTime(d.last_activity)]]
+      .forEach(([k, v]) => { const r = C.mk('div', 'srow'); r.append(C.mk('span', 'grow', k), C.mk('b', null, v)); grp.append(r); });
+    box.append(C.mk('h4', null, 'Metadaten'), grp);
+  });
+}
+
+function tabUsers(wrap) {
+  A.sub.textContent = 'Keine E-Mail-Adressen, nur Profildaten';
+  A.lists.users = listTab(wrap, {
+    placeholder: 'Nutzer suchen…', empty: 'Niemand gefunden.',
+    load: (s, off) => rpc('admin_list_users', { p_search: s || null, p_limit: PAGE, p_offset: off }),
+    item: u => {
+      const li = C.mk('div', 'li adm-li'); li.append(C.avatar(u, ''));
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, u.username);
+      if (u.banned) nm.append(C.mk('span', 'adm-pill bad', 'gesperrt'));
+      if (u.is_site_admin) nm.append(C.mk('span', 'badge-admin', 'Site-Admin'));
+      t.append(nm);
+      if (u.status) t.append(C.mk('span', 'stat', u.status));
+      t.append(C.mk('span', 'stat', `${num(u.message_count)} Nachrichten · ${num(u.group_count)} Gruppen · aktiv ${fmtRel(u.last_active)}`));
+      li.append(t, chev()); li.onclick = () => openUser(u.id); return li;
+    },
+  });
+}
+
+async function openUser(id) {
+  let u;
+  try { u = await rpc('admin_get_user', { p_user: id }); } catch (e) { return C.toast(errText(e)); }
+  C.openModal(box => {
+    const w = C.mk('div', 'pf'); box.append(w);
+    w.append(C.avatar(u, 'xl'), C.mk('h3', 'pf-name', u.username));
+    if (u.status) w.append(C.mk('p', 'pf-status', u.status));
+    if (u.is_site_admin) w.append(C.mk('span', 'badge-admin', 'Site-Admin'));
+    if (u.banned) w.append(C.mk('span', 'adm-pill bad big', 'Gesperrt seit ' + fmtDateTime(u.banned_at)));
+    const grp = C.mk('div', 'sgrp');
+    [['Registriert', fmtDate(u.created_at)], ['Zuletzt aktiv', u.last_active ? fmtDateTime(u.last_active) : 'nie'], ['Nachrichten', num(u.message_count)], ['Privatchats', num(u.dm_count)]]
+      .forEach(([k, v]) => { const r = C.mk('div', 'srow'); r.append(C.mk('span', 'grow', k), C.mk('b', null, v)); grp.append(r); });
+    if (u.banned && u.ban_reason) { const r = C.mk('div', 'srow'); r.append(C.mk('span', 'grow', 'Grund'), C.mk('b', 'adm-wrap-text', u.ban_reason)); grp.append(r); }
+    box.append(grp);
+    box.append(C.mk('h4', null, `Gruppen (${u.groups.length})`));
+    if (!u.groups.length) box.append(C.mk('p', null, 'In keiner Gruppe.'));
+    u.groups.forEach(g => {
+      const li = C.mk('div', 'li'); li.append(C.groupAvatar(g.name, 'sm', g.avatar_path));
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, g.name || 'Gruppe'); if (g.role === 'admin') nm.append(C.mk('span', 'badge-admin', 'Admin'));
+      t.append(nm); li.append(t, chev()); li.onclick = () => { C.closeModal(); openGroup(g.id); }; box.append(li);
+    });
+    box.append(C.mk('h4', null, 'Moderation'));
+    if (u.is_site_admin || u.id === C.me.id) {
+      box.append(C.mk('p', null, u.id === C.me.id ? 'Du kannst dich nicht selbst sperren.' : 'Site-Admins können nicht gesperrt werden.'));
+    } else if (u.banned) {
+      box.append(btn('gold', 'Entsperren', () => confirmSheet({
+        title: `${u.username} entsperren?`, text: 'Die Person kann danach wieder schreiben, reagieren und sich anmelden.', ok: 'Entsperren', danger: false,
+        onOk: async () => { await rpc('admin_set_banned', { p_user: u.id, p_banned: false, p_reason: null }); C.toast(`${u.username} ist entsperrt`); afterUserChange(); },
+      })));
+    } else {
+      box.append(C.mk('p', null, 'Gesperrte Nutzer können weiter lesen, aber nichts mehr senden, reagieren, bearbeiten, Gruppen erstellen oder beitreten. Die Anmeldung wird ebenfalls gesperrt.'));
+      box.append(btn('gold danger-fill', 'Sperren', () => confirmSheet({
+        title: `${u.username} sperren?`, text: 'Grund (nur für Admins sichtbar, optional):', ok: 'Sperren',
+        input: { placeholder: 'z. B. Spam, Beleidigungen', label: 'Grund', maxLength: 500 },
+        onOk: async reason => { await rpc('admin_set_banned', { p_user: u.id, p_banned: true, p_reason: reason || null }); C.toast(`${u.username} ist gesperrt`); afterUserChange(); },
+      })));
+    }
+  });
+}
+function afterUserChange() { if (A?.tab === 'users' && !A.group) A.lists.users?.reload(); }
+
+function tabLog(wrap) {
+  A.sub.textContent = 'Alle Moderationsaktionen, neueste zuerst';
+  listTab(wrap, {
+    empty: 'Noch keine Aktionen.',
+    load: (_, off) => rpc('admin_get_audit_log', { p_limit: PAGE, p_offset: off }),
+    item: l => {
+      const d = l.details || {};
+      const li = C.mk('div', 'adm-log');
+      const top = C.mk('div', 'adm-logtop'); top.append(C.mk('b', null, ACTIONS[l.action] || l.action), C.mk('span', 'stat', fmtDateTime(l.created_at)));
+      li.append(top);
+      let target = '';
+      if (l.action === 'delete_message') target = `in „${d.room_name || '?'}“ von ${d.author || '?'}${d.media_type ? ' (' + (d.media_type === 'image' ? 'Bild' : 'Audio') + ')' : ''}`;
+      else if (l.action === 'remove_member') target = `${d.username || '?'} aus „${d.room_name || '?'}“`;
+      else if (l.action === 'ban_user') target = `${d.username || '?'}${d.reason ? ' · Grund: ' + d.reason : ''}`;
+      else if (l.action === 'unban_user') target = d.username || '?';
+      else if (l.action === 'rename_group') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
+      else if (l.action === 'delete_group') target = `„${d.name || '?'}“ · ${num(d.messages)} Nachrichten · ${num(d.members)} Mitglieder · ${num(d.files)} Dateien`;
+      li.append(C.mk('div', 'adm-logt', target), C.mk('span', 'stat', 'durch ' + (l.admin_name || 'gelöschtes Konto')));
+      return li;
+    },
+  });
+}
+
+/* ---------- Gruppe: schreibgeschützte Admin-Ansicht ---------- */
+const urlCache = new Map();
+async function mediaUrl(path) {
+  const c = urlCache.get(path); if (c && c.exp > Date.now()) return c.url;
+  const { data, error } = await C.sb.storage.from('chat-media').createSignedUrl(path, 600);   // 10 Minuten
+  if (error || !data) return null;
+  urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 540e3 });
+  return data.signedUrl;
+}
+
+async function openGroup(id) {
+  C.closeModal();
+  stopTimers();
+  const G = { id, msgs: [], users: {}, pins: [], room: null, hasMore: false, loading: false, sig: '' };
+  A.group = G;
+  if (C.mobileMq.matches) history.pushState({ admin: 'group' }, '');
+  const v = A.view; v.replaceChildren(); v.classList.remove('hidden');
+  const head = C.mk('header', 'adm-head');
+  const back = C.iconBtn('back', 'Zurück zur Liste', () => goBack()); back.classList.add('icon', 'acc');
+  G.av = C.mk('div', 'avatar'); G.title = C.mk('div', 'adm-title', 'Lade…'); G.sub = C.mk('div', 'adm-sub', '');
+  const tt = C.mk('div', 'grow'); tt.append(G.title, G.sub);
+  const mem = C.iconBtn('users', 'Mitglieder', () => openMembers()); mem.classList.add('icon');
+  const ren = C.iconBtn('edit', 'Umbenennen', () => renameGroup()); ren.classList.add('icon');
+  const del = C.iconBtn('trash', 'Gruppe löschen', () => deleteGroup()); del.classList.add('icon', 'adm-danger');
+  head.append(back, G.av, tt, mem, ren, del);
+  const banner = C.mk('div', 'adm-ro'); banner.append(C.ico('eye'), C.mk('span', null, 'Admin-Ansicht, nur lesen. Mitglieder sehen davon nichts.'));
+  G.pinbar = C.mk('div', 'pinbar hidden');
+  G.box = C.mk('div', 'adm-msgs');
+  G.box.addEventListener('scroll', () => { if (G.box.scrollTop < 80 && G.hasMore && !G.loading) loadOlder(); }, { passive: true });
+  v.append(head, banner, G.pinbar, G.box);
+  G.box.append(C.mk('div', 'day', 'Lade…'));
+  try {
+    const r = await rpc('admin_get_messages', { p_room: id, p_before: null, p_limit: PAGE });
+    if (A?.group !== G) return;
+    applyPage(G, r, 'replace');
+    drawGroup(G, true);
+  } catch (e) {
+    if (A?.group !== G) return;
+    G.box.replaceChildren(C.mk('div', 'day', errText(e)));
+    G.title.textContent = 'Nicht verfügbar';
+    return;
+  }
+  A.gtimer = setInterval(() => { if (!document.hidden && A?.group === G) pollGroup(); }, 10000);
+}
+function closeGroup() {
+  if (!A?.group) return;
+  clearInterval(A.gtimer); A.gtimer = 0;
+  A.group = null; A.view.classList.add('hidden'); A.view.replaceChildren();
+  selectTab(A.tab);   // Liste auffrischen (Namen, Zahlen)
+}
+function applyPage(G, r, mode) {
+  Object.assign(G.users, r.users || {});
+  if (r.room) G.room = r.room;
+  G.pins = r.pins || [];
+  const page = r.messages || [];
+  if (mode === 'replace') { G.msgs = page; G.hasMore = !!r.has_more; }
+  else if (mode === 'older') { G.msgs = page.concat(G.msgs.filter(m => !page.some(p => p.id === m.id))); G.hasMore = !!r.has_more; }
+  else {   // neueste Seite: ältere Nachrichten behalten, das Fenster der neuesten ersetzen (erkennt neue, geänderte und gelöschte)
+    if (!page.length) G.msgs = r.has_more ? G.msgs : [];
+    else { const t0 = new Date(page[0].created_at).getTime(); G.msgs = G.msgs.filter(m => new Date(m.created_at).getTime() < t0 && !page.some(p => p.id === m.id)).concat(page); }
+  }
+}
+async function pollGroup(manual) {
+  const G = A?.group; if (!G || G.loading) return;
+  try {
+    const r = await rpc('admin_get_messages', { p_room: G.id, p_before: null, p_limit: PAGE });
+    if (A?.group !== G) return;
+    const before = G.sig;
+    applyPage(G, r, 'newest');
+    G.sig = sigOf(G);
+    if (G.sig !== before) drawGroup(G, false);
+    if (manual) C.toast('Aktualisiert');
+  } catch (e) {
+    if (A?.group !== G) return;
+    if (/nicht gefunden/i.test(errText(e))) { C.toast('Diese Gruppe gibt es nicht mehr.'); closeGroup(); }
+  }
+}
+async function loadOlder() {
+  const G = A?.group; if (!G || !G.msgs.length) return;
+  G.loading = true;
+  try {
+    const r = await rpc('admin_get_messages', { p_room: G.id, p_before: G.msgs[0].created_at, p_limit: PAGE });
+    if (A?.group !== G) return;
+    const h0 = G.box.scrollHeight, t0 = G.box.scrollTop;
+    applyPage(G, r, 'older'); drawGroup(G, false, true);
+    G.box.scrollTop = t0 + (G.box.scrollHeight - h0);
+  } catch (e) { C.toast(errText(e)); }
+  G.loading = false;
+}
+const sigOf = G => JSON.stringify([G.room?.name, G.room?.member_count, G.pins.map(p => p.id), G.msgs.map(m => [m.id, m.body, m.edited_at, m.reactions?.length])]);
+
+function isFirst(m, prev) {
+  return !prev || prev.user_id !== m.user_id || (new Date(m.created_at) - new Date(prev.created_at)) > 5 * 60000
+    || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
+}
+function drawGroup(G, toBottom, keep) {
+  const r = G.room || {};
+  G.sig = sigOf(G);
+  const av = C.groupAvatar(r.name, '', r.avatar_path); G.av.replaceWith(av); G.av = av;
+  G.title.textContent = r.name || 'Gruppe';
+  G.sub.textContent = `${num(r.member_count)} Mitglieder · ${r.is_public ? 'öffentlich' : 'privat'}`;
+  // Pins
+  if (G.pins.length) {
+    G.pinbar.classList.remove('hidden');
+    G.pinbar.replaceChildren(C.ico('pin'), C.mk('span', null, C.previewText(G.pins[0])));
+    if (G.pins.length > 1) G.pinbar.append(C.mk('b', null, '+' + (G.pins.length - 1)));
+    G.pinbar.onclick = () => jump(G, G.pins[0].id);
+  } else G.pinbar.classList.add('hidden');
+  const box = G.box, near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  box.replaceChildren();
+  if (G.hasMore) box.append(btn('ghost adm-older', 'Ältere Nachrichten laden', () => loadOlder()));
+  if (!G.msgs.length) box.append(C.mk('div', 'day', 'Noch keine Nachrichten.'));
+  G.msgs.forEach((m, i) => {
+    const prev = G.msgs[i - 1], next = G.msgs[i + 1];
+    if (!prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString()) box.append(C.mk('div', 'day', C.fmtDay(m.created_at)));
+    box.append(msgEl(G, m, isFirst(m, prev), !next || isFirst(next, m)));
+  });
+  if (!keep && (toBottom || near)) {
+    box.scrollTop = box.scrollHeight;
+    if (toBottom) G.stick = Date.now() + 3000;
+  }
+}
+function jump(G, id) {
+  const el = G.box.querySelector(`.m[data-id="${id}"]`);
+  if (!el) return C.toast('Diese Nachricht ist älter als die geladenen.');
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+}
+function msgEl(G, m, first, last) {
+  const u = G.users[m.user_id];
+  const el = C.mk('div', 'm' + (first ? ' first' : '') + (last ? ' last' : '')); el.dataset.id = m.id;
+  el.append(last ? C.avatar(u, 'sm') : C.mk('div', 'sp'));
+  const col = C.mk('div', 'mcol'), b = C.mk('div', 'bub');
+  if (first) b.append(C.mk('div', 'who', u?.username || '…'));
+  if (m.reply_to) {
+    const q = m.reply;
+    b.append(C.mk('div', 'quote', q ? `${G.users[q.user_id]?.username || '…'}: ${C.previewText(q)}` : 'Nachricht nicht mehr vorhanden'));
+  }
+  if (m.media_type === 'image' && m.media_path) {
+    const img = C.mk('img', 'pic'); img.alt = 'Bild'; img.loading = 'lazy';
+    mediaUrl(m.media_path).then(url => { if (url) img.src = url; });
+    img.onload = () => { if (Date.now() < (G.stick || 0)) G.box.scrollTop = G.box.scrollHeight; };
+    img.onclick = ev => { ev.stopPropagation(); C.lightbox(img.src); };
+    b.append(img);
+  } else if (m.media_type === 'audio' && m.media_path) {
+    const au = C.mk('audio'); au.controls = true; au.preload = 'none';
+    mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
+    au.onclick = ev => ev.stopPropagation(); b.append(au);
+  } else if (m.media_type) b.append(C.mk('div', 'ph', m.media_type === 'image' ? '📷 Bild nicht verfügbar' : '🎤 Audio nicht verfügbar'));
+  if (m.body) b.append(C.mk('div', 'body' + (C.isSysMsg(m.body) ? ' sys' : ''), m.body));
+  const tm = C.mk('div', 'time');
+  if (m.pinned) { const pm = C.mk('span', 'pinmark'); pm.append(C.ico('pin')); tm.append(pm); }
+  if (m.edited_at) tm.append(C.mk('span', 'ed', 'bearbeitet'));
+  tm.append(document.createTextNode(C.fmtTime(m.created_at)));
+  b.append(tm);
+  const acts = C.mk('div', 'acts');
+  acts.append(C.iconBtn('trash', 'Nachricht löschen', ev => { ev.stopPropagation(); deleteMessage(G, m); }));
+  col.append(acts, b);
+  const rx = {}; (m.reactions || []).forEach(x => { (rx[x.emoji] ||= []).push(x.user_id); });
+  if (Object.keys(rx).length) {
+    const row = C.mk('div', 'rx ro');
+    Object.entries(rx).forEach(([e, ids]) => {
+      const s = C.mk('span', 'rxchip'); s.title = `${e} ${ids.map(id => G.users[id]?.username || '…').join(', ')}`;
+      s.append(C.mk('span', 'rx-e', e), C.mk('span', 'rx-n', String(ids.length))); row.append(s);
+    });
+    col.append(row);
+  }
+  el.append(col);
+  el.addEventListener('click', () => { G.box.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.toggle('sel'); });
+  return el;
+}
+
+/* ---------- Moderation ---------- */
+function deleteMessage(G, m) {
+  const who = G.users[m.user_id]?.username || '…';
+  confirmSheet({
+    title: 'Nachricht löschen?', ok: 'Löschen',
+    text: `Die Nachricht von ${who} (${C.fmtDay(m.created_at)}, ${C.fmtTime(m.created_at)}) wird für alle Mitglieder entfernt. Die Aktion landet im Protokoll.`,
+    onOk: async () => {
+      const r = await rpc('admin_delete_message', { p_message: m.id });
+      if (r?.media_path) await C.sb.storage.from('chat-media').remove([r.media_path]).catch(() => {});
+      G.msgs = G.msgs.filter(x => x.id !== m.id); G.pins = G.pins.filter(p => p.id !== m.id); drawGroup(G, false);
+      C.toast('Nachricht gelöscht');
+    },
+  });
+}
+async function openMembers() {
+  const G = A?.group; if (!G) return;
+  let list;
+  try { list = await rpc('admin_get_room_members', { p_room: G.id }); } catch (e) { return C.toast(errText(e)); }
+  C.openModal(box => {
+    box.append(C.mk('h3', null, `Mitglieder (${list.length})`));
+    list.forEach(p => {
+      const li = C.mk('div', 'li'); li.style.flexWrap = 'wrap'; li.append(C.avatar(p, 'sm'));
+      const g = C.mk('div', 'grow'), nm = C.mk('b', null, p.username);
+      if (p.role === 'admin') nm.append(C.mk('span', 'badge-admin', 'Admin'));
+      if (p.banned) nm.append(C.mk('span', 'adm-pill bad', 'gesperrt'));
+      g.append(nm, C.mk('span', 'stat', 'Dabei seit ' + fmtDate(p.joined_at)));
+      g.classList.add('clk'); g.onclick = () => openUser(p.id);
+      li.append(g);
+      li.append(btn('ghost sm danger', 'Entfernen', () => confirmSheet({
+        title: `${p.username} entfernen?`, text: `${p.username} wird aus „${G.room?.name || 'Gruppe'}“ entfernt. Die Person kann über einen Einladungslink oder (bei öffentlichen Gruppen) selbst wieder beitreten.`, ok: 'Entfernen',
+        onOk: async () => { await rpc('admin_remove_member', { p_room: G.id, p_user: p.id }); C.toast(`${p.username} entfernt`); pollGroup(); },
+      })));
+      box.append(li);
+    });
+  });
+}
+function renameGroup() {
+  const G = A?.group; if (!G?.room) return;
+  confirmSheet({
+    title: 'Gruppe umbenennen', text: 'Der neue Name ist sofort für alle Mitglieder sichtbar.', ok: 'Speichern', danger: false,
+    input: { value: G.room.name || '', label: 'Gruppenname', maxLength: 40, placeholder: 'Gruppenname' },
+    onOk: async v => {
+      if (!v) throw new Error('Der Gruppenname darf nicht leer sein.');
+      const r = await rpc('admin_rename_group', { p_room: G.id, p_name: v });
+      G.room.name = r.name; drawGroup(G, false); C.toast('Gruppe umbenannt');
+    },
+  });
+}
+function deleteGroup() {
+  const G = A?.group; if (!G?.room) return;
+  if (G.id === STD_ROOM) return C.toast('Die Standardgruppe „Allgemein“ kann nicht gelöscht werden.');
+  const name = G.room.name || '';
+  confirmSheet({
+    title: 'Gruppe endgültig löschen?', ok: 'Endgültig löschen', confirmText: name,
+    text: `Alle Nachrichten, Bilder, Sprachnachrichten, Reaktionen und Mitgliedschaften von „${name}“ werden gelöscht. Das kann nicht rückgängig gemacht werden. Tippe zur Bestätigung den Gruppennamen ein.`,
+    onOk: async () => {
+      const r = await rpc('admin_delete_group', { p_room: G.id });
+      const media = r?.media_paths || [], avs = r?.avatar_paths || [];
+      let failed = 0;
+      for (let i = 0; i < media.length; i += 100) {
+        const { error } = await C.sb.storage.from('chat-media').remove(media.slice(i, i + 100)); if (error) failed++;
+      }
+      if (avs.length) { const { error } = await C.sb.storage.from('avatars').remove(avs); if (error) failed++; }
+      C.toast(failed ? 'Gruppe gelöscht, einige Dateien konnten nicht entfernt werden' : 'Gruppe gelöscht');
+      if (C.mobileMq.matches && history.state?.admin === 'group') history.back(); else closeGroup();
+    },
+  });
+}

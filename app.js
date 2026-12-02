@@ -12,6 +12,7 @@ const S = {
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
   online: new Set(), unread: new Map(), preview: new Map(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
+  siteAdmin: false, banned: false,
   theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
 };
 
@@ -51,6 +52,12 @@ const ICONS = {
   close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
+  chev: '<polyline points="9 18 15 12 9 6"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
 };
 function ico(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -262,6 +269,8 @@ async function startApp(user) {
   S.profile = p; S.users.set(p.id, p);
   show('#app');
   renderMe();
+  setBanned(!!p.banned_at);
+  checkSiteAdmin();
   await loadRooms();
   subscribe();
   renderRooms();
@@ -312,6 +321,34 @@ function renderMe() {
   const t = mk('div', 'grow'); t.append(mk('b', null, S.profile.username), mk('small', null, S.profile.status || 'Status setzen'));
   m.append(t);
   m.onclick = () => $('#btn-set').click();
+}
+
+/* ---------- Gesperrtes Konto ---------- */
+// Die Datenbank verhindert Schreiben ohnehin (Trigger in migration-6.sql). Hier nur die freundliche Anzeige.
+function setBanned(on) {
+  S.banned = !!on;
+  document.body.classList.toggle('banned', S.banned);
+  $('#banbar').classList.toggle('hidden', !S.banned);
+  inp.disabled = S.banned;
+}
+const isBanError = e => /konto ist gesperrt/i.test(String(e?.message || e || ''));
+
+/* ---------- Admin-Bereich (nur für Site-Admins, admin.js wird erst dann geladen) ---------- */
+// Die Antwort steuert nur, ob der Eintrag in den Einstellungen erscheint. Sicherheit prüft die Datenbank in jeder admin_*-Funktion.
+async function checkSiteAdmin() {
+  try { const { data, error } = await S.sb.rpc('is_site_admin'); S.siteAdmin = !error && data === true; }
+  catch { S.siteAdmin = false; }
+}
+async function openAdminArea() {
+  if (!S.siteAdmin) return;
+  closeModal();
+  try {
+    const mod = await import('./admin.js');
+    mod.openAdmin({
+      sb: S.sb, me: S.me, mk, ico, iconBtn, avatar, groupAvatar, toast, openModal, closeModal, lightbox,
+      fmtTime, fmtDay, isSysMsg, previewText, mobileMq, onlineCount: () => S.online.size,
+    });
+  } catch (e) { toast('Admin-Bereich konnte nicht geladen werden: ' + (e.message || e)); }
 }
 
 /* ---------- Raumliste ---------- */
@@ -562,7 +599,8 @@ async function toggleReact(m, emoji) {
                 : S.sb.from('reactions').insert({ message_id: m.id, user_id: S.me.id, emoji });
   const { error } = await q;
   if (error && error.code !== '23505') {   // 23505: gab es schon (anderes Gerät), dann stimmt der Stand
-    toast('Reaktion fehlgeschlagen');
+    if (isBanError(error)) setBanned(true);
+    toast(isBanError(error) ? 'Dein Konto ist gesperrt' : 'Reaktion fehlgeschlagen');
     m.reactions = m.reactions.filter(x => !mine(x)); if (had) m.reactions.push({ emoji, user_id: S.me.id });
     renderMsgs();
   }
@@ -632,7 +670,7 @@ async function send() {
       addIncoming(data, true);
     }
     inp.value = ''; autosize(); S.replyTo = null; $('#replybar').classList.add('hidden');
-  } catch (e) { toast('Senden fehlgeschlagen: ' + (e.message || e)); }
+  } catch (e) { if (isBanError(e)) { setBanned(true); toast('Dein Konto ist gesperrt'); } else toast('Senden fehlgeschlagen: ' + (e.message || e)); }
   sending = false;
 }
 function addIncoming(m, mine) {
@@ -651,7 +689,7 @@ async function sendMedia(kind, blob, ext) {
   if (e1) return toast('Upload fehlgeschlagen: ' + e1.message);
   const { data, error } = await S.sb.from('messages').insert({ room_id: rid, user_id: S.me.id, body: '', media_path: path, media_type: kind, reply_to: S.replyTo?.id || null })
     .select('*, reactions(emoji,user_id)').single();
-  if (error) return toast('Senden fehlgeschlagen: ' + error.message);
+  if (error) { S.sb.storage.from('chat-media').remove([path]); if (isBanError(error)) { setBanned(true); return toast('Dein Konto ist gesperrt'); } return toast('Senden fehlgeschlagen: ' + error.message); }
   S.replyTo = null; $('#replybar').classList.add('hidden');
   addIncoming(data, true);
 }
@@ -974,7 +1012,7 @@ function subscribe() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, p => {
       const row = p.new; const cur = S.users.get(row.id); if (!cur) return;
       S.users.set(row.id, { ...cur, ...row });
-      if (row.id === S.me.id) S.profile = S.users.get(row.id);
+      if (row.id === S.me.id) { S.profile = S.users.get(row.id); if ('banned_at' in row) setBanned(!!row.banned_at); }
       refreshUserViews(row.id);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
@@ -1407,6 +1445,13 @@ $('#btn-set').onclick = () => openModal(box => {
     sw.append(b);
   });
   r2.append(sw);
+
+  if (S.siteAdmin) {
+    const ga = group('Admin');
+    const ar = row(ga, 'Admin-Bereich', ico('chev'), 'Statistiken, Gruppen, Nutzer, Moderation', 'clk adm-entry');
+    ar.setAttribute('role', 'button'); ar.tabIndex = 0;
+    ar.onclick = openAdminArea; ar.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAdminArea(); } };
+  }
 
   const g3 = group('Mitteilungen');
   row(g3, 'Ton bei neuer Nachricht', toggle(S.sound, set => { S.sound = !S.sound; lsSet('sound', S.sound ? '1' : '0'); set(S.sound); if (S.sound) beep(); }));
