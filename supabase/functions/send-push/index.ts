@@ -81,17 +81,24 @@ Deno.serve(async (req) => {
   if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
   if (!subs?.length) return json(200, { sent: 0 });
 
-  const [{ data: sender }, { data: room }] = await Promise.all([
-    sb.from("profiles").select("username").eq("id", m.user_id).maybeSingle(),
-    sb.from("rooms").select("name,kind").eq("id", m.room_id).maybeSingle(),
+  const [{ data: sender }, roomRes] = await Promise.all([
+    sb.from("profiles").select("username,avatar_path").eq("id", m.user_id).maybeSingle(),
+    sb.from("rooms").select("name,kind,avatar_path").eq("id", m.room_id).maybeSingle(),
   ]);
+  // Rückfall für den Fall, dass migration-4.sql (Spalte rooms.avatar_path) noch nicht ausgeführt wurde
+  const room = roomRes.error
+    ? (await sb.from("rooms").select("name,kind").eq("id", m.room_id).maybeSingle()).data as { name: string | null; kind: string; avatar_path?: string | null } | null
+    : roomRes.data;
   const who = sender?.username ?? "Neue Nachricht";
   const title = room?.kind === "group" ? `${who} in ${room.name ?? "Gruppe"}` : who;
   const body = m.media_type === "image" ? "📷 Foto"
     : m.media_type === "audio" ? "🎤 Sprachnachricht"
     : clip(m.body ?? "");
 
-  const message = JSON.stringify({ title, body, tag: m.room_id, url: `#room=${m.room_id}` });
+  // Bild der Benachrichtigung: Gruppenbild, im Privatchat das Profilbild des Absenders (öffentlicher Bucket "avatars")
+  const avatarPath = room?.kind === "group" ? room?.avatar_path : sender?.avatar_path;
+  const icon = avatarPath ? `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/avatars/${avatarPath}` : undefined;
+  const message = JSON.stringify({ title, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
 
   let sent = 0, removed = 0, failed = 0;
   await Promise.all(subs.map(async (s) => {

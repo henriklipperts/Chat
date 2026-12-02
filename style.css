@@ -193,3 +193,35 @@ label input:focus,.box input:focus{border-color:var(--gold)}
   /* mind. 16 px in Eingabefeldern, sonst zoomt iOS beim Antippen */
   input,textarea,label input,.box input[type=text],.box input[type=search]{font-size:16px}
 }
+
+/* Profil ansehen, Gruppenbild und Gruppenname */
+.clk{cursor:pointer}
+.avatar.grp{background:linear-gradient(135deg,#3b3220,#1c1a14);color:#e6cf9b}
+.avatar.grp.img{color:transparent}   /* Bild geladen: Buchstabe ausblenden (steht nach .avatar.grp, daher hier erneut) */
+.avatar.sm.clk::after{content:'';position:absolute;inset:-3px;border-radius:inherit}   /* Trefferfläche ≈ 40 px */
+.avatar.xl{width:112px;height:112px;font-size:48px;box-shadow:0 0 0 2px var(--gold)}
+.avatar.xl.grp{border-radius:30px}
+.avatar.xl .dot{width:20px;height:20px;border-width:3px}
+.m .who.clk{padding:5px 0;margin:-5px 0 -3px}
+.rxrow.clk:hover,.li.clk:hover{background:var(--bg3)}
+.m .body.sys{font-style:italic;color:var(--mut)}
+.pf{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding-top:4px}
+.pfx{position:absolute;top:-8px;right:-8px;width:40px;height:40px}
+.pf .pf-name{font-family:var(--serif);font-size:32px;font-weight:600;line-height:1.1;margin:12px 0 0;word-break:break-word}
+.pf .pf-status{color:var(--ink);margin:2px 0 0;word-break:break-word}
+.pf .pf-meta{color:var(--mut);font-size:13px;margin:0}
+.pf .pf-meta.on{color:var(--ok)}
+.pf .badge-admin{margin-left:0}
+.pf .gold{margin-top:16px;min-height:44px}
+.pf .ghost{margin-top:16px;min-height:44px;width:100%}
+.grphead{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:8px;text-align:center}
+.grpav{position:relative}
+.pen{width:40px;height:40px;flex:none;border-radius:50%;background:var(--bg3);border:1px solid var(--gold);color:var(--gold);font-size:18px;display:inline-flex;align-items:center;justify-content:center}
+.pen:hover{background:var(--bg)}
+.grpav .pen{position:absolute;right:-10px;bottom:-10px}
+.grpname{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%}
+.grpname h3{margin:0;word-break:break-word}
+.grpedit{display:flex;flex-direction:column;gap:8px;width:100%}
+.grpedit input{margin:0!important}
+.grpedit .row{justify-content:center}
+.box .ghost,.box .gold{min-height:40px}

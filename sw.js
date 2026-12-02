@@ -1,5 +1,5 @@
 // Service Worker: macht die Seite installierbar und lädt schneller. Netz zuerst, Cache als Rückfall.
-const V = 'chat-v3';
+const V = 'chat-v4';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './emoji.js', './config.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -21,7 +21,7 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
   e.waitUntil(self.registration.showNotification(d.title || 'Neue Nachricht', {
-    body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png',
+    body: d.body || '', icon: d.icon || 'icon-192.png', badge: 'icon-192.png',
     tag: d.tag, renotify: !!d.tag, data: { url: d.url || '' },
   }));
 });

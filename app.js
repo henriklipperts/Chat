@@ -21,13 +21,35 @@ function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('o
 function show(id) { for (const x of ['#setup', '#auth', '#app']) $(x).classList.toggle('hidden', x !== id); }
 function hue(u) { return (u && u.color != null) ? u.color : 40; }
 function avatarUrl(path) { return S.sb.storage.from('avatars').getPublicUrl(path).data.publicUrl; }
+// Bild als Hintergrund. Lädt es nicht, bleibt der Buchstabe sichtbar.
+const imgState = new Map();   // URL → 'pending' | 'ok' | 'bad'
+function setImg(a, url) {
+  if (imgState.get(url) === 'bad') return;
+  a.classList.add('img'); a.style.backgroundImage = `url("${url}")`;
+  if (imgState.has(url)) return;
+  imgState.set(url, 'pending');
+  const t = new Image();
+  t.onload = () => imgState.set(url, 'ok');
+  t.onerror = () => {
+    imgState.set(url, 'bad');
+    document.querySelectorAll('.avatar.img').forEach(el => { if (el.style.backgroundImage.includes(url)) { el.classList.remove('img'); el.style.backgroundImage = ''; } });
+  };
+  t.src = url;
+}
 function avatar(u, cls = '') {
   const a = mk('div', 'avatar ' + cls, (u?.username || '?')[0].toUpperCase());
   a.style.backgroundColor = `hsl(${hue(u)},35%,32%)`;
-  if (u?.avatar_path) { a.classList.add('img'); a.style.backgroundImage = `url("${avatarUrl(u.avatar_path)}")`; }
+  if (u?.avatar_path) setImg(a, avatarUrl(u.avatar_path));
   return a;
 }
-function groupAvatar(name, cls = '') { const a = mk('div', 'avatar grp ' + cls, (name || '#')[0].toUpperCase()); a.style.background = 'linear-gradient(135deg,#3b3220,#1c1a14)'; a.style.color = '#e6cf9b'; return a; }
+function groupAvatar(name, cls = '', path = null) {
+  const a = mk('div', 'avatar grp ' + cls, (name || '#')[0].toUpperCase());
+  if (path) setImg(a, avatarUrl(path));
+  return a;
+}
+// Avatar eines Raums: Privatchat = Profilbild der anderen Person, Gruppe = Gruppenbild (sonst Anfangsbuchstabe)
+function roomAvatar(r, cls = '') { return r.kind === 'dm' ? avatar(otherOf(r), cls) : groupAvatar(r.name, cls, r.avatar_path); }
+function makeClk(el, fn) { el.classList.add('clk'); el.onclick = ev => { ev.stopPropagation(); fn(ev); }; return el; }
 function fmtTime(t) { return new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
 function fmtDay(t) {
   const d = new Date(t), n = new Date(), y = new Date(Date.now() - 864e5);
@@ -54,6 +76,8 @@ function roomTitle(r) {
 function otherOf(r) { return r.kind === 'dm' ? S.users.get(r.members.find(m => m !== S.me.id)) : null; }
 function updateTitle() { const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat'; }
 function previewText(m) { return m.media_type === 'image' ? '📷 Foto' : m.media_type === 'audio' ? '🎤 Sprachnachricht' : (m.body || ''); }
+// Meldungen von update_group (Gruppe umbenannt, Gruppenbild geändert) sind normale Nachrichten, werden aber dezenter gezeigt
+function isSysMsg(b) { return /^(✏️ hat die Gruppe in „.*“ umbenannt|🖼️ hat das Gruppenbild (geändert|entfernt))$/.test(b || ''); }
 function canPin(r) { return r && (r.kind === 'dm' || r.role === 'admin'); }
 
 /* ---------- Bilder komprimieren ---------- */
@@ -256,7 +280,8 @@ function renderRooms() {
 function roomItem(r) {
   const it = mk('div', 'ri' + (S.active === r.id ? ' on' : ''));
   const o = otherOf(r);
-  const av = r.kind === 'dm' ? avatar(o) : groupAvatar(r.name);
+  const av = roomAvatar(r);
+  if (r.kind === 'dm' && o) makeClk(av, () => openProfile(o.id));
   if (r.kind === 'dm' && o && S.online.has(o.id)) av.append(mk('span', 'dot'));
   const mid = mk('div', 'grow');
   mid.append(mk('div', 't', roomTitle(r)));
@@ -280,10 +305,7 @@ async function openRoom(id) {
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
   document.body.classList.add('in-chat');
-  const av = r.kind === 'dm' ? avatar(otherOf(r)) : groupAvatar(r.name);
-  $('#ch-av').replaceWith(Object.assign(av, { id: 'ch-av' }));
-  $('#ch-title').textContent = roomTitle(r);
-  updateSub();
+  renderHeader();
   $('#msgs').replaceChildren(mk('div', 'day', 'Lade…'));
   const { data } = await S.sb.from('messages').select('*, reactions(emoji,user_id)').eq('room_id', id).order('created_at', { ascending: false }).limit(150);
   if (S.active !== id) return;
@@ -294,6 +316,15 @@ async function openRoom(id) {
   markRead(id);
   renderRooms();
   if (innerWidth > 760) $('#inp').focus();
+}
+// Kopf des offenen Chats: Bild, Name, Untertitel. Tipp auf Bild oder Name: Privatchat → Profil, Gruppe → Info.
+function renderHeader() {
+  const r = S.rooms.get(S.active); if (!r) return;
+  const o = otherOf(r), open = r.kind === 'dm' && o ? () => openProfile(o.id) : openInfo;
+  const av = roomAvatar(r); av.id = 'ch-av'; makeClk(av, open);
+  $('#ch-av').replaceWith(av);
+  const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
+  updateSub();
 }
 function updateSub() {
   const r = S.rooms.get(S.active); if (!r) return;
@@ -394,9 +425,9 @@ function msgEl(m, first) {
   const r = S.rooms.get(S.active);
   const el = mk('div', 'm' + (mine ? ' me' : '') + (first ? ' first' : ''));
   el.dataset.id = m.id;
-  if (!mine && r.kind === 'group') el.append(first ? avatar(u, 'sm') : mk('div', 'sp'));
+  if (!mine && r.kind === 'group') el.append(first ? makeClk(avatar(u, 'sm'), () => openProfile(m.user_id)) : mk('div', 'sp'));
   const b = mk('div', 'bub');
-  if (first && !mine && r.kind === 'group') b.append(mk('div', 'who', u?.username || '…'));
+  if (first && !mine && r.kind === 'group') b.append(makeClk(mk('div', 'who', u?.username || '…'), () => openProfile(m.user_id)));
   if (m.reply_to) {
     const q = S.msgs.find(x => x.id === m.reply_to);
     b.append(mk('div', 'quote', q ? `${S.users.get(q.user_id)?.username || '…'}: ${previewText(q)}` : 'Nachricht nicht mehr vorhanden'));
@@ -411,7 +442,7 @@ function msgEl(m, first) {
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
   }
-  if (m.body) b.append(mk('div', 'body', m.body));
+  if (m.body) b.append(mk('div', 'body' + (isSysMsg(m.body) ? ' sys' : ''), m.body));
   const rx = {};
   (m.reactions || []).forEach(x => { (rx[x.emoji] ||= []).push(x.user_id); });
   if (Object.keys(rx).length) {
@@ -747,7 +778,8 @@ function renderRxPop() {
   rows.sort((a, b) => ((b[1] === S.me.id) - (a[1] === S.me.id)) || nameOf(a[1]).localeCompare(nameOf(b[1]), 'de'));
   RX.list.replaceChildren();
   rows.forEach(([e, uid]) => {
-    const r = mk('div', 'rxrow'); r.append(avatar(S.users.get(uid), 'sm'), mk('span', 'grow', nameOf(uid)));
+    const r = mk('div', 'rxrow clk'); r.append(avatar(S.users.get(uid), 'sm'), mk('span', 'grow', nameOf(uid)));
+    r.onclick = ev => { ev.stopPropagation(); closePops(); openProfile(uid); };
     if (!RX.tab) r.append(mk('span', 'rxe', e));
     RX.list.append(r);
     if (uid !== S.me.id && !S.users.has(uid) && !RX.asked.has(uid)) { RX.asked.add(uid); userOf(uid).then(() => { if (RX.id) renderRxPop(); }); }
@@ -788,8 +820,9 @@ function notify(m) {
 function subscribe() {
   S.sb.channel('db')
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async p => {
-      const m = p.new; if (m.user_id === S.me.id) return;
-      if (!S.rooms.has(m.room_id)) return;
+      const m = p.new; if (!S.rooms.has(m.room_id)) return;
+      // Eigene Nachrichten sind meist schon lokal da. Meldungen aus update_group (Server) und Nachrichten von anderen Geräten kommen nur hierüber.
+      if (m.user_id === S.me.id) { m.reactions = m.reactions || []; addIncoming(m, true); return; }
       await userOf(m.user_id);
       m.reactions = [];
       addIncoming(m, false);
@@ -849,8 +882,9 @@ function subscribe() {
       const row = p.new; const cur = S.users.get(row.id); if (!cur) return;
       S.users.set(row.id, { ...cur, ...row });
       if (row.id === S.me.id) { S.profile = S.users.get(row.id); renderMe(); }
-      renderRooms(); if (S.active) { updateSub(); renderMsgs(); }
+      renderRooms(); if (S.active) { renderHeader(); renderMsgs(); }
     })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
     .subscribe();
 
   typingCh = S.sb.channel('typing').on('broadcast', { event: 'typing' }, ({ payload }) => {
@@ -865,11 +899,13 @@ function subscribe() {
 }
 
 /* ---------- Modal ---------- */
+const INFO = { room: null, draw: null };   // offenes Gruppen-Info (für Live-Updates von Name und Bild)
 function openModal(build) {
+  INFO.room = null; INFO.draw = null;
   const box = $('#box'); box.replaceChildren(); build(box);
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function closeModal() { INFO.room = null; INFO.draw = null; $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePops(); document.querySelector('.lightbox')?.remove(); } });
 
@@ -958,10 +994,129 @@ async function tabPublic(body) {
   const rest = (data || []).filter(r => !S.rooms.has(r.id));
   if (!rest.length) body.append(mk('p', null, 'Du bist schon in allen öffentlichen Gruppen.'));
   rest.forEach(r => {
-    const li = mk('div', 'li'); li.append(groupAvatar(r.name, 'sm')); const g = mk('div', 'grow'); g.append(mk('b', null, r.name)); li.append(g);
+    const li = mk('div', 'li'); li.append(groupAvatar(r.name, 'sm', r.avatar_path)); const g = mk('div', 'grow'); g.append(mk('b', null, r.name)); li.append(g);
     const b = mk('button', 'ghost', 'Beitreten'); li.append(b);
     b.onclick = async () => { const { error } = await S.sb.rpc('join_room', { p_room: r.id }); if (error) return toast(error.message); closeModal(); await loadRooms(); renderRooms(); openRoom(r.id); };
     body.append(li);
+  });
+}
+
+/* Gruppe: Name und Bild (Admins dürfen ändern) */
+const GAV = { room: null };   // Raum, für den gerade ein neues Gruppenbild gewählt wird
+// Neue Raumdaten übernehmen (eigene Änderung oder Live-Update) und überall auffrischen
+function applyRoomRow(row) {
+  const r = row && S.rooms.get(row.id); if (!r) return;
+  for (const k of ['name', 'avatar_path', 'is_public']) if (k in row) r[k] = row[k];
+  renderRooms();
+  if (S.active === r.id) { renderHeader(); }
+  if (INFO.room === r.id && INFO.draw) INFO.draw();
+}
+function groupHead(r, box) {
+  const head = mk('div', 'grphead'); box.append(head);
+  let editing = false, draft = '';
+  const draw = () => {
+    const admin = r.role === 'admin';
+    head.replaceChildren();
+    const av = mk('div', 'grpav'), pic = groupAvatar(r.name, 'xl', r.avatar_path);
+    if (r.avatar_path) makeClk(pic, () => lightbox(avatarUrl(r.avatar_path)));
+    av.append(pic);
+    if (admin) {
+      const pen = mk('button', 'pen', '✎'); pen.type = 'button'; pen.title = 'Gruppenbild ändern'; pen.setAttribute('aria-label', 'Gruppenbild ändern');
+      pen.onclick = () => { GAV.room = r.id; $('#file-gav').click(); };
+      av.append(pen);
+    }
+    head.append(av);
+    if (admin && r.avatar_path) {
+      const rm = mk('button', 'ghost sm', 'Bild entfernen'); rm.type = 'button';
+      rm.onclick = async () => {
+        rm.disabled = true; const old = r.avatar_path;
+        const { data, error } = await S.sb.rpc('update_group', { p_room: r.id, p_clear_avatar: true });
+        rm.disabled = false; if (error) return toast(error.message);
+        applyRoomRow(data); if (old) S.sb.storage.from('avatars').remove([old]); toast('Gruppenbild entfernt');
+      };
+      head.append(rm);
+    }
+    if (editing && admin) {
+      const box2 = mk('div', 'grpedit');
+      const inp = mk('input'); inp.type = 'text'; inp.maxLength = 40; inp.value = draft; inp.placeholder = 'Gruppenname'; inp.setAttribute('aria-label', 'Gruppenname');
+      inp.oninput = () => { draft = inp.value; };
+      const save = mk('button', 'gold', 'Speichern'); save.type = 'button';
+      const cancel = mk('button', 'ghost', 'Abbrechen'); cancel.type = 'button';
+      const doSave = async () => {
+        const v = inp.value.trim();
+        if (!v) return toast('Der Gruppenname darf nicht leer sein.');
+        if (v === r.name) { editing = false; return draw(); }
+        save.disabled = true;
+        const { data, error } = await S.sb.rpc('update_group', { p_room: r.id, p_name: v });
+        save.disabled = false; if (error) return toast(error.message);
+        editing = false; applyRoomRow(data); draw(); toast('Gruppenname gespeichert');
+      };
+      save.onclick = doSave; cancel.onclick = () => { editing = false; draw(); };
+      inp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); doSave(); } };
+      const row = mk('div', 'row'); row.append(save, cancel);
+      box2.append(inp, row); head.append(box2);
+      setTimeout(() => inp.focus(), 30);
+    } else {
+      const nm = mk('div', 'grpname'); nm.append(mk('h3', null, r.name || 'Gruppe'));
+      if (admin) {
+        const pen = mk('button', 'pen', '✎'); pen.type = 'button'; pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
+        pen.onclick = () => { editing = true; draft = r.name || ''; draw(); };
+        nm.append(pen);
+      }
+      head.append(nm);
+    }
+  };
+  INFO.room = r.id; INFO.draw = draw; draw();
+}
+$('#file-gav').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const r = S.rooms.get(GAV.room); if (!r || r.role !== 'admin') return;
+  try {
+    toast('Bild wird hochgeladen…');
+    const blob = await compress(f, 512, .85, true);
+    const path = `groups/${r.id}/${Date.now()}.jpg`;   // Zeitstempel im Namen = neues Bild erscheint sofort überall (kein Cache)
+    const { error: e1 } = await S.sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg' });
+    if (e1) throw e1;
+    const old = r.avatar_path;
+    const { data, error: e2 } = await S.sb.rpc('update_group', { p_room: r.id, p_avatar_path: path });
+    if (e2) { S.sb.storage.from('avatars').remove([path]); throw e2; }
+    applyRoomRow(data); if (old) S.sb.storage.from('avatars').remove([old]);
+    toast('Gruppenbild gespeichert');
+  } catch (err) { toast('Hochladen fehlgeschlagen: ' + (err.message || err)); }
+};
+
+/* Profil ansehen */
+async function openProfile(id) {
+  const u = S.users.get(id) || await userOf(id);
+  if (!u) return toast('Profil nicht gefunden.');
+  closePops();
+  const mine = id === S.me.id, r = S.rooms.get(S.active);
+  openModal(box => {
+    const w = mk('div', 'pf'); box.append(w);
+    const x = mk('button', 'icon pfx', '✕'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.onclick = closeModal;
+    const big = avatar(u, 'xl');
+    if (u.avatar_path) makeClk(big, () => lightbox(avatarUrl(u.avatar_path)));
+    if (S.online.has(id)) big.append(mk('span', 'dot'));
+    w.append(x, big, mk('h3', 'pf-name', u.username));
+    if (u.status) w.append(mk('p', 'pf-status', u.status));
+    if (S.online.has(id)) w.append(mk('p', 'pf-meta on', '● online'));   // „zuletzt online“ gibt es nicht: keine Daten dafür
+    if (u.created_at) w.append(mk('p', 'pf-meta', 'Dabei seit ' + new Date(u.created_at).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })));
+    if (r && r.kind === 'group' && r.members.includes(id)) {
+      const adm = r.roles.get(id) === 'admin';
+      w.append(mk('span', adm ? 'badge-admin' : 'pf-meta', adm ? 'Admin' : 'Mitglied dieser Gruppe'));
+    }
+    if (mine) {
+      const b = mk('button', 'ghost', 'Profil bearbeiten'); b.type = 'button'; b.onclick = () => $('#btn-set').click(); w.append(b);
+    } else {
+      const b = mk('button', 'gold', 'Nachricht schreiben'); b.type = 'button';
+      b.onclick = async () => {
+        b.disabled = true;
+        const { data, error } = await S.sb.rpc('start_dm', { p_username: u.username });
+        b.disabled = false; if (error) return toast(error.message);
+        closeModal(); await loadRooms(); renderRooms(); openRoom(data);
+      };
+      w.append(b);
+    }
   });
 }
 
@@ -970,11 +1125,12 @@ $('#btn-info').onclick = openInfo;
 function openInfo() {
   const r = S.rooms.get(S.active); if (!r) return;
   openModal(box => {
-    box.append(mk('h3', null, roomTitle(r)));
+    if (r.kind === 'dm') box.append(mk('h3', null, roomTitle(r))); else groupHead(r, box);
     if (r.kind === 'dm') {
       const o = otherOf(r); const li = mk('div', 'li'); li.append(avatar(o, 'sm'));
       const g = mk('div', 'grow'); g.append(mk('b', null, o?.username || '?')); if (o?.status) g.append(mk('span', 'stat', o.status));
       li.append(g, mk('span', null, S.online.has(o?.id) ? '● online' : 'offline')); box.append(li);
+      if (o) li.onclick = () => openProfile(o.id);
       return;
     }
     box.append(mk('p', null, r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe'));
@@ -984,6 +1140,7 @@ function openInfo() {
       const g = mk('div', 'grow'); const nm = mk('b', null, (u?.username || '?') + (id === S.me.id ? ' (du)' : ''));
       if (r.roles.get(id) === 'admin') nm.append(mk('span', 'badge-admin', 'Admin'));
       g.append(nm); if (u?.status) g.append(mk('span', 'stat', u.status)); li.append(g);
+      makeClk(li.firstChild, () => openProfile(id)); makeClk(g, () => openProfile(id));   // Avatar und Name öffnen das Profil
       if (S.online.has(id)) li.append(mk('span', null, '●'));
       if (r.role === 'admin') {
         const isAdm = r.roles.get(id) === 'admin';

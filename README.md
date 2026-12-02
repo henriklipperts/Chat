@@ -10,6 +10,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    1. `supabase.sql` (Grundlage)
    2. `migration-2.sql` (Bilder, Sprache, Pins, Einladungslinks, Profil)
    3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
+   4. `migration-4.sql` (Gruppenbild und Gruppenname ändern, siehe „Profil und Gruppen bearbeiten“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -60,6 +61,21 @@ Einmalig einrichten, in dieser Reihenfolge:
 Fehlersuche: Im Dashboard unter *Edge Functions → send-push → Logs* stehen Aufrufe und Fehler. `401` heißt, das Geheimwort im
 Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abgelaufene Geräte werden automatisch aus
 `push_subscriptions` entfernt. Beim Abmelden wird das Gerät vom Konto getrennt.
+
+## Profil und Gruppen bearbeiten
+
+- **Profil ansehen:** Ein Tipp auf Avatar oder Name öffnet das Profil (in Nachrichten, in der Mitgliederliste des Gruppen-Infos,
+  im Reaktions-Popover, auf dem Bild eines Privatchats in der Chatliste und im Kopf eines Privatchats). Es zeigt Bild, Status,
+  ob die Person gerade online ist und seit wann sie dabei ist, nie die E-Mail-Adresse. Von dort geht es mit
+  *Nachricht schreiben* direkt in den Privatchat, beim eigenen Profil mit *Profil bearbeiten* in die Einstellungen.
+- **Gruppenname und Gruppenbild** ändern nur Admins: Gruppe öffnen → ⓘ → Stift am Bild oder am Namen. Das Bild wird auf
+  512 × 512 px zugeschnitten und verkleinert (Datei-Dialog oder Kamera). *Bild entfernen* bringt den Anfangsbuchstaben zurück.
+  Im Chat erscheint dazu eine Meldung („✏️ hat die Gruppe in … umbenannt“, „🖼️ hat das Gruppenbild geändert“).
+- **Einmalig:** `migration-4.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie legt die Spalte
+  `rooms.avatar_path`, die Funktion `update_group`, die Speicher-Regeln für `groups/<Gruppen-ID>/…` im Bucket `avatars` und
+  die Live-Updates für `rooms` an. Wer die Push-Nachrichten nutzt, liefert danach die Function neu aus
+  (`supabase functions deploy send-push --no-verify-jwt`), damit das Gruppenbild auch im Push erscheint. Ohne diesen Schritt
+  funktionieren Pushes unverändert weiter.
 
 ## Hinweise
 - Bilder werden vor dem Hochladen verkleinert (max. 1600 px), Sprachnachrichten dauern höchstens 2 Minuten.
