@@ -1,5 +1,5 @@
 // Service Worker: macht die Seite installierbar und lädt schneller. Netz zuerst, Cache als Rückfall.
-const V = 'chat-v4';
+const V = 'chat-v5';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './emoji.js', './config.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {

@@ -12,9 +12,52 @@ const S = {
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
   online: new Set(), unread: new Map(), preview: new Map(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
-  theme: lsGet('theme', 'dark'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
+  theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
 };
-document.documentElement.dataset.theme = S.theme;
+
+/* ---------- Aussehen: Theme (System / Hell / Dunkel) und Akzentfarbe ---------- */
+const ACCENTS = [['violet', 'Violett', '#5B5BF0'], ['blue', 'Blau', '#2563EB'], ['green', 'Grün', '#15803D'], ['pink', 'Rosa', '#C2255C'], ['orange', 'Orange', '#C2410C'], ['gold', 'Gold', '#C9A96E']];
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function applyAppearance() {
+  if (!['system', 'light', 'dark'].includes(S.theme)) S.theme = 'system';
+  if (!ACCENTS.some(a => a[0] === S.accent)) S.accent = 'violet';
+  const root = document.documentElement;
+  root.dataset.theme = (S.theme === 'dark' || (S.theme === 'system' && darkMq.matches)) ? 'dark' : 'light';
+  root.dataset.accent = S.accent;
+  // Farbe der Adress-/Statusleiste an den Hintergrund anpassen (eine Angabe ohne media)
+  const metas = [...document.querySelectorAll('meta[name=theme-color]')];
+  metas.slice(1).forEach(m => m.remove());
+  if (metas[0]) { metas[0].removeAttribute('media'); metas[0].content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#F6F6F8'; }
+}
+darkMq.addEventListener?.('change', () => { if (S.theme === 'system') applyAppearance(); });
+applyAppearance();
+
+/* ---------- Symbole (SVG) ---------- */
+const ICONS = {
+  back: '<polyline points="15 18 9 12 15 6"/>',
+  search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+  compose: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  mic: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>',
+  send: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+  reply: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+  pin: '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+};
+function ico(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'ico i-' + name);
+  s.innerHTML = ICONS[name] || ''; return s;
+}
+// Symbole der festen Knöpfe aus index.html (data-ico="name" oder "name1 name2")
+document.querySelectorAll('[data-ico]').forEach(b => b.dataset.ico.split(' ').forEach(n => b.append(ico(n))));
 
 /* ---------- Hilfen ---------- */
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
@@ -38,7 +81,7 @@ function setImg(a, url) {
 }
 function avatar(u, cls = '') {
   const a = mk('div', 'avatar ' + cls, (u?.username || '?')[0].toUpperCase());
-  a.style.backgroundColor = `hsl(${hue(u)},35%,32%)`;
+  a.style.backgroundColor = `hsl(${hue(u)},42%,38%)`;
   if (u?.avatar_path) setImg(a, avatarUrl(u.avatar_path));
   return a;
 }
@@ -277,21 +320,31 @@ function renderRooms() {
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
 }
+// Zeit in der Chatliste: heute = Uhrzeit, gestern, diese Woche = Wochentag, sonst Datum
+function fmtList(t) {
+  const d = new Date(t), days = Math.round((new Date(new Date().toDateString()) - new Date(d.toDateString())) / 864e5);
+  if (days <= 0) return fmtTime(t);
+  if (days === 1) return 'Gestern';
+  if (days < 7) return d.toLocaleDateString('de-DE', { weekday: 'short' });
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
 function roomItem(r) {
-  const it = mk('div', 'ri' + (S.active === r.id ? ' on' : ''));
+  const unread = S.unread.get(r.id) || 0;
+  const it = mk('div', 'ri' + (S.active === r.id ? ' on' : '') + (unread ? ' unread' : ''));
   const o = otherOf(r);
   const av = roomAvatar(r);
   if (r.kind === 'dm' && o) makeClk(av, () => openProfile(o.id));
   if (r.kind === 'dm' && o && S.online.has(o.id)) av.append(mk('span', 'dot'));
   const mid = mk('div', 'grow');
-  mid.append(mk('div', 't', roomTitle(r)));
   const pv = S.preview.get(r.id);
+  const top = mk('div', 'rtop'); top.append(mk('div', 't', roomTitle(r)));
+  if (pv) top.append(mk('span', 'rtime', fmtList(pv.created_at)));
   let ptxt = r.kind === 'group' ? (r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe') : (o?.status || 'Direktnachricht');
   if (pv) ptxt = (pv.user_id === S.me.id ? 'Du: ' : '') + previewText(pv);
-  mid.append(mk('div', 'p', ptxt));
+  const bot = mk('div', 'rbot'); bot.append(mk('div', 'p', ptxt));
+  if (unread) bot.append(mk('div', 'badge', unread > 99 ? '99+' : unread));
+  mid.append(top, bot);
   it.append(av, mid);
-  const u = S.unread.get(r.id) || 0;
-  if (u) it.append(mk('div', 'badge', u > 99 ? '99+' : u));
   it.onclick = () => openRoom(r.id);
   return it;
 }
@@ -305,6 +358,7 @@ async function openRoom(id) {
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
   document.body.classList.add('in-chat');
+  if (mobileMq.matches) { if (history.state?.chat) history.replaceState({ chat: id }, ''); else history.pushState({ chat: id }, ''); }
   renderHeader();
   $('#msgs').replaceChildren(mk('div', 'day', 'Lade…'));
   const { data } = await S.sb.from('messages').select('*, reactions(emoji,user_id)').eq('room_id', id).order('created_at', { ascending: false }).limit(150);
@@ -315,7 +369,7 @@ async function openRoom(id) {
   loadPins(id);
   markRead(id);
   renderRooms();
-  if (innerWidth > 760) $('#inp').focus();
+  if (innerWidth >= 760) $('#inp').focus();
 }
 // Kopf des offenen Chats: Bild, Name, Untertitel. Tipp auf Bild oder Name: Privatchat → Profil, Gruppe → Info.
 function renderHeader() {
@@ -341,7 +395,18 @@ async function markRead(id) {
   S.reads.get(id).set(S.me.id, now);
   S.sb.from('room_members').update({ last_read: now }).eq('room_id', id).eq('user_id', S.me.id).then(() => {});
 }
-$('#btn-back').onclick = () => { document.body.classList.remove('in-chat'); S.active = null; renderRooms(); };
+// Auf dem Handy sind Chatliste und Chat getrennte Ansichten. Der Verlauf (pushState) macht den Zurück-Wisch von iOS und die Zurück-Taste von Android möglich.
+const mobileMq = matchMedia('(max-width:759.98px)');
+function leaveChat() { document.body.classList.remove('in-chat'); S.active = null; closePops(); renderRooms(); }
+addEventListener('popstate', () => { if (document.body.classList.contains('in-chat') && !history.state?.chat) leaveChat(); });
+$('#btn-back').onclick = () => { if (history.state?.chat) history.back(); else leaveChat(); };
+
+// Tastatur: sichtbare Höhe als CSS-Variable, damit Chat und Eingabeleiste über der Tastatur bleiben (iOS verkleinert sonst nur den sichtbaren Bereich)
+if (window.visualViewport) {
+  const vv = window.visualViewport, root = document.documentElement;
+  const upd = () => { if (vv.scale > 1.01) return; root.style.setProperty('--app-h', vv.height + 'px'); root.style.setProperty('--app-top', vv.offsetTop + 'px'); };
+  vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();
+}
 
 /* ---------- Angepinnte Nachrichten ---------- */
 async function loadPins(id) {
@@ -531,7 +596,7 @@ const setPlaceholder = () => { inp.placeholder = narrowMq.matches ? 'Nachricht�
 setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
 function autosize() { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 140) + 'px'; }
 inp.addEventListener('input', () => { autosize(); sendTyping(); });
-inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth > 760) { e.preventDefault(); send(); } });
+inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth >= 760) { e.preventDefault(); send(); } });
 $('#btn-send').onclick = send;
 let sending = false;
 async function send() {
@@ -1203,42 +1268,75 @@ function openInfo() {
 /* Einstellungen */
 $('#btn-set').onclick = () => openModal(box => {
   box.append(mk('h3', null, 'Einstellungen'));
-  const mkRow = (label, btnText, fn) => {
-    const li = mk('div', 'li'); const g = mk('div', 'grow', label); const b = mk('button', 'ghost', btnText); b.onclick = () => fn(b); li.append(g, b); li.style.cursor = 'default'; box.append(li); return b;
+  const group = title => { if (title) box.append(mk('h4', null, title)); const g = mk('div', 'sgrp'); box.append(g); return g; };
+  const row = (g, label, ctrl, sub, cls) => {
+    const r = mk('div', 'srow' + (cls ? ' ' + cls : '')), t = mk('div', 'grow'); t.append(mk('span', null, label)); if (sub) t.append(mk('small', null, sub));
+    r.append(t); if (ctrl) r.append(ctrl); g.append(r); return r;
   };
-  box.append(mk('h4', null, 'Profil'));
-  const prow = mk('div', 'li'); prow.style.cursor = 'default'; prow.append(avatar(S.profile));
-  const pg = mk('div', 'grow'); pg.append(mk('b', null, S.profile.username)); prow.append(pg);
-  const pb = mk('button', 'ghost', 'Bild ändern'); pb.onclick = () => $('#file-av').click(); prow.append(pb); box.append(prow);
-  const st = mk('input'); st.type = 'text'; st.maxLength = 60; st.placeholder = 'Dein Status, z. B. Lerne gerade'; st.value = S.profile.status || '';
-  const stb = mk('button', 'ghost', 'Status speichern'); stb.style.marginTop = '8px';
+  const toggle = (on, fn, disabled) => {
+    const b = mk('button', 'sw'); b.type = 'button'; b.setAttribute('role', 'switch'); b.append(mk('span', 'knob')); b.disabled = !!disabled;
+    const set = v => { b.classList.toggle('on', !!v); b.setAttribute('aria-checked', v ? 'true' : 'false'); };
+    set(on); b.onclick = () => fn(set); return b;
+  };
+  const seg = (opts, cur, fn) => {
+    const s2 = mk('div', 'tabs'); s2.style.gridTemplateColumns = `repeat(${opts.length},1fr)`;
+    const bs = opts.map(([k, t]) => { const b = mk('button', k === cur ? 'on' : '', t); b.type = 'button'; b.onclick = () => { bs.forEach((x, i) => x.classList.toggle('on', opts[i][0] === k)); fn(k); }; s2.append(b); return b; });
+    return s2;
+  };
+
+  const g1 = group('Profil');
+  const pr = mk('div', 'srow'); pr.append(avatar(S.profile)); const pg = mk('div', 'grow'); pg.append(mk('b', null, S.profile.username)); pr.append(pg);
+  const pb = mk('button', 'ghost', 'Bild ändern'); pb.type = 'button'; pb.onclick = () => $('#file-av').click(); pr.append(pb); g1.append(pr);
+  const sr = mk('div', 'srow');
+  const st = mk('input'); st.type = 'text'; st.maxLength = 60; st.placeholder = 'Dein Status, z. B. Lerne gerade'; st.value = S.profile.status || ''; st.setAttribute('aria-label', 'Status');
+  const stb = mk('button', 'ghost', 'Speichern'); stb.type = 'button';
   stb.onclick = async () => {
     const v = st.value.trim() || null;
     const { error } = await S.sb.from('profiles').update({ status: v }).eq('id', S.me.id);
     if (error) return toast('Speichern fehlgeschlagen');
     S.profile.status = v; renderMe(); toast('Status gespeichert');
   };
-  box.append(st, stb);
-  box.append(mk('h4', null, 'App'));
-  mkRow('Design', S.theme === 'dark' ? 'Dunkel' : 'Hell', b => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; lsSet('theme', S.theme); document.documentElement.dataset.theme = S.theme; b.textContent = S.theme === 'dark' ? 'Dunkel' : 'Hell'; });
-  mkRow('Ton bei neuer Nachricht', S.sound ? 'An' : 'Aus', b => { S.sound = !S.sound; lsSet('sound', S.sound ? '1' : '0'); b.textContent = S.sound ? 'An' : 'Aus'; if (S.sound) beep(); });
-  mkRow('Hinweise bei neuen Nachrichten', !('Notification' in window) ? 'Nicht verfügbar' : (S.notif && Notification.permission === 'granted' ? 'An' : 'Aus'), async b => {
-    if (!('Notification' in window)) return toast('Hier nicht möglich. Installiere die App über Teilen → Zum Home-Bildschirm.');
-    if (S.notif) { S.notif = false; lsSet('notif', '0'); b.textContent = 'Aus'; pushUnsubscribe(false); return; }
+  sr.append(st, stb); g1.append(sr);
+
+  const g2 = group('Aussehen');
+  const r1 = row(g2, 'Design', null, null, 'stack');
+  r1.append(seg([['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']], S.theme, k => { S.theme = k; lsSet('theme', k); applyAppearance(); }));
+  const r2 = row(g2, 'Akzentfarbe', null, null, 'stack');
+  const sw = mk('div', 'swatches'); sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Akzentfarbe');
+  ACCENTS.forEach(([k, name, c]) => {
+    const b = mk('button', 'swatch' + (S.accent === k ? ' on' : '')); b.type = 'button'; b.title = name; b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', String(S.accent === k));
+    b.style.setProperty('--c', c); b.dataset.c = c; const i = mk('i'); i.append(ico('check')); b.append(i);
+    b.onclick = () => { S.accent = k; lsSet('accent', k); applyAppearance(); sw.querySelectorAll('.swatch').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); };
+    sw.append(b);
+  });
+  r2.append(sw);
+
+  const g3 = group('Mitteilungen');
+  row(g3, 'Ton bei neuer Nachricht', toggle(S.sound, set => { S.sound = !S.sound; lsSet('sound', S.sound ? '1' : '0'); set(S.sound); if (S.sound) beep(); }));
+  const hasN = 'Notification' in window;
+  row(g3, 'Hinweise bei neuen Nachrichten', toggle(hasN && S.notif && Notification.permission === 'granted', async set => {
+    if (!hasN) return toast('Hier nicht möglich. Installiere die App über Teilen → Zum Home-Bildschirm.');
+    if (S.notif) { S.notif = false; lsSet('notif', '0'); set(false); pushUnsubscribe(false); return; }
     const perm = await Notification.requestPermission();
-    S.notif = perm === 'granted'; lsSet('notif', S.notif ? '1' : '0'); b.textContent = S.notif ? 'An' : 'Aus';
+    S.notif = perm === 'granted'; lsSet('notif', S.notif ? '1' : '0'); set(S.notif);
     if (!S.notif) return toast('Hinweise sind in den Geräte-Einstellungen blockiert.');
     if (!pushSupported()) return toast(pushConfigured ? 'Push wird hier nicht unterstützt. Hinweise gibt es nur bei geöffneter App.' : 'Push ist noch nicht eingerichtet. Hinweise gibt es nur bei geöffneter App.');
     try { await pushSubscribe(); toast('Push-Nachrichten sind aktiv'); }
     catch (err) { toast('Push konnte nicht eingerichtet werden: ' + (err.message || err)); }
-  });
-  mkRow('Avatar-Farbe', 'Neu würfeln', async () => {
+  }, !hasN), hasN ? 'Auch bei geschlossener App' : 'Nicht verfügbar. Installiere die App über Teilen → Zum Home-Bildschirm.');
+
+  const g4 = group('Konto');
+  const dice = mk('button', 'ghost', 'Neu würfeln'); dice.type = 'button';
+  dice.onclick = async () => {
     const c = Math.floor(Math.random() * 360);
     const { error } = await S.sb.from('profiles').update({ color: c }).eq('id', S.me.id);
     if (!error) { S.profile.color = c; renderMe(); renderRooms(); if (S.active) renderMsgs(); }
-  });
-  box.append(mk('p', null, 'Tipp: Auf dem iPad in Safari auf Teilen → "Zum Home-Bildschirm", dann läuft der Chat wie eine App.'));
-  mkRow(`Angemeldet als ${S.profile.username}`, 'Abmelden', async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); });
+  };
+  row(g4, 'Avatar-Farbe', dice);
+  const out = mk('button', 'ghost danger', 'Abmelden'); out.type = 'button';
+  out.onclick = async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); };
+  row(g4, `Angemeldet als ${S.profile.username}`, out);
+  box.append(mk('p', 'hint', 'Tipp: Auf dem iPad in Safari auf Teilen → „Zum Home-Bildschirm“, dann läuft der Chat wie eine App.'));
 });
 
 $('#file-av').onchange = async e => {

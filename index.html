@@ -1,19 +1,20 @@
 <!DOCTYPE html>
-<html lang="de" data-theme="dark">
+<html lang="de" data-theme="light" data-accent="violet">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Chat</title>
-<meta name="theme-color" content="#0b0c10">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F6F6F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F0F13" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Chat">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<!-- Theme und Akzentfarbe vor dem ersten Zeichnen setzen (kein Aufblitzen). Gleiche Logik wie applyAppearance() in app.js. -->
+<script>try{var d=document.documentElement,t=localStorage.getItem('theme')||'system';d.dataset.theme=(t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';d.dataset.accent=localStorage.getItem('accent')||'violet'}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -56,15 +57,15 @@
 <div id="app" class="hidden">
   <aside id="side">
     <div class="side-head">
-      <div class="logo sm">Chat</div>
-      <div class="row">
-        <button class="icon" id="btn-new" title="Neuer Chat">＋</button>
-        <button class="icon" id="btn-set" title="Einstellungen">⚙</button>
-      </div>
+      <h1 class="side-title">Chats</h1>
+      <button class="icon acc" id="btn-new" title="Neuer Chat" aria-label="Neuer Chat" data-ico="compose"></button>
     </div>
-    <div class="search"><input id="q" type="search" placeholder="Chats durchsuchen…"></div>
+    <div class="search"><input id="q" type="search" placeholder="Chats durchsuchen…" aria-label="Chats durchsuchen" autocomplete="off"></div>
     <div id="roomlist"></div>
-    <div class="myself" id="me"></div>
+    <div class="myrow">
+      <div class="myself" id="me"></div>
+      <button class="icon" id="btn-set" title="Einstellungen" aria-label="Einstellungen" data-ico="gear"></button>
+    </div>
   </aside>
 
   <section id="main">
@@ -74,14 +75,14 @@
     </div>
     <div id="chat" class="hidden">
       <header class="chat-head">
-        <button class="icon only-mobile" id="btn-back">‹</button>
+        <button class="icon only-mobile acc" id="btn-back" title="Zurück" aria-label="Zurück zur Chatliste" data-ico="back"></button>
         <div class="avatar" id="ch-av"></div>
         <div class="grow">
           <div class="ch-title" id="ch-title"></div>
           <div class="ch-sub" id="ch-sub"></div>
         </div>
-        <button class="icon" id="btn-search" title="Suchen">⌕</button>
-        <button class="icon" id="btn-info" title="Info">ⓘ</button>
+        <button class="icon" id="btn-search" title="Im Chat suchen" aria-label="Im Chat suchen" data-ico="search"></button>
+        <button class="icon" id="btn-info" title="Info" aria-label="Info" data-ico="info"></button>
       </header>
       <div id="pinbar" class="pinbar hidden"></div>
       <div id="msgs"></div>
