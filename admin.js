@@ -570,12 +570,18 @@ function msgEl(G, m, first, last) {
     const q = m.reply;
     b.append(C.mk('div', 'quote', q ? `${G.users[q.user_id]?.username || '…'}: ${C.previewText(q)}` : 'Nachricht nicht mehr vorhanden'));
   }
-  if (m.media_type === 'image' && m.media_path) {
-    const img = C.mk('img', 'pic'); img.alt = 'Bild'; img.loading = 'lazy';
-    mediaUrl(m.media_path).then(url => { if (url) img.src = url; });
-    img.onload = () => { if (Date.now() < (G.stick || 0)) G.box.scrollTop = G.box.scrollHeight; };
-    img.onclick = ev => { ev.stopPropagation(); C.lightbox(img.src); };
-    b.append(img);
+  if (m.media_type === 'image' && (m.media_path || m.media?.length)) {
+    // mehrere Fotos (migration-12.sql): alle untereinander im Raster, sonst das eine Foto
+    const paths = m.media?.length ? m.media.map(x => x.p) : [m.media_path];
+    const box = paths.length > 1 ? C.mk('div', 'pics n' + Math.min(paths.length, 4) + ' all') : b;
+    paths.forEach(p => {
+      const img = C.mk('img', 'pic'); img.alt = 'Bild'; img.loading = 'lazy';
+      mediaUrl(p).then(url => { if (url) img.src = url; });
+      img.onload = () => { if (Date.now() < (G.stick || 0)) G.box.scrollTop = G.box.scrollHeight; };
+      img.onclick = ev => { ev.stopPropagation(); C.lightbox(img.src); };
+      if (box === b) b.append(img); else { const c = C.mk('div', 'pc'); c.append(img); box.append(c); }
+    });
+    if (box !== b) b.append(box);
   } else if (m.media_type === 'audio' && m.media_path) {
     const au = C.mk('audio'); au.controls = true; au.preload = 'none';
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
@@ -613,7 +619,8 @@ function deleteMessage(G, m) {
     text: `Die Nachricht von ${who} (${C.fmtDay(m.created_at)}, ${C.fmtTime(m.created_at)}) wird für alle Mitglieder entfernt. Die Aktion landet im Protokoll.`,
     onOk: async () => {
       const r = await rpc('admin_delete_message', { p_message: m.id });
-      if (r?.media_path) await C.sb.storage.from('chat-media').remove([r.media_path]).catch(() => {});
+      const files = r?.media_paths?.length ? r.media_paths : r?.media_path ? [r.media_path] : [];
+      if (files.length) await C.sb.storage.from('chat-media').remove(files).catch(() => {});
       G.msgs = G.msgs.filter(x => x.id !== m.id); G.pins = G.pins.filter(p => p.id !== m.id); drawGroup(G, false);
       C.toast('Nachricht gelöscht');
     },

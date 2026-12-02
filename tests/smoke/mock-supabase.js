@@ -18,6 +18,7 @@ class Q {
   eq(k, v) { this.f.push(r => r[k] === v); return this; }
   neq(k, v) { this.f.push(r => r[k] !== v); return this; }
   gt(k, v) { this.f.push(r => r[k] > v); return this; }
+  lt(k, v) { this.f.push(r => r[k] < v); return this; }
   in(k, v) { this.f.push(r => v.includes(r[k])); return this; }
   ilike(k, p) { const re = new RegExp('^' + p.replace(/\\(.)/g, '$1').replace(/[.*+?^${}()|[\]]/g, '\\$&').replace(/%/g, '.*') + '$', 'i'); this.f.push(r => re.test(r[k] || '')); return this; }
   order(k, o = {}) { this.ord = [k, o.ascending !== false]; return this; }
@@ -38,6 +39,13 @@ class Q {
     log('from', this.t, this.op, this.sel);
     if (this.op === 'insert') {
       if (M().banned && ['messages', 'reactions'].includes(this.t)) return { data: null, error: { message: 'Dein Konto ist gesperrt' } };
+      if (this.t === 'messages') {
+        // Chat-Test: Netzfehler, fehlende migration-12.sql (unbekannte Spalte), doppelte client_id
+        if (M().failInsert) return { data: null, error: { message: 'Failed to fetch' } };
+        const col = M().noMig12 && ['client_id', 'media'].find(k => k in this.row);
+        if (col) return { data: null, error: { code: 'PGRST204', message: `Could not find the '${col}' column of 'messages' in the schema cache` } };
+        if (this.row.client_id && rows.some(x => x.client_id === this.row.client_id && x.user_id === this.row.user_id)) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "messages_user_client"' } };
+      }
       const r = { id: this.t === 'sounds' ? crypto.randomUUID() : Date.now() + Math.floor(Math.random() * 1000), created_at: new Date().toISOString(), reactions: [], ...this.row };
       rows.push(r); return { data: this.one ? clone(r) : [clone(r)], error: null };
     }
@@ -62,10 +70,17 @@ class Q {
   }
 }
 
-function channel() {
-  const ch = { on() { return ch; }, subscribe(cb) { setTimeout(() => cb && cb('SUBSCRIBED'), 0); return ch; }, send() {}, track: async () => {}, presenceState: () => M().presence || {} };
+// Live-Kanäle: Handler werden gesammelt, der Test löst Ereignisse mit window.__emit(tabelle, ereignis, zeile) aus
+function channel(name) {
+  const hs = [];
+  const ch = { name, on(kind, f, cb) { hs.push({ kind, f, cb }); return ch; }, subscribe(cb) { setTimeout(() => cb && cb('SUBSCRIBED'), 0); return ch; }, send() {}, track: async () => {}, presenceState: () => M().presence || {} };
+  (window.__chs ||= []).push(ch); ch.hs = hs;
   return ch;
 }
+window.__emit = (table, type, row) => (window.__chs || []).forEach(ch => ch.hs.forEach(h => {
+  if (h.kind === 'postgres_changes' && h.f.table === table && (h.f.event === '*' || h.f.event === type)) h.cb({ eventType: type, new: type === 'DELETE' ? {} : row, old: type === 'DELETE' ? row : {} });
+}));
+const svgUrl = p => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`);
 
 export function createClient() {
   return {
@@ -84,9 +99,14 @@ export function createClient() {
     storage: {
       from: b => ({
         getPublicUrl: p => ({ data: { publicUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#7a9"/></svg>`) } }),
-        createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s); return { data: ps.map(p => ({ path: p, signedUrl: b === 'chat-media' && /\.(jpe?g|png)$/.test(p) ? 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#${(p.length * 2654435761 % 0xffffff).toString(16).padStart(6, '8')}"/><text x="20" y="160" font-size="40" fill="#fff">${p.split('/').pop()}</text></svg>`) : WAV_URL, error: null })), error: null }; },
-        createSignedUrl: async (p, s) => { log('sign', b, p, s); if (b === 'sounds' || /\.(m4a|webm|wav)$/.test(p)) return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`) }, error: null }; },
-        upload: async (p, blob, o) => { log('upload', b, p, blob?.size, o?.contentType); (M().uploads ||= []).push({ bucket: b, path: p, size: blob?.size, type: o?.contentType }); return { error: null }; },
+        createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s, ps); return { data: ps.map(p => ({ path: p, signedUrl: b === 'sounds' || /\.(m4a|webm|wav)$/.test(p) ? WAV_URL : (M().images?.[p] || svgUrl(p)), error: null })), error: null }; },
+        createSignedUrl: async (p, s) => { log('sign', b, p, s); if (b === 'sounds' || /\.(m4a|webm|wav)$/.test(p)) return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: M().images?.[p] || svgUrl(p) }, error: null }; },
+        upload: async (p, blob, o) => {
+          log('upload', b, p, blob?.size, o?.contentType);
+          if (M().failUpload) return { error: { message: 'Failed to fetch' } };
+          if (M().uploadDelay) await new Promise(r => setTimeout(r, M().uploadDelay));
+          (M().uploads ||= []).push({ bucket: b, path: p, size: blob?.size, type: o?.contentType }); return { error: null };
+        },
         copy: async (from, to) => { log('copy', b, from, to); (M().copies ||= []).push({ bucket: b, from, to }); return { data: { path: to }, error: null }; },
         remove: async paths => { log('remove', b, paths); return { data: [], error: null }; },
       }),

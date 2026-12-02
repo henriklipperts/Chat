@@ -10,6 +10,8 @@ const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+// UUID auch dort, wo crypto.randomUUID fehlt (ältere Browser, unsichere Herkunft)
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 
 const S = {
   sb: null, me: null, profile: null,
@@ -57,6 +59,8 @@ const ICONS = {
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   chev: '<polyline points="9 18 15 12 9 6"/>',
+  chevd: '<polyline points="6 9 12 15 18 9"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
@@ -151,6 +155,13 @@ async function userOf(id) {
   if (data) S.users.set(id, data);
   return data;
 }
+// Mehrere unbekannte Profile mit einer Abfrage laden (statt einer pro Person)
+async function usersOf(ids) {
+  const miss = [...new Set(ids)].filter(id => id && !S.users.has(id));
+  if (!miss.length) return;
+  const { data } = await S.sb.from('profiles').select('*').in('id', miss);
+  (data || []).forEach(u => S.users.set(u.id, u));
+}
 function roomTitle(r) {
   if (r.kind === 'group') return r.name || 'Gruppe';
   const o = r.members.find(m => m !== S.me.id);
@@ -161,7 +172,15 @@ function updateTitle() {
   const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat';
   const tb = $('#tab-badge'); tb.textContent = n > 99 ? '99+' : String(n); tb.classList.toggle('hidden', !n);
 }
-function previewText(m) { return m.media_type === 'image' ? '📷 Foto' : m.media_type === 'audio' ? '🎤 Sprachnachricht' : m.media_type === 'sound' ? '🔊 ' + (m.body || 'Sound') : (m.body || ''); }
+function previewText(m) {
+  if (m.media_type === 'audio') return '🎤 Sprachnachricht';
+  if (m.media_type === 'sound') return '🔊 ' + (m.body || 'Sound');
+  if (m.media_type === 'image') {
+    const n = Array.isArray(m.media) ? m.media.length : 1;
+    return m.body && !isSysMsg(m.body) ? '📷 ' + m.body : n > 1 ? `📷 ${n} Fotos` : '📷 Foto';
+  }
+  return m.body || '';
+}
 /* ---------- Links im Nachrichtentext ---------- */
 // Baut den Text aus Textknoten und <a>-Elementen (nie als HTML). Nur http, https und mailto werden zu Links.
 function richText(text) {
@@ -226,12 +245,9 @@ function lpCard(url, d, onLoad) {
 }
 // Karte nachträglich in die (inzwischen evtl. neu gezeichnete) Blase setzen
 function lpInsert(m, url, d) {
-  const bub = document.querySelector(`#msgs .m[data-id="${m.id}"] .bub`);
+  const bub = msgNode(m.id)?.querySelector('.bub');
   if (!bub || bub.querySelector('.lpc')) return;
-  const box = $('#msgs'), near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  const down = near ? () => { box.scrollTop = box.scrollHeight; } : null;
-  bub.insertBefore(lpCard(url, d, down), bub.querySelector(':scope > .time'));
-  if (down) down();
+  keepView(() => bub.insertBefore(lpCard(url, d, settle), bub.querySelector(':scope > .time')));
 }
 
 // Meldungen von update_group (Gruppe umbenannt, Gruppenbild geändert) sind normale Nachrichten, werden aber dezenter gezeigt
@@ -259,12 +275,30 @@ async function compress(file, max, q, square) {
 
 /* ---------- Medien-URLs (privater Speicher) ---------- */
 const urlCache = new Map();
-async function mediaUrl(path, bucket = 'chat-media') {
-  const k = bucket + ':' + path, c = urlCache.get(k); if (c && c.exp > Date.now()) return c.url;
-  const { data, error } = await S.sb.storage.from(bucket).createSignedUrl(path, 3600);
-  if (error || !data) return null;
-  urlCache.set(k, { url: data.signedUrl, exp: Date.now() + 3300e3 });
-  return data.signedUrl;
+// Alle Anfragen aus einem Durchlauf (z. B. Chat öffnen) werden gesammelt und mit EINER Anfrage je Bucket signiert
+const urlWait = new Map(); let urlBatch = null;
+function mediaUrl(path, bucket = 'chat-media') {
+  const k = bucket + ':' + path, c = cachedUrl(path, bucket); if (c) return Promise.resolve(c);
+  if (urlWait.has(k)) return urlWait.get(k);
+  if (!urlBatch) { urlBatch = new Map(); queueMicrotask(flushUrls); }
+  const p = new Promise(res => urlBatch.set(k, { path, bucket, res }));
+  urlWait.set(k, p); return p;
+}
+function flushUrls() {
+  const batch = urlBatch; urlBatch = null;
+  const byBucket = new Map(); batch.forEach((v, k) => { if (!byBucket.has(v.bucket)) byBucket.set(v.bucket, []); byBucket.get(v.bucket).push(k); });
+  byBucket.forEach(async (keys, bucket) => {
+    const st = S.sb.storage.from(bucket), paths = keys.map(k => batch.get(k).path); let out = [];
+    try {
+      if (st.createSignedUrls && paths.length > 1) out = (await st.createSignedUrls(paths, 3600)).data || [];
+      else out = await Promise.all(paths.map(async p => ({ path: p, signedUrl: (await st.createSignedUrl(p, 3600)).data?.signedUrl })));
+    } catch {}
+    keys.forEach(k => {
+      const { path, res } = batch.get(k), hit = out.find(x => x && x.path === path && x.signedUrl);
+      if (hit) urlCache.set(k, { url: hit.signedUrl, exp: Date.now() + 3300e3 });
+      urlWait.delete(k); res(hit ? hit.signedUrl : null);
+    });
+  });
 }
 // Sofort verfügbare (zwischengespeicherte) URL. iOS spielt Ton nur ab, wenn play() direkt im Tipp passiert, also ohne Warten auf das Netz.
 function cachedUrl(path, bucket = 'chat-media') { const c = urlCache.get(bucket + ':' + path); return c && c.exp > Date.now() ? c.url : null; }
@@ -347,10 +381,6 @@ function soundChip(m) {
     playClip(id, cachedUrl(i.path, 'sounds') || await mediaUrl(i.path, 'sounds'), i.duration_ms);
   };
   return bt;
-}
-function lightbox(src) {
-  if (!src) return;
-  const d = mk('div', 'lightbox'); const i = mk('img'); i.src = src; d.append(i); d.onclick = () => d.remove(); document.body.append(d);
 }
 
 /* ---------- Start ---------- */
@@ -474,32 +504,63 @@ async function startApp(user) {
 }
 
 let _loadSeq = 0;
+// Lädt alles in neue Maps und tauscht erst am Ende aus. Vorher wurde die Liste geleert und während des Ladens
+// fehlten kurz alle Chats (Liste blinkte, Live-Nachrichten in der Zeit gingen verloren).
 async function loadRooms() {
   const seq = ++_loadSeq;
-  const { data: mem } = await S.sb.from('room_members').select('last_read, rooms(*)').eq('user_id', S.me.id);
-  S.rooms.clear(); S.reads.clear();
-  (mem || []).forEach(m => { if (m.rooms) S.rooms.set(m.rooms.id, { ...m.rooms, last_read: m.last_read, members: [], roles: new Map(), lastTs: m.rooms.created_at }); });
-  const ids = [...S.rooms.keys()];
-  if (!ids.length) return;
-  const { data: all } = await S.sb.from('room_members').select('room_id,user_id,role,last_read,profiles(*)').in('room_id', ids);
+  const { data: mem, error } = await S.sb.from('room_members').select('last_read, rooms(*)').eq('user_id', S.me.id);
+  if (error || seq !== _loadSeq) return;
+  const rooms = new Map(), reads = new Map();
+  (mem || []).forEach(m => { if (m.rooms) rooms.set(m.rooms.id, { ...m.rooms, last_read: m.last_read, members: [], roles: new Map(), lastTs: m.rooms.created_at }); });
+  const ids = [...rooms.keys()];
+  if (ids.length) {
+    const [{ data: all }, { data: last }] = await Promise.all([
+      S.sb.from('room_members').select('room_id,user_id,role,last_read,profiles(*)').in('room_id', ids),
+      S.sb.from('messages').select('id,room_id,body,user_id,created_at,media_type').in('room_id', ids).order('created_at', { ascending: false }).limit(300),
+    ]);
+    if (seq !== _loadSeq) return;
+    (all || []).forEach(m => {
+      const r = rooms.get(m.room_id); if (!r) return;
+      if (!r.members.includes(m.user_id)) r.members.push(m.user_id);
+      r.roles.set(m.user_id, m.role);
+      if (m.user_id === S.me.id) r.role = m.role;
+      if (!reads.has(m.room_id)) reads.set(m.room_id, new Map());
+      reads.get(m.room_id).set(m.user_id, m.last_read);
+      if (m.profiles) S.users.set(m.user_id, m.profiles);
+    });
+    const seen = new Set();
+    (last || []).forEach(m => {
+      if (seen.has(m.room_id)) return; seen.add(m.room_id);
+      const pv = S.preview.get(m.room_id);
+      if (!pv || tsOf(m) >= tsOf(pv) || !pv.id) S.preview.set(m.room_id, m);
+    });
+    rooms.forEach((r, id) => { const pv = S.preview.get(id); if (pv && tsOf(pv) > tsOf({ created_at: r.lastTs })) r.lastTs = pv.created_at; });
+  }
+  S.rooms = rooms; S.reads = reads;
+  // eigener, noch nicht gespeicherter Gelesen-Stand gewinnt
+  RD.forEach((ts, id) => { const r = rooms.get(id); if (r) { r.last_read = ts; if (!reads.has(id)) reads.set(id, new Map()); reads.get(id).set(S.me.id, ts); } });
+  await loadUnread(ids);
   if (seq !== _loadSeq) return;
-  (all || []).forEach(m => {
-    const r = S.rooms.get(m.room_id); if (!r) return;
-    if (!r.members.includes(m.user_id)) r.members.push(m.user_id);
-    r.roles.set(m.user_id, m.role);
-    if (m.user_id === S.me.id) r.role = m.role;
-    if (!S.reads.has(m.room_id)) S.reads.set(m.room_id, new Map());
-    S.reads.get(m.room_id).set(m.user_id, m.last_read);
-    if (m.profiles) S.users.set(m.user_id, m.profiles);
-  });
-  const { data: last } = await S.sb.from('messages').select('room_id,body,user_id,created_at,media_type').in('room_id', ids).order('created_at', { ascending: false }).limit(300);
-  (last || []).forEach(m => { if (!S.preview.has(m.room_id)) { S.preview.set(m.room_id, m); const r = S.rooms.get(m.room_id); if (r) r.lastTs = m.created_at; } });
+  updateTitle();
+}
+// Ungelesen-Zähler: eine Abfrage (migration-8.sql), sonst wie früher eine pro Chat
+async function loadUnread(ids) {
+  if (S.mig12 !== false) {
+    const { data, error } = await S.sb.rpc('my_unread_counts');
+    if (!error && Array.isArray(data)) {
+      S.unread.clear(); ids.forEach(id => S.unread.set(id, 0));
+      data.forEach(x => { if (S.rooms.has(x.room_id)) S.unread.set(x.room_id, Number(x.n) || 0); });
+      if (S.active && !document.hidden) S.unread.set(S.active, 0);
+      return;
+    }
+    if (error?.code === 'PGRST202' || error?.code === '42883') S.mig12 = false;   // migration-12.sql noch nicht ausgeführt
+  }
   await Promise.all(ids.map(async id => {
-    const r = S.rooms.get(id);
+    const r = S.rooms.get(id); if (!r) return;
     const { count } = await S.sb.from('messages').select('id', { count: 'exact', head: true }).eq('room_id', id).gt('created_at', r.last_read).neq('user_id', S.me.id);
     S.unread.set(id, count || 0);
   }));
-  updateTitle();
+  if (S.active && !document.hidden) S.unread.set(S.active, 0);
 }
 
 function renderMe() {
@@ -628,26 +689,32 @@ async function openRoom(id) {
   const r = S.rooms.get(id); if (!r) return;
   if (S.tab !== 'chats') setTab('chats');
   closePops();
+  if (S.active !== id) clearDraft();
   S.active = id; S.replyTo = null; S.editing = null; S.pins = [];
   $('#replybar').classList.add('hidden'); $('#pinbar').classList.add('hidden');
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
   document.body.classList.add('in-chat');
   if (mobileMq.matches) { if (history.state?.chat) history.replaceState({ chat: id }, ''); else history.pushState({ chat: id }, ''); }
   renderHeader();
+  SC.hasMore = true; SC.loadingOld = false; SC.newCount = 0; SC.atBottom = true; updDown();
   $('#msgs').replaceChildren(mk('div', 'day', 'Lade…'));
-  const { data } = await S.sb.from('messages').select('*, reactions(emoji,user_id)').eq('room_id', id).order('created_at', { ascending: false }).limit(150);
+  const { data } = await S.sb.from('messages').select(MSEL).eq('room_id', id).order('created_at', { ascending: false }).limit(PAGE);
   if (S.active !== id) return;
-  S.msgs = (data || []).reverse();
-  await Promise.all([...new Set(S.msgs.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]))].map(userOf));
-  const sids = S.msgs.filter(m => m.sound_id).map(m => m.sound_id);
+  const rows = (data || []).reverse();
+  await usersOf(rows.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]));
+  const sids = rows.filter(m => m.sound_id).map(m => m.sound_id);
   if (sids.length) await loadSoundInfos(sids).catch(() => {});
   if (r.kind === 'group') await loadRoomPolls(id).catch(() => {});
-  if (S.active !== id) return;
+  if (S.active !== id) return;   // inzwischen anderer Chat geöffnet
+  SC.hasMore = rows.length >= PAGE;
+  // Noch nicht bestätigte eigene Nachrichten dieses Chats bleiben stehen (unten)
+  S.msgs = [...rows, ...SQ.items.filter(t => t.room_id === id && !rows.some(m => m.id === t.id))];
   renderMsgs(true);
   loadPins(id);
   markRead(id);
   renderRooms();
   if (innerWidth >= 760) $('#inp').focus();
+  fillUp();
 }
 // Kopf des offenen Chats: Bild, Name, Untertitel. Tipp auf Bild oder Name: Privatchat → Profil, Gruppe → Info.
 function renderHeader() {
@@ -666,13 +733,22 @@ function updateSub() {
     $('#ch-sub').textContent = (on ? '● online' : 'offline') + (o?.status ? ' · ' + o.status : '');
   } else $('#ch-sub').textContent = `${r.members.length} Mitglieder · ${r.is_public ? 'öffentlich' : 'privat'}`;
 }
-async function markRead(id) {
+// Gelesen-Stand: lokal sofort, in die Datenbank gebündelt (nicht bei jeder einzelnen neuen Nachricht ein Schreibzugriff).
+// Nie früher als die neueste bekannte Nachricht, damit eine abweichende Geräteuhr nichts wieder „ungelesen“ macht.
+const RD = new Map(); let rdTimer = 0;
+function markRead(id) {
   const r = S.rooms.get(id); if (!r) return;
   S.unread.set(id, 0); updateTitle();
-  const now = new Date().toISOString(); r.last_read = now;
+  const pv = S.preview.get(id), ts = new Date(Math.max(Date.now(), pv ? +new Date(pv.created_at) + 1 : 0)).toISOString();
+  r.last_read = ts;
   if (!S.reads.has(id)) S.reads.set(id, new Map());
-  S.reads.get(id).set(S.me.id, now);
-  S.sb.from('room_members').update({ last_read: now }).eq('room_id', id).eq('user_id', S.me.id).then(() => {});
+  S.reads.get(id).set(S.me.id, ts);
+  RD.set(id, ts); clearTimeout(rdTimer); rdTimer = setTimeout(flushReads, 800);
+}
+function flushReads() {
+  clearTimeout(rdTimer);
+  RD.forEach((ts, id) => S.sb.from('room_members').update({ last_read: ts }).eq('room_id', id).eq('user_id', S.me.id).then(() => {}));
+  RD.clear();
 }
 // Auf dem Handy sind Chatliste und Chat getrennte Ansichten. Der Verlauf (pushState) macht den Zurück-Wisch von iOS und die Zurück-Taste von Android möglich.
 const mobileMq = matchMedia('(max-width:759.98px)');
@@ -712,9 +788,16 @@ function openPins() {
     });
   });
 }
-function jumpTo(id) {
-  const el = document.querySelector(`#msgs .m[data-id="${id}"]`);
-  if (!el) return toast('Diese Nachricht ist älter als die geladenen.');
+// Springt zu einer Nachricht. Ist sie älter als die geladenen, werden ältere Seiten nachgeladen.
+async function jumpTo(id) {
+  let el = msgNode(id);
+  for (let n = 0; !el && SC.hasMore && n < 25; n++) {
+    if (n === 0) toast('Suche ältere Nachrichten…');
+    const rid = S.active; await loadOlder(); if (S.active !== rid) return;
+    el = msgNode(id);
+  }
+  if (!el) return toast('Diese Nachricht gibt es nicht mehr.');
+  stickUntil = 0; SC.atBottom = false;
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1500);
@@ -727,6 +810,15 @@ async function togglePin(m) {
 }
 
 /* ---------- Nachrichten zeichnen ---------- */
+// Grundsatz: Die Liste wird möglichst nicht komplett neu gebaut. Einzelne Nachrichten werden ersetzt (patchMsg),
+// neue angehängt (appendMsg). Wo doch alles neu gezeichnet wird (renderMsgs), bleibt die Ansicht stehen:
+// Wer unten ist, bleibt unten; sonst bleibt die oberste sichtbare Nachricht an derselben Stelle (Anker).
+const MSEL = '*, reactions(emoji,user_id)', PAGE = 80;
+const SC = { atBottom: true, anchor: null, hasMore: true, loadingOld: null, newCount: 0 };
+const sameId = (a, b) => String(a) === String(b);
+const findMsg = id => S.msgs.find(x => sameId(x.id, id));
+const msgNode = id => $('#msgs').querySelector(`.m[data-id="${CSS.escape(String(id))}"]`);
+const tsOf = m => +new Date(m.created_at);
 function dayBreak(box, m, prev) {
   if (!prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString()) box.append(mk('div', 'day', fmtDay(m.created_at)));
 }
@@ -736,33 +828,157 @@ function isFirst(m, prev) {
 }
 const isLast = (m, next) => !next || isFirst(next, m);   // letzte Nachricht einer Gruppe: bekommt den Avatar
 let stickUntil = 0;   // nach dem Öffnen eines Chats bleibt die Liste unten, auch wenn Fotos nachladen und das Layout verschieben
+
+function distBottom() { const b = $('#msgs'); return b.scrollHeight - b.scrollTop - b.clientHeight; }
+function stuck() { return SC.atBottom || Date.now() < stickUntil; }
+function anchorOf() {
+  const b = $('#msgs'), top = b.getBoundingClientRect().top;
+  for (const el of b.querySelectorAll('.m[data-id]')) { const r = el.getBoundingClientRect(); if (r.bottom > top + 1) return { id: el.dataset.id, off: r.top - top }; }
+  return null;
+}
+// Eigene Scroll-Änderungen merken: weicht die Position davon ab, hat die Person selbst gescrollt
+function setTop(v) { const b = $('#msgs'); b.scrollTop = v; SC.progTop = b.scrollTop; }
+const pinBottom = () => setTop($('#msgs').scrollHeight);
+function restoreAnchor(a) {
+  const el = a && msgNode(a.id); if (!el) return;
+  const b = $('#msgs'), d = (el.getBoundingClientRect().top - b.getBoundingClientRect().top) - a.off;
+  if (Math.abs(d) >= 1) setTop(b.scrollTop + d);
+}
+function toBottom(smooth) {
+  const b = $('#msgs');
+  if (smooth) { b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' }); SC.progTop = b.scrollHeight - b.clientHeight; } else pinBottom();
+  SC.atBottom = true; SC.anchor = null; SC.newCount = 0; updDown();
+}
+// Jede Änderung an der Liste läuft hier durch, damit nichts springt
+function keepView(fn) {
+  const bottom = stuck(), a = bottom ? null : anchorOf();
+  fn();
+  if (bottom) pinBottom(); else restoreAnchor(a);
+}
+// Etwas ist nachträglich gewachsen (Bild geladen, Link-Vorschau, Tastatur): Ansicht korrigieren
+function settle() { if (stuck()) pinBottom(); else restoreAnchor(SC.anchor); }
+
+// Knopf „nach unten“ mit Zahl der neuen Nachrichten
+function updDown(d = distBottom()) {
+  const bt = $('#btn-down'); if (!bt) return;
+  const show = !!S.active && (SC.newCount > 0 || d > $('#msgs').clientHeight * 1.2);
+  bt.classList.toggle('hidden', !show);
+  $('#down-n').textContent = SC.newCount ? (SC.newCount > 99 ? '99+' : String(SC.newCount)) : '';
+  bt.setAttribute('aria-label', SC.newCount ? `${SC.newCount} neue Nachrichten, nach unten` : 'Nach unten');
+}
+{
+  const b = $('#msgs'); let raf = 0;
+  b.addEventListener('scroll', () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const d = distBottom();
+      if (d > 60 && Math.abs(b.scrollTop - (SC.progTop ?? b.scrollTop)) > 40) stickUntil = 0;   // selbst gescrollt
+      SC.atBottom = d < 60;
+      SC.anchor = SC.atBottom ? null : anchorOf();
+      if (SC.atBottom) SC.newCount = 0;
+      updDown(d);
+      if (b.scrollTop < 500) loadOlder();
+    });
+  }, { passive: true });
+  // Wer selbst scrollt, wird nicht mehr nach unten gezogen
+  ['wheel', 'touchstart'].forEach(t => b.addEventListener(t, () => { stickUntil = 0; }, { passive: true }));
+  // Höhe der Liste ändert sich (Tastatur, Antwortleiste, Fotoleiste, Eingabefeld wächst): unten bleibt unten
+  if (window.ResizeObserver) new ResizeObserver(() => settle()).observe(b);
+  $('#btn-down').onclick = () => { stickUntil = 0; toBottom(true); };
+}
+
+// Beim Neuzeichnen ein laufendes Audio-Element und schon geladene Bilder übernehmen (sonst stoppt der Ton bzw. flackert das Bild)
+function carryOver(o, n) {
+  const a = o.querySelector('audio'), na = n.querySelector('audio');
+  if (a && na && (a.currentTime > 0 || !a.paused)) na.replaceWith(a);
+  const oi = o.querySelectorAll('img.pic'), ni = n.querySelectorAll('img.pic');
+  if (oi.length === ni.length) oi.forEach((im, k) => { if (im.complete && im.naturalWidth && im.dataset.p && im.dataset.p === ni[k].dataset.p) { im.onclick = ni[k].onclick; ni[k].replaceWith(im); } });
+}
 function renderMsgs(forceBottom) {
-  const box = $('#msgs');
-  if (forceBottom) stickUntil = Date.now() + 3000;
-  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  box.replaceChildren();
-  if (!S.msgs.length) box.append(mk('div', 'day empty-note', 'Noch keine Nachrichten. Sag Hallo.'));
-  S.msgs.forEach((m, i) => { const prev = S.msgs[i - 1]; dayBreak(box, m, prev); box.append(msgEl(m, isFirst(m, prev), isLast(m, S.msgs[i + 1]))); });
-  if (forceBottom || near) box.scrollTop = box.scrollHeight;
+  const b = $('#msgs');
+  if (forceBottom) { stickUntil = Date.now() + 3000; SC.atBottom = true; }
+  const bottom = stuck(), a = bottom ? null : anchorOf();
+  const sel = b.querySelector('.m.sel')?.dataset.id;
+  const old = new Map([...b.querySelectorAll('.m[data-id]')].map(el => [el.dataset.id, el]));
+  const f = document.createDocumentFragment();
+  if (!S.msgs.length) f.append(mk('div', 'day empty-note', 'Noch keine Nachrichten. Sag Hallo.'));
+  else if (SC.hasMore) f.append(mk('div', 'day more', 'Ältere Nachrichten werden geladen…'));
+  S.msgs.forEach((m, i) => {
+    const prev = S.msgs[i - 1]; dayBreak(f, m, prev);
+    const el = msgEl(m, isFirst(m, prev), isLast(m, S.msgs[i + 1]));
+    const o = old.get(String(m.id)); if (o) carryOver(o, el);
+    f.append(el);
+  });
+  b.replaceChildren(f);
+  if (sel) msgNode(sel)?.classList.add('sel');
+  if (bottom) pinBottom(); else restoreAnchor(a);
   if (RX.id) renderRxPop();
 }
+// Eine Nachricht neu zeichnen (Reaktion, Bearbeitung, Sendestatus). oldId: falls sich die ID geändert hat (vorläufig → echt)
+function patchMsg(m, oldId = m.id) {
+  const old = msgNode(oldId), i = S.msgs.indexOf(m); if (!old || i < 0) return;
+  const el = msgEl(m, isFirst(m, S.msgs[i - 1]), isLast(m, S.msgs[i + 1]));
+  carryOver(old, el); if (old.classList.contains('sel')) el.classList.add('sel');
+  keepView(() => old.replaceWith(el));
+  if (RX.id && sameId(RX.id, m.id)) renderRxPop();
+}
 function appendMsg(m, mine) {
-  const box = $('#msgs'); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  box.querySelector('.empty-note')?.remove();
-  const prev = S.msgs[S.msgs.length - 2], first = isFirst(m, prev);
-  dayBreak(box, m, prev); box.append(msgEl(m, first, true));
-  // die bisher letzte Nachricht der Gruppe verliert den Avatar und bekommt die Gruppen-Ecken
-  if (prev && !first) box.querySelector(`.m[data-id="${prev.id}"]`)?.replaceWith(msgEl(prev, isFirst(prev, S.msgs[S.msgs.length - 3]), false));
-  if (mine || near) box.scrollTop = box.scrollHeight;
+  const b = $('#msgs'), bottom = mine || stuck();
+  const i = S.msgs.indexOf(m), prev = S.msgs[i - 1], first = isFirst(m, prev);
+  keepView(() => {
+    b.querySelector('.empty-note')?.remove();
+    dayBreak(b, m, prev); b.append(msgEl(m, first, true));
+    // die bisher letzte Nachricht der Gruppe verliert den Avatar und bekommt die Gruppen-Ecken
+    const pe = prev && !first ? msgNode(prev.id) : null;
+    if (pe) { const ne = msgEl(prev, isFirst(prev, S.msgs[i - 2]), false); carryOver(pe, ne); if (pe.classList.contains('sel')) ne.classList.add('sel'); pe.replaceWith(ne); }
+  });
+  if (bottom) toBottom(); else if (!mine) { SC.newCount++; updDown(); }
+}
+// Sortiert einfügen. Noch nicht bestätigte eigene Nachrichten bleiben am Ende.
+function addToList(m, mine) {
+  let i = S.msgs.length;
+  if (!m._state) while (i > 0 && (S.msgs[i - 1]._state || tsOf(S.msgs[i - 1]) > tsOf(m))) i--;
+  S.msgs.splice(i, 0, m);
+  if (i === S.msgs.length - 1) return appendMsg(m, mine);
+  renderMsgs();
+  if (mine) toBottom(); else if (!stuck()) { SC.newCount++; updDown(); }
+}
+function removeMsgs(ids) {
+  const set = new Set(ids.map(String));
+  if (!S.msgs.some(m => set.has(String(m.id)))) return;
+  S.msgs = S.msgs.filter(m => !set.has(String(m.id)));
+  renderMsgs();
+}
+// Ältere Nachrichten beim Hochscrollen nachladen (die Position bleibt dabei stehen)
+function loadOlder() {
+  if (SC.loadingOld) return SC.loadingOld;
+  if (!SC.hasMore || !S.active) return Promise.resolve(false);
+  const rid = S.active, oldest = S.msgs.find(m => !m._state);
+  if (!oldest) { SC.hasMore = false; return Promise.resolve(false); }
+  SC.loadingOld = (async () => {
+    const { data, error } = await S.sb.from('messages').select(MSEL).eq('room_id', rid).lt('created_at', oldest.created_at).order('created_at', { ascending: false }).limit(PAGE);
+    if (error || S.active !== rid) return false;
+    const rows = (data || []).reverse().filter(m => !findMsg(m.id));
+    await usersOf(rows.flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]));
+    const sids = rows.filter(m => m.sound_id).map(m => m.sound_id);
+    if (sids.length) await loadSoundInfos(sids).catch(() => {});
+    if (S.active !== rid) return false;
+    SC.hasMore = (data || []).length >= PAGE;
+    S.msgs = [...rows, ...S.msgs];
+    renderMsgs();
+    return rows.length > 0;
+  })().finally(() => { SC.loadingOld = null; });
+  return SC.loadingOld;
+}
+// Kurzer Chat füllt den Bildschirm nicht: gleich ältere nachladen, sonst gäbe es nichts zum Hochscrollen
+function fillUp() {
+  const b = $('#msgs');
+  if (SC.hasMore && b.scrollHeight <= b.clientHeight + 200) loadOlder().then(more => { if (more) fillUp(); });
 }
 // Eine Nachricht neu zeichnen (z. B. neue Stimmen einer Umfrage), ohne die ganze Liste
-function refreshMsg(id) {
-  const i = S.msgs.findIndex(x => x.id === id); if (i < 0) return;
-  const el = document.querySelector(`#msgs .m[data-id="${id}"]`); if (!el) return;
-  const m = S.msgs[i], n = msgEl(m, isFirst(m, S.msgs[i - 1]), isLast(m, S.msgs[i + 1]));
-  if (el.classList.contains('sel')) n.classList.add('sel');
-  el.replaceWith(n);
-}
+// Eine Nachricht neu zeichnen (für polls.js/extras.js), ohne dass die Ansicht springt
+function refreshMsg(id) { const m = findMsg(id); if (m) patchMsg(m); }
 function readersOf(m) {
   const r = S.rooms.get(S.active); const rd = S.reads.get(S.active); if (!r || !rd) return [];
   return r.members.filter(id => id !== S.me.id && rd.get(id) && new Date(rd.get(id)) >= new Date(m.created_at));
@@ -775,26 +991,91 @@ function setChk(chk, m) {
   chk.onclick = ev => { ev.stopPropagation(); toast(rs.length ? 'Gelesen von: ' + rs.map(id => S.users.get(id)?.username || '?').join(', ') : 'Noch nicht gelesen'); };
 }
 function refreshChecks() {
-  S.msgs.forEach(m => { if (m.user_id !== S.me.id) return; const c = document.querySelector(`#msgs .m[data-id="${m.id}"] .rcpt`); if (c) setChk(c, m); });
+  S.msgs.forEach(m => { if (m.user_id !== S.me.id || m._state) return; const c = msgNode(m.id)?.querySelector('.rcpt'); if (c) setChk(c, m); });
 }
+
+/* Fotos einer Nachricht: media (migration-12.sql) oder das einzelne media_path älterer Nachrichten */
+function mediaList(m) {
+  if (Array.isArray(m.media) && m.media.length) return m.media;
+  return m.media_type === 'image' && m.media_path ? [{ p: m.media_path }] : [];
+}
+const dims = new Map();   // Pfad → Größe, für alte Fotos ohne gespeicherte Größe (damit beim Neuzeichnen nichts springt)
+function picEl(m, list, k) {
+  const it = list[k], img = mk('img', 'pic'); img.alt = 'Foto'; img.decoding = 'async'; img.dataset.p = it.p || it.local || '';
+  const d = it.w && it.h ? it : dims.get(it.p);
+  if (d) { img.width = d.w; img.height = d.h; }
+  const url = it.local || m._loc?.[it.p] || (it.p && cachedUrl(it.p));
+  if (url) img.src = url;
+  else if (it.p) { img.loading = 'lazy'; mediaUrl(it.p).then(u => { if (u) img.src = u; else img.classList.add('bad'); }); }
+  img.onload = () => { if (!d && it.p) dims.set(it.p, { w: img.naturalWidth, h: img.naturalHeight }); settle(); };
+  img.onerror = () => img.classList.add('bad');
+  img.onclick = ev => { ev.stopPropagation(); gallery(m, k); };
+  return img;
+}
+function picsEl(m) {
+  const list = mediaList(m), n = list.length;
+  const g = mk('div', 'pics n' + Math.min(n, 4));
+  list.slice(0, 4).forEach((it, k) => {
+    const cell = mk('div', 'pc'); if (it.st) cell.dataset.st = it.st;
+    cell.append(picEl(m, list, k));
+    if (k === 3 && n > 4) cell.append(mk('span', 'more', '+' + (n - 4)));
+    g.append(cell);
+  });
+  return g;
+}
+// Großansicht mit Wischen (Handy) und Pfeilen (Tastatur) durch alle Fotos einer Nachricht
+function gallery(m, start) {
+  const list = mediaList(m); if (!list.length) return;
+  let i = start;
+  const d = mk('div', 'lightbox'), img = mk('img'), cnt = mk('div', 'lbn');
+  const prev = iconBtn('back', 'Vorheriges Foto', ev => { ev.stopPropagation(); go(-1); }); prev.className = 'lbp';
+  const next = iconBtn('chev', 'Nächstes Foto', ev => { ev.stopPropagation(); go(1); }); next.className = 'lbx';
+  const show = () => {
+    const it = list[i], u = it.local || m._loc?.[it.p] || (it.p && cachedUrl(it.p));
+    img.removeAttribute('src'); if (u) img.src = u; else if (it.p) mediaUrl(it.p).then(x => { if (x && list[i] === it) img.src = x; });
+    cnt.textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
+    prev.classList.toggle('hidden', i === 0); next.classList.toggle('hidden', i === list.length - 1);
+  };
+  const go = s => { const j = i + s; if (j >= 0 && j < list.length) { i = j; show(); } };
+  const key = e => { if (!d.isConnected) return document.removeEventListener('keydown', key); if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); };
+  document.addEventListener('keydown', key);
+  let sx = null, moved = false;
+  d.addEventListener('pointerdown', e => { sx = e.clientX; moved = false; });
+  d.addEventListener('pointerup', e => { if (sx != null && Math.abs(e.clientX - sx) > 50) { moved = true; go(e.clientX < sx ? 1 : -1); } sx = null; });
+  d.onclick = () => { if (moved) { moved = false; return; } d.remove(); };
+  d.append(img, cnt); if (list.length > 1) d.append(prev, next);
+  document.body.append(d); show();
+}
+function lightbox(src) { if (src) gallery({ media: [{ local: src }] }, 0); }
+
+// Zitat einer älteren, nicht geladenen Nachricht einmal nachladen
+const QC = new Map();   // id → Nachricht | null
+async function loadQuote(id) {
+  if (QC.has(id)) return; QC.set(id, undefined);
+  const { data } = await S.sb.from('messages').select('id,user_id,body,media_type,media,media_path,created_at').eq('id', id).maybeSingle();
+  if (data) await usersOf([data.user_id]);
+  QC.set(id, data || null);
+  S.msgs.filter(x => sameId(x.reply_to, id)).forEach(x => patchMsg(x));
+}
+
 function msgEl(m, first, last) {
-  const mine = m.user_id === S.me.id, u = S.users.get(m.user_id);
-  const r = S.rooms.get(S.active);
-  const el = mk('div', 'm' + (mine ? ' me' : '') + (first ? ' first' : '') + (last ? ' last' : ''));
+  const mine = m.user_id === S.me.id, u = S.users.get(m.user_id), tmp = !!m._state;
+  const r = S.rooms.get(m.room_id) || S.rooms.get(S.active);
+  const el = mk('div', 'm' + (mine ? ' me' : '') + (first ? ' first' : '') + (last ? ' last' : '') + (tmp ? ' ' + m._state : ''));
   el.dataset.id = m.id;
   if (!mine && r.kind === 'group') el.append(last ? makeClk(avatar(u, 'sm'), () => openProfile(m.user_id)) : mk('div', 'sp'));
   const col = mk('div', 'mcol'), b = mk('div', 'bub');
   if (first && !mine && r.kind === 'group') b.append(makeClk(mk('div', 'who', u?.username || '…'), () => openProfile(m.user_id)));
   if (m.reply_to) {
-    const q = S.msgs.find(x => x.id === m.reply_to);
-    b.append(mk('div', 'quote', q ? `${S.users.get(q.user_id)?.username || '…'}: ${previewText(q)}` : 'Nachricht nicht mehr vorhanden'));
+    const q = findMsg(m.reply_to) || QC.get(m.reply_to);
+    const txt = q ? `${S.users.get(q.user_id)?.username || '…'}: ${previewText(q)}` : QC.get(m.reply_to) === null ? 'Nachricht nicht mehr vorhanden' : 'Ältere Nachricht…';
+    if (!q && !QC.has(m.reply_to)) loadQuote(m.reply_to);
+    b.append(q ? makeClk(mk('div', 'quote', txt), () => jumpTo(m.reply_to)) : mk('div', 'quote', txt));
   }
-  if (m.media_type === 'image' && m.media_path) {
-    const img = mk('img', 'pic'); img.alt = 'Bild'; img.loading = 'lazy';
-    mediaUrl(m.media_path).then(url => { if (url) img.src = url; });
-    img.onload = () => { if (Date.now() < stickUntil) { const bx = $('#msgs'); bx.scrollTop = bx.scrollHeight; } };
-    img.onclick = ev => { ev.stopPropagation(); lightbox(img.src); };
-    b.append(img);
+  if (m.media_type === 'image' && mediaList(m).length) b.append(picsEl(m));
+  else if (m.media_type === 'audio' && m._local) {   // eigene Sprachnachricht, noch nicht gesendet
+    const au = mk('audio'); au.controls = true; au.preload = 'none'; au.src = m._local;
+    au.onclick = ev => ev.stopPropagation(); b.append(au);
   } else if (m.media_type === 'audio' && m.media_path) {
     b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(soundChip(m));
@@ -804,10 +1085,10 @@ function msgEl(m, first, last) {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
     if (sys) body.textContent = m.body; else body.append(richText(m.body));
     b.append(body);
-    const lu = !sys && !m.media_type ? previewUrl(m.body) : null;
+    const lu = !sys && !m.media_type && !tmp ? previewUrl(m.body) : null;
     if (lu) {
       const hit = LP.done.get(lu);
-      if (hit) b.append(lpCard(lu, hit));
+      if (hit) b.append(lpCard(lu, hit, settle));
       else if (hit === undefined) lpGet(lu).then(d => { if (d) lpInsert(m, lu, d); });
     }
   }
@@ -826,34 +1107,52 @@ function msgEl(m, first, last) {
     col.append(row);
   }
   const tm = mk('div', 'time');
-  if (S.pins.some(p => p.message_id === m.id)) { const pm = mk('span', 'pinmark'); pm.append(ico('pin')); tm.append(pm); }
+  if (S.pins.some(p => sameId(p.message_id, m.id))) { const pm = mk('span', 'pinmark'); pm.append(ico('pin')); tm.append(pm); }
   if (m.edited_at) tm.append(mk('span', 'ed', 'bearbeitet'));
-  tm.append(document.createTextNode(fmtTime(m.created_at)));
-  if (mine) { const chk = mk('span', 'rcpt'); setChk(chk, m); tm.append(chk); }
+  if (m._state === 'failed') {
+    const again = mk('button', 'retry', 'Nicht gesendet · Erneut senden'); again.type = 'button';
+    again.onclick = ev => { ev.stopPropagation(); retrySend(m.room_id); };
+    tm.append(again);
+  } else {
+    tm.append(document.createTextNode(fmtTime(m.created_at)));
+    if (m._state === 'sending') { const pd = mk('span', 'pend'); pd.append(ico('clock')); const up = mediaList(m), done = up.filter(x => x.st === 'done').length; if (up.length > 1) pd.append(mk('span', null, ` ${done}/${up.length}`)); pd.title = 'Wird gesendet…'; tm.append(pd); }
+    else if (mine) { const chk = mk('span', 'rcpt'); setChk(chk, m); tm.append(chk); }
+  }
   b.append(tm);
   const acts = mk('div', 'acts');
-  acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
-  acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
-  if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => p.message_id === m.id) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-  if (mine && m.body && !m.media_type && !poll) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
-  if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); delMsg(m); }));
-  else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
-    ev.stopPropagation(); if (await deletePoll(m)) { S.msgs = S.msgs.filter(x => x.id !== m.id); renderMsgs(); refreshPreview(S.active); }
-  }));
+  if (tmp) acts.append(iconBtn('trash', 'Verwerfen', ev => { ev.stopPropagation(); discardTemp(m); }));
+  else {
+    acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
+    acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
+    if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
+    if (mine && m.body && !poll && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
+    else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
+      ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }
+    }));
+  }
   col.prepend(acts, b);   // Aktionsleiste liegt über der Blase
   const rxRow = col.querySelector('.rx'); if (rxRow) col.append(rxRow);   // Reaktionen unter der Blase
   el.append(col);
-  el.addEventListener('click', ev => { if (ev.target.closest('a')) return; document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.toggle('sel'); });
+  el.addEventListener('click', ev => {
+    if (ev.target.closest('a, button, audio')) return;
+    document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel'));
+    const on = el.classList.toggle('sel');
+    // Die Leiste schwebt über der Blase (verschiebt nichts). Ganz oben im Chat ist dafür kein Platz: dann darunter.
+    if (on) el.classList.toggle('acts-below', el.getBoundingClientRect().top - $('#msgs').getBoundingClientRect().top < 54);
+  });
   return el;
 }
 async function toggleReact(m, emoji) {
+  if (m._state) return;
   if ([...emoji].length > MAX_EMOJI_LEN) return toast('Dieses Emoji ist zu lang.');
   const mine = x => x.emoji === emoji && x.user_id === S.me.id;
   const had = (m.reactions || []).some(mine);
   m.reactions = m.reactions || [];
   if (had) m.reactions = m.reactions.filter(x => !mine(x));
   else { m.reactions.push({ emoji, user_id: S.me.id }); recentAdd(emoji); }
-  renderMsgs();
+  msgNode(m.id)?.classList.remove('sel');
+  patchMsg(m);
   const q = had ? S.sb.from('reactions').delete().eq('message_id', m.id).eq('user_id', S.me.id).eq('emoji', emoji)
                 : S.sb.from('reactions').insert({ message_id: m.id, user_id: S.me.id, emoji });
   const { error } = await q;
@@ -861,7 +1160,7 @@ async function toggleReact(m, emoji) {
     if (isBanError(error)) setBanned(true);
     toast(isBanError(error) ? 'Dein Konto ist gesperrt' : 'Reaktion fehlgeschlagen');
     m.reactions = m.reactions.filter(x => !mine(x)); if (had) m.reactions.push({ emoji, user_id: S.me.id });
-    renderMsgs();
+    patchMsg(m);
   }
 }
 // Reaktionen einzelner Nachrichten neu laden (Rückfall, falls ein Live-Ereignis unvollständig ist)
@@ -869,17 +1168,33 @@ async function reloadReactions(ids) {
   if (!ids.length) return;
   const { data, error } = await S.sb.from('reactions').select('message_id,emoji,user_id').in('message_id', ids);
   if (error || !data) return;
-  await Promise.all([...new Set(data.map(r => r.user_id))].map(userOf));
-  ids.forEach(id => { const m = S.msgs.find(x => x.id === id); if (m) m.reactions = data.filter(r => r.message_id === id).map(r => ({ emoji: r.emoji, user_id: r.user_id })); });
-  renderMsgs();
+  await usersOf(data.map(r => r.user_id));
+  ids.forEach(id => { const m = findMsg(id); if (!m) return; m.reactions = data.filter(r => sameId(r.message_id, id)).map(r => ({ emoji: r.emoji, user_id: r.user_id })); patchMsg(m); });
 }
-async function delMsg(m) {
-  const { error } = await S.sb.from('messages').delete().eq('id', m.id);
-  if (error) return toast('Löschen nicht möglich');
-  S.msgs = S.msgs.filter(x => x.id !== m.id); renderMsgs(); refreshPreview(S.active);
+// Löschen mit kurzer Rückfrage. Die Nachricht verschwindet sofort; klappt es nicht, kommt sie zurück.
+function delMsg(m) {
+  openModal(box => {
+    box.append(mk('h3', null, 'Nachricht löschen?'), mk('p', null, 'Sie wird für alle im Chat entfernt.'));
+    const row = mk('div', 'adm-btns'), no = mk('button', 'ghost', 'Abbrechen'), yes = mk('button', 'gold danger-fill', 'Löschen');
+    no.onclick = closeModal;
+    yes.onclick = async () => {
+      closeModal();
+      const rid = m.room_id, paths = [...new Set([...mediaList(m).map(x => x.p), m.media_type === 'audio' ? m.media_path : null].filter(Boolean))];
+      removeMsgs([m.id]);
+      const { error } = await S.sb.from('messages').delete().eq('id', m.id);
+      if (error) {
+        toast('Löschen nicht möglich');
+        if (S.active === rid && !findMsg(m.id)) addToList(m, false);
+        return;
+      }
+      if (paths.length) S.sb.storage.from('chat-media').remove(paths).catch?.(() => {});   // eigene Dateien freigeben (migration-12.sql)
+      refreshPreview(rid);
+    };
+    row.append(yes, no); box.append(row);
+  });
 }
 async function refreshPreview(id) {
-  const { data } = await S.sb.from('messages').select('room_id,body,user_id,created_at,media_type').eq('room_id', id).order('created_at', { ascending: false }).limit(1);
+  const { data } = await S.sb.from('messages').select('*').eq('room_id', id).order('created_at', { ascending: false }).limit(1);
   if (data?.[0]) S.preview.set(id, data[0]); else S.preview.delete(id);
   renderRooms();
 }
@@ -900,73 +1215,255 @@ $('#reply-x').onclick = () => { if (S.editing) { S.editing = null; inp.value = '
 const inp = $('#inp');
 // Auf schmalen Bildschirmen reicht der Platz bei 16 px Schrift nicht für den langen Platzhalter
 const narrowMq = matchMedia('(max-width:430px)');
-const setPlaceholder = () => { inp.placeholder = narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
-setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
-// Feld wächst mit dem Text bis zur max-height aus dem CSS (5 Zeilen). Mit Text zeigt die Leiste „Senden“, ohne Text das Mikrofon.
+const setPlaceholder = () => { inp.placeholder = DRAFT.items.length ? (narrowMq.matches ? 'Text…' : 'Text zu den Fotos…') : narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
+// Feld wächst mit dem Text bis zur max-height aus dem CSS (5 Zeilen). Mit Text (oder Fotos) zeigt die Leiste „Senden“, ohne das Mikrofon.
 function autosize() {
   inp.style.height = 'auto';
   const mh = parseFloat(getComputedStyle(inp).maxHeight) || 140, border = inp.offsetHeight - inp.clientHeight;
   inp.style.height = Math.min(inp.scrollHeight + border, mh) + 'px';
-  $('#composer').classList.toggle('has-text', !!inp.value.trim());
+  $('#composer').classList.toggle('has-text', !!inp.value.trim() || DRAFT.items.length > 0);
 }
 inp.addEventListener('input', () => { autosize(); sendTyping(); });
 inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth >= 760) { e.preventDefault(); send(); } });
 $('#btn-send').onclick = send;
-let sending = false;
+
 async function send() {
-  const body = inp.value.trim(); if (!body || !S.active || sending) return;
-  sending = true;
-  try {
-    if (S.editing) {
-      const m = S.editing, at = new Date().toISOString();
-      const { error } = await S.sb.from('messages').update({ body, edited_at: at }).eq('id', m.id);
-      if (error) throw error;
-      m.body = body; m.edited_at = at; S.editing = null; renderMsgs(); refreshPreview(S.active);
-    } else {
-      const row = { room_id: S.active, user_id: S.me.id, body, reply_to: S.replyTo?.id || null };
-      const { data, error } = await S.sb.from('messages').insert(row).select('*, reactions(emoji,user_id)').single();
-      if (error) throw error;
-      addIncoming(data, true);
-    }
-    inp.value = ''; autosize(); S.replyTo = null; $('#replybar').classList.add('hidden');
-  } catch (e) { if (isBanError(e)) { setBanned(true); toast('Dein Konto ist gesperrt'); } else toast('Senden fehlgeschlagen: ' + (e.message || e)); }
-  sending = false;
+  if (!S.active || S.banned) return;
+  const body = inp.value.trim();
+  if (S.editing) return saveEdit(body);
+  let photos = DRAFT.items.length ? DRAFT.items.splice(0) : null;
+  if (photos) { drawDraft(); await Promise.all(photos.map(p => p.ready)); photos = photos.filter(p => p.url); if (!photos.length) photos = null; }
+  if (!body && !photos) return;
+  const t = newTemp({ body });
+  if (photos) {
+    t.media_type = 'image';
+    t._files = photos;
+    t.media = photos.map(ph => ({ p: null, local: ph.url, w: ph.w, h: ph.h, st: 'wait' }));
+  }
+  inp.value = ''; autosize(); setPlaceholder();
+  S.replyTo = null; $('#replybar').classList.add('hidden');
+  enqueue(t);
 }
-function addIncoming(m, mine) {
-  if (S.active === m.room_id && !S.msgs.some(x => x.id === m.id)) { S.msgs.push(m); appendMsg(m, mine); }
+// Bearbeiten: sofort anzeigen, bei Fehler zurück
+async function saveEdit(body) {
+  const m = S.editing; if (!m) return;
+  if (!body) return toast('Text darf nicht leer sein.');
+  const before = { body: m.body, edited_at: m.edited_at }, at = new Date().toISOString();
+  S.editing = null; inp.value = ''; autosize(); $('#replybar').classList.add('hidden');
+  if (body === m.body) return;
+  m.body = body; m.edited_at = at; patchMsg(m);
+  const { error } = await S.sb.from('messages').update({ body, edited_at: at }).eq('id', m.id);
+  if (error) {
+    Object.assign(m, before); patchMsg(m);
+    if (isBanError(error)) { setBanned(true); toast('Dein Konto ist gesperrt'); } else toast('Bearbeiten fehlgeschlagen: ' + (error.message || error));
+    return;
+  }
+  if (S.preview.get(m.room_id)?.id === m.id) refreshPreview(m.room_id);
+}
+function setPreview(m) {
+  const pv = S.preview.get(m.room_id);
+  if (pv && !sameId(pv.id, m.id) && tsOf(pv) > tsOf(m)) return;
   S.preview.set(m.room_id, m);
   const r = S.rooms.get(m.room_id); if (r) r.lastTs = m.created_at;
+}
+function addIncoming(m, mine) {
+  if (S.active === m.room_id && !findMsg(m.id)) addToList(m, mine);
+  setPreview(m);
   renderRooms();
 }
 
-/* ---------- Bilder und Sprache senden ---------- */
-// extra: zusätzliche Spalten (Sprachnachricht: Dauer und Wellenform). Fehlen sie in der Datenbank (migration-11.sql
-// noch nicht ausgeführt), wird ohne sie gesendet.
-async function sendMedia(kind, blob, ext, extra = {}) {
-  if (!S.active) return;
-  const rid = S.active, path = `${rid}/${crypto.randomUUID()}.${ext}`;
-  toast('Wird gesendet…');
-  const { error: e1 } = await S.sb.storage.from('chat-media').upload(path, blob, { contentType: blob.type || undefined });
-  if (e1) return toast('Upload fehlgeschlagen: ' + e1.message);
-  const row = { room_id: rid, user_id: S.me.id, body: '', media_path: path, media_type: kind, reply_to: S.replyTo?.id || null };
-  let { data, error } = await S.sb.from('messages').insert({ ...row, ...extra }).select('*, reactions(emoji,user_id)').single();
-  if (error && Object.keys(extra).length && isMissingColumn(error)) ({ data, error } = await S.sb.from('messages').insert(row).select('*, reactions(emoji,user_id)').single());
-  if (error) { S.sb.storage.from('chat-media').remove([path]); if (isBanError(error)) { setBanned(true); return toast('Dein Konto ist gesperrt'); } return toast('Senden fehlgeschlagen: ' + error.message); }
-  S.replyTo = null; $('#replybar').classList.add('hidden');
-  addIncoming(data, true);
+/* Warteschlange: Nachrichten erscheinen sofort (mit Uhr-Symbol), gehen der Reihe nach raus und können wiederholt werden.
+   Die client_id (migration-12.sql) verhindert Doppelte, wenn eine Antwort unterwegs verloren geht. */
+const SQ = { items: [], busy: false };
+function newTemp(fields) {
+  const cid = uuid();
+  return { id: 'tmp-' + cid, client_id: cid, room_id: S.active, user_id: S.me.id, body: '', reply_to: S.replyTo?.id || null,
+    created_at: new Date().toISOString(), edited_at: null, media_type: null, media_path: null, media: null, reactions: [], _state: 'sending', ...fields };
 }
-// In Gruppen öffnet der Knopf ein kleines Menü: Foto oder Umfrage. Im Privatchat direkt die Fotoauswahl.
+function enqueue(t) {
+  SQ.items.push(t);
+  if (S.active === t.room_id) addToList(t, true);
+  pumpQueue();
+}
+const errText = e => String(e?.message || e || 'Unbekannter Fehler');
+const missingCol = e => e && (e.code === 'PGRST204' || e.code === '42703' || /'(client_id|media)' column|column .*\b(client_id|media)\b.* does not exist/i.test(e.message || ''));
+async function pumpQueue() {
+  if (SQ.busy) return; SQ.busy = true;
+  try {
+    for (;;) {
+      const t = SQ.items.find(x => x._state === 'sending'); if (!t) break;
+      try { await deliver(t); }
+      catch (e) {
+        // Was danach kommt, würde genauso scheitern: alles als „nicht gesendet“ markieren, Reihenfolge bleibt beim Wiederholen erhalten
+        SQ.items.filter(x => x._state === 'sending').forEach(x => { x._state = 'failed'; if (S.active === x.room_id) patchMsg(x); });
+        if (isBanError(e)) { setBanned(true); toast('Dein Konto ist gesperrt'); }
+        else toast(navigator.onLine === false ? 'Keine Verbindung. Tippe auf „Erneut senden“, sobald du wieder online bist.' : /fetch|network|load failed/i.test(errText(e)) ? 'Nicht gesendet: Verbindung unterbrochen.' : 'Nicht gesendet: ' + errText(e));
+      }
+    }
+  } finally { SQ.busy = false; }
+}
+function retrySend(roomId) {
+  if (S.banned) return;
+  SQ.items.filter(x => x._state === 'failed' && (!roomId || x.room_id === roomId)).forEach(x => { x._state = 'sending'; if (S.active === x.room_id) patchMsg(x); });
+  pumpQueue();
+}
+addEventListener('online', () => retrySend());
+function discardTemp(t) {
+  if (t._state === 'sending' && SQ.busy && SQ.items.find(x => x._state === 'sending') === t) return toast('Wird gerade gesendet…');
+  SQ.items = SQ.items.filter(x => x !== t);
+  const up = (t.media || []).map(x => x.p).filter(Boolean).concat(t._uploaded || []);
+  if (up.length) S.sb.storage.from('chat-media').remove(up).catch?.(() => {});
+  removeMsgs([t.id]);
+}
+async function insertMsg(row) {
+  let res = await S.sb.from('messages').insert(row).select(MSEL).single();
+  if (res.error?.code === '23505' && row.client_id) {   // gab es schon (erster Versuch kam doch an): vorhandene Zeile nehmen
+    res = await S.sb.from('messages').select(MSEL).eq('user_id', S.me.id).eq('client_id', row.client_id).maybeSingle();
+  }
+  if (res.error || !res.data) throw res.error || new Error('Keine Antwort vom Server');
+  return res.data;
+}
+async function deliver(t) {
+  if (t._files) await uploadPhotos(t);
+  if (t._blob && !t.media_path) {   // Sprachnachricht
+    const path = `${t.room_id}/${uuid()}.${t._ext}`;
+    const { error } = await S.sb.storage.from('chat-media').upload(path, t._blob, { contentType: t._blob.type || undefined });
+    if (error) throw error;
+    t.media_path = path;
+  }
+  const row = { room_id: t.room_id, user_id: t.user_id, body: t.body, reply_to: t.reply_to, media_type: t.media_type, media_path: t.media_path };
+  if (t._extra) Object.assign(row, t._extra);
+  if (S.mig12 === false && t.media && t.media.length > 1) return deliverSplit(t, row);
+  if (S.mig12 !== false) { row.client_id = t.client_id; if (t.media) row.media = t.media.map(({ p, w, h }) => (w && h ? { p, w, h } : { p })); }
+  let data;
+  try { data = await insertMsg(row); }
+  catch (e) {
+    if (t._extra && Object.keys(t._extra).length && isMissingColumn(e) && !missingCol(e)) { t._extra = null; return deliver(t); }   // migration-11.sql fehlt
+    if (!missingCol(e) || S.mig12 === false) throw e;
+    S.mig12 = false;   // migration-12.sql fehlt noch: ohne die neuen Spalten senden
+    return deliver(t);
+  }
+  confirmTemp(t, data);
+}
+// Ohne migration-12.sql: mehrere Fotos als einzelne Nachrichten, der Text am letzten Foto
+async function deliverSplit(t, base) {
+  while (t.media.length) {
+    const it = t.media[0], last = t.media.length === 1;
+    const data = await insertMsg({ ...base, body: last ? t.body : '', reply_to: t._sentOne ? null : t.reply_to, media_path: it.p });
+    t._sentOne = true; t.media.shift(); t._files.shift();
+    if (t._loc || it.local) (data._loc = {})[it.p] = it.local;
+    if (last) return confirmTemp(t, data);
+    addIncoming(data, true);
+    if (S.active === t.room_id) patchMsg(t);
+  }
+}
+// Vorläufige Nachricht durch die echte ersetzen (Antwort des Servers oder Live-Ereignis, was zuerst kommt)
+function confirmTemp(t, data) {
+  if (!SQ.items.includes(t)) { if (!findMsg(data.id)) addIncoming(data, true); return; }
+  SQ.items = SQ.items.filter(x => x !== t);
+  data.reactions ||= [];
+  if (t.media) data._loc = Object.fromEntries(t.media.filter(x => x.p && x.local).map(x => [x.p, x.local]));
+  if (t._local && data.media_path) urlCache.set('chat-media:' + data.media_path, { url: t._local, exp: Date.now() + 864e5 });   // eigene Aufnahme sofort abspielbar
+  const i = S.msgs.indexOf(t);
+  if (i >= 0 && S.active === t.room_id) {
+    if (findMsg(data.id)) removeMsgs([t.id]);
+    else { S.msgs[i] = data; patchMsg(data, t.id); }
+  } else if (S.active === data.room_id && !findMsg(data.id)) addToList(data, true);
+  setPreview(data); renderRooms();
+}
+
+/* ---------- Fotos: auswählen, Vorschau, hochladen ---------- */
+const MAX_PHOTOS = 10;
+const DRAFT = { items: [] };   // { id, file, url (kleines Vorschaubild), w, h, blob? }
+setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
+function compressInfo(file, max, q) {
+  return loadImg(file).then(img => {
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, 0, 0, w, h);
+    return new Promise((res, rej) => c.toBlob(b => b ? res({ blob: b, w, h }) : rej(new Error('Bild nicht lesbar')), 'image/jpeg', q));
+  });
+}
+async function addPhotos(files) {
+  if (!S.active || S.banned) return;
+  if (S.editing) return toast('Erst die Bearbeitung abschließen.');
+  const list = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name || ''));
+  const room = MAX_PHOTOS - DRAFT.items.length;
+  if (!room) return toast(`Höchstens ${MAX_PHOTOS} Fotos pro Nachricht.`);
+  if (list.length > room) { const k = list.length - room; toast(`Höchstens ${MAX_PHOTOS} Fotos pro Nachricht. ${k === 1 ? '1 Foto wurde' : k + ' Fotos wurden'} weggelassen.`); }
+  const add = list.slice(0, room).map(file => ({ id: uuid(), file, url: null, w: 0, h: 0 }));
+  DRAFT.items.push(...add); drawDraft();
+  add.forEach(it => { it.ready = (async () => {
+    try { const s = await compressInfo(it.file, 360, .7); it.url = URL.createObjectURL(s.blob); it.w = s.w; it.h = s.h; }
+    catch { DRAFT.items = DRAFT.items.filter(x => x !== it); toast('Ein Foto konnte nicht gelesen werden.'); }
+    drawDraft();
+  })(); });
+}
+function drawDraft() {
+  const bar = $('#attachbar'), n = DRAFT.items.length;
+  bar.classList.toggle('hidden', !n);
+  bar.replaceChildren();
+  DRAFT.items.forEach(it => {
+    const t = mk('div', 'att' + (it.url ? '' : ' loading'));
+    if (it.url) { const im = mk('img'); im.src = it.url; im.alt = ''; t.append(im); }
+    const x = iconBtn('close', 'Foto entfernen', ev => { ev.stopPropagation(); DRAFT.items = DRAFT.items.filter(y => y !== it); drawDraft(); });
+    x.className = 'att-x'; t.append(x); bar.append(t);
+  });
+  if (n && n < MAX_PHOTOS) { const p = iconBtn('plus', 'Weitere Fotos hinzufügen', () => $('#file-img').click()); p.className = 'att att-add'; bar.append(p); }
+  if (n) bar.append(mk('span', 'att-n', `${n}/${MAX_PHOTOS}`));
+  autosize(); setPlaceholder();
+}
+function clearDraft() { if (DRAFT.items.length) { DRAFT.items = []; drawDraft(); } }
+function setPhoto(t, k, st) {
+  t.media[k].st = st;
+  if (S.active !== t.room_id) return;
+  const node = msgNode(t.id); if (!node) return;
+  const cell = node.querySelectorAll('.pc')[k]; if (cell) cell.dataset.st = st;
+  const pd = node.querySelector('.pend span'); if (pd) pd.textContent = ` ${t.media.filter(x => x.st === 'done').length}/${t.media.length}`;
+}
+// Bis zu drei Fotos gleichzeitig verkleinern und hochladen; schon hochgeladene werden beim Wiederholen übersprungen
+async function uploadPhotos(t) {
+  const todo = t.media.map((it, k) => k).filter(k => !t.media[k].p);
+  let next = 0, failed = null;
+  const worker = async () => {
+    while (next < todo.length && !failed) {
+      const k = todo[next++], it = t.media[k], f = t._files[k];
+      try {
+        setPhoto(t, k, 'up');
+        if (!f.blob) { const c = await compressInfo(f.file, 1600, .82); f.blob = c.blob; it.w = c.w; it.h = c.h; }
+        const path = `${t.room_id}/${uuid()}.jpg`;
+        const { error } = await S.sb.storage.from('chat-media').upload(path, f.blob, { contentType: 'image/jpeg' });
+        if (error) throw error;
+        it.p = path; setPhoto(t, k, 'done');
+      } catch (e) { failed = e; setPhoto(t, k, 'err'); }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (failed) throw failed;
+  t.media_path = t.media[0].p;
+}
+// In Gruppen öffnet der Knopf ein kleines Menü: Fotos oder Umfrage. Im Privatchat direkt die Fotoauswahl.
 $('#btn-attach').onclick = ev => {
   const r = S.rooms.get(S.active);
   if (r?.kind !== 'group') return $('#file-img').click();
   ev.stopPropagation();
-  popMenu(ev.currentTarget, [['camera', 'Foto', () => $('#file-img').click()], ['poll', 'Umfrage', () => openCreatePoll(r.id)]]);
+  popMenu(ev.currentTarget, [['camera', 'Fotos', () => $('#file-img').click()], ['poll', 'Umfrage', () => openCreatePoll(r.id)]]);
 };
-$('#file-img').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const blob = await compress(f, 1600, .82, false); await sendMedia('image', blob, 'jpg'); }
-  catch (err) { toast('Bild konnte nicht gesendet werden: ' + (err.message || err)); }
-};
+$('#file-img').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addPhotos(fs); };
+// Fotos einfügen (Zwischenablage) und auf den Chat ziehen (Computer)
+inp.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); addPhotos(fs); } });
+$('#chat').addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
+$('#chat').addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) { e.preventDefault(); addPhotos(fs); } });
+
+/* ---------- Sprache senden ---------- */
+// extra: zusätzliche Spalten (Sprachnachricht: Dauer und Wellenform, migration-11.sql). Fehlen sie, wird ohne sie gesendet.
+function sendMedia(kind, blob, ext, extra = {}) {
+  if (!S.active) return;
+  const t = newTemp({ media_type: kind, _blob: blob, _ext: ext, _local: URL.createObjectURL(blob), _extra: extra, ...extra });
+  S.replyTo = null; $('#replybar').classList.add('hidden');
+  enqueue(t);
+}
 
 let rec = null;
 const isMissingColumn = e => e?.code === 'PGRST204' || e?.code === '42703' || /column .* does not exist|could not find the .* column/i.test(e?.message || '');
@@ -1211,7 +1708,8 @@ function sendTyping() {
 }
 function renderTyping() {
   const names = [...S.typers.entries()].filter(([, v]) => v.room === S.active && Date.now() - v.t < 3500).map(([, v]) => v.user);
-  $('#typing').textContent = names.length ? `${names.join(', ')} schreibt…` : '';
+  const t = names.length ? `${names.join(', ')} schreibt…` : '', el = $('#typing-t');
+  if (el.textContent !== t) el.textContent = t;
 }
 setInterval(renderTyping, 1000);
 
@@ -1220,40 +1718,72 @@ function notify(m) {
   const r = S.rooms.get(m.room_id); const u = S.users.get(m.user_id);
   try { new Notification(r?.kind === 'group' ? `${u?.username || '?'} in ${r.name}` : (u?.username || 'Neue Nachricht'), { body: previewText(m), tag: m.room_id, icon: 'icon-192.png' }); } catch {}
 }
+const reading = id => S.active === id && !document.hidden && S.tab === 'chats';
+// Neue Nachricht aus dem Live-Kanal oder dem Nachholen nach einer Verbindungspause
+async function ingest(m, live) {
+  if (!S.rooms.has(m.room_id)) return;
+  m.reactions ||= [];
+  if (m.user_id === S.me.id) {
+    // Eigene Nachricht: gehört sie zu einer vorläufigen (gleiche client_id, ohne migration-12.sql gleicher Inhalt)?
+    const t = SQ.items.find(x => x.room_id === m.room_id && (m.client_id ? x.client_id === m.client_id
+      : x._state === 'sending' && x.body === m.body && (x.media_path || null) === (m.media_path || null)));
+    if (t) return confirmTemp(t, m);
+    return addIncoming(m, true);
+  }
+  const known = S.active === m.room_id ? !!findMsg(m.id) : false;
+  if (known) return;
+  await usersOf([m.user_id]);
+  if (m.sound_id) await loadSoundInfos([m.sound_id]).catch(() => {});
+  addIncoming(m, false);
+  if (reading(m.room_id)) markRead(m.room_id);
+  else if (live) { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); updateTitle(); renderRooms(); beep(); notify(m); }
+}
+const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
 
+/* Verbindung: Nach Standby, Netzwechsel oder Fehlern wird der Kanal neu aufgebaut und Verpasstes nachgeholt */
+const RT = { db: null, n: 0, down: false, retry: 0, timer: 0, hiddenAt: 0, lastCatch: 0 };
 function subscribe() {
-  S.sb.channel('db')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async p => {
-      const m = p.new; if (!S.rooms.has(m.room_id)) return;
-      // Eigene Nachrichten sind meist schon lokal da. Meldungen aus update_group (Server) und Nachrichten von anderen Geräten kommen nur hierüber.
-      if (m.user_id === S.me.id) { m.reactions = m.reactions || []; addIncoming(m, true); return; }
-      await userOf(m.user_id);
-      m.reactions = [];
-      addIncoming(m, false);
-      if (S.active === m.room_id && !document.hidden && S.tab === 'chats') markRead(m.room_id);
-      else { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); updateTitle(); renderRooms(); beep(); notify(m); }
-    })
+  subDb();
+  typingCh = S.sb.channel('typing').on('broadcast', { event: 'typing' }, ({ payload }) => {
+    if (payload.id === S.me.id) return; S.typers.set(payload.id, { room: payload.room, user: payload.user, t: Date.now() }); renderTyping();
+  }).subscribe();
+
+  const pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
+  pr.on('presence', { event: 'sync' }, () => { S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
+    .subscribe(async st => { if (st === 'SUBSCRIBED') await pr.track({ at: Date.now() }); });
+}
+function subDb() {
+  clearTimeout(RT.timer);
+  const old = RT.db; RT.db = null;
+  if (old) try { S.sb.removeChannel(old); } catch {}
+  const ch = RT.db = S.sb.channel('db-' + (++RT.n))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => ingest(p.new, true))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, p => {
-      const n = p.new; const m = S.msgs.find(x => x.id === n.id); if (!m) return;
-      m.body = n.body; m.edited_at = n.edited_at; if ('sound_id' in n) m.sound_id = n.sound_id; renderMsgs();
-      if (S.preview.get(n.room_id)?.id === n.id) refreshPreview(n.room_id);
+      const n = p.new; const m = findMsg(n.id); if (!m) return;
+      m.body = n.body; m.edited_at = n.edited_at;
+      if ('sound_id' in n) m.sound_id = n.sound_id;
+      if ('media' in n) m.media = n.media;
+      patchMsg(m);
+      if (sameId(S.preview.get(n.room_id)?.id, n.id)) refreshPreview(n.room_id);
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => {
-      const id = p.old.id; if (S.msgs.some(x => x.id === id)) { S.msgs = S.msgs.filter(x => x.id !== id); renderMsgs(); }
+      const id = p.old.id; removeMsgs([id]);
+      S.preview.forEach((pv, rid) => { if (sameId(pv.id, id)) refreshPreview(rid); });
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, p => {
       // DELETE liefert nur den Primärschlüssel (message_id, user_id, emoji). Das reicht; fehlt trotzdem etwas, wird nachgeladen.
       if (p.eventType !== 'INSERT' && p.eventType !== 'DELETE') return;
       const row = (p.eventType === 'DELETE' ? p.old : p.new) || {};
-      if (!row.message_id) { if (S.msgs.length) reloadReactions(S.msgs.map(x => x.id)); return; }
-      const m = S.msgs.find(x => x.id === row.message_id); if (!m) return;
+      if (!row.message_id) { if (S.msgs.length) reloadReactions(S.msgs.filter(x => !x._state).slice(-60).map(x => x.id)); return; }
+      const m = findMsg(row.message_id); if (!m) return;
       if (!row.emoji || !row.user_id) return reloadReactions([m.id]);
       const same = x => x.emoji === row.emoji && x.user_id === row.user_id;
       m.reactions = m.reactions || [];
+      const before = rxKey(m);
       if (p.eventType === 'INSERT') { if (!m.reactions.some(same)) m.reactions.push({ emoji: row.emoji, user_id: row.user_id }); }
       else m.reactions = m.reactions.filter(x => !same(x));
-      renderMsgs();
-      if (!S.users.has(row.user_id)) userOf(row.user_id).then(() => renderMsgs());
+      if (rxKey(m) !== before) patchMsg(m);   // eigene Reaktion ist schon angezeigt: nichts neu zeichnen
+      if (!S.users.has(row.user_id)) usersOf([row.user_id]).then(() => patchMsg(m));
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'room_pins' }, p => {
       const row = p.new?.room_id ? p.new : p.old; if (row.room_id === S.active) loadPins(S.active);
@@ -1289,17 +1819,65 @@ function subscribe() {
       refreshUserViews(row.id);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
-    .subscribe();
-
-  typingCh = S.sb.channel('typing').on('broadcast', { event: 'typing' }, ({ payload }) => {
-    if (payload.id === S.me.id) return; S.typers.set(payload.id, { room: payload.room, user: payload.user, t: Date.now() }); renderTyping();
-  }).subscribe();
-
-  const pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
-  pr.on('presence', { event: 'sync' }, () => { S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
-    .subscribe(async st => { if (st === 'SUBSCRIBED') await pr.track({ at: Date.now() }); });
-
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); } });
+    .subscribe(st => {
+      if (ch !== RT.db) return;   // alter, schon ersetzter Kanal
+      if (st === 'SUBSCRIBED') {
+        clearTimeout(RT.timer); RT.retry = 0;
+        if (RT.down) { RT.down = false; catchUp(); }
+      } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+        RT.down = true;
+        // supabase-js versucht es selbst erneut; kommt der Kanal nicht zurück, bauen wir ihn neu auf (1 s, 2 s, 4 s … höchstens 30 s)
+        clearTimeout(RT.timer);
+        RT.timer = setTimeout(() => { if (ch === RT.db) subDb(); }, Math.min(30000, 1000 * 2 ** RT.retry++));
+      }
+    });
+}
+// App kommt aus dem Hintergrund / Netz ist wieder da: Verbindung prüfen und Verpasstes holen
+function wake() {
+  if (!S.me) return;
+  try { if (S.sb.realtime && S.sb.realtime.isConnected && !S.sb.realtime.isConnected()) S.sb.realtime.connect(); } catch {}
+  if (RT.db && RT.db.state && RT.db.state !== 'joined' && RT.db.state !== 'joining') { RT.down = true; subDb(); }
+  catchUp();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!S.me) return;
+  if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); return; }
+  if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
+  if (RT.hiddenAt && Date.now() - RT.hiddenAt > 10000) wake();
+});
+addEventListener('online', wake);
+addEventListener('pageshow', e => { if (e.persisted) wake(); });
+addEventListener('pagehide', () => { if (S.me) flushReads(); });
+// Verpasstes nachholen: Chatliste (Vorschau, Ungelesen) und im offenen Chat neue, geänderte und gelöschte Nachrichten
+async function catchUp() {
+  if (!S.me || Date.now() - RT.lastCatch < 3000) return;
+  RT.lastCatch = Date.now();
+  await Promise.all([loadRooms().then(() => { renderRooms(); if (S.active) updateSub(); }), S.active ? catchUpRoom(S.active) : null]);
+}
+async function catchUpRoom(rid) {
+  const known = S.msgs.filter(m => !m._state), last = known[known.length - 1];
+  let q = S.sb.from('messages').select(MSEL).eq('room_id', rid).order('created_at', { ascending: true }).limit(200);
+  if (last) q = q.gt('created_at', last.created_at);
+  const ids = known.slice(-60).map(m => m.id);
+  const [fr, rc] = await Promise.all([q, ids.length ? S.sb.from('messages').select(MSEL).in('id', ids) : { data: null }]);
+  if (S.active !== rid || fr.error) return;
+  const fresh = fr.data || [], recent = rc.error ? null : rc.data;
+  if (fresh.length >= 200) return openRoom(rid);   // sehr viel verpasst: Chat neu laden
+  await usersOf([...fresh, ...(recent || [])].flatMap(m => [m.user_id, ...(m.reactions || []).map(x => x.user_id)]));
+  if (S.active !== rid) return;
+  if (recent) {
+    const byId = new Map(recent.map(m => [String(m.id), m]));
+    const gone = ids.filter(id => !byId.has(String(id)));
+    let changed = false;
+    known.slice(-60).forEach(m => {
+      const n = byId.get(String(m.id)); if (!n) return;
+      if (n.body !== m.body || n.edited_at !== m.edited_at || rxKey(n) !== rxKey(m)) { Object.assign(m, { body: n.body, edited_at: n.edited_at, reactions: n.reactions || [] }); if ('media' in n) m.media = n.media; changed = true; }
+    });
+    if (gone.length) removeMsgs(gone); else if (changed) renderMsgs();
+  }
+  for (const m of fresh) await ingest(m, false);
+  loadPins(rid);
+  if (reading(rid)) markRead(rid);
 }
 
 /* ---------- Modal ---------- */

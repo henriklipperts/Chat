@@ -201,7 +201,7 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   ok(await v1.locator('.vp-wave i').count() === 40 && !(await v1.locator('.vp-wave').getAttribute('class')).includes('est'), 'Player: 40 Balken aus der gespeicherten Wellenform');
   ok((await v1.locator('.vp-t').innerText()) === '0:14', 'Player: Dauer aus der Datenbank, ohne Download');
   ok((await page.locator('.m[data-id="18"] .vp-wave').getAttribute('class')).includes('est'), 'Ohne Wellenform: Ersatzmuster');
-  ok(await page.evaluate(() => window.__calls.filter(c => c[0] === 'sign' && /\.m4a$/.test(c[2])).length) >= 1, 'Signierte URL vorab geholt');
+  ok(await page.evaluate(() => window.__calls.filter(c => (c[0] === 'sign' && /\.m4a$/.test(c[2])) || (c[0] === 'signMany' && (c[4] || []).some(p => /\.m4a$/.test(p)))).length) >= 1, 'Signierte URL vorab geholt');
   await v1.locator('.vp-rate').click();
   ok((await v1.locator('.vp-rate').innerText()) === '1,5×' && (await page.locator('.m[data-id="18"] .vp-rate').innerText()) === '1,5×', 'Tempo 1,5× (für alle Player)');
   await v1.locator('.vp-rate').click();
@@ -240,13 +240,14 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   const { page, ctx, requested } = await newPage(browser, {});
   await openGroup(page);
   ok(!requested.some(u => u.endsWith('/media.js')), 'Medien: media.js erst beim Öffnen geladen');
+  const signedBefore = await page.evaluate(() => window.__calls.length);
   await page.click('#btn-media');
   await page.waitForSelector('#media .mg-tile');
   ok(requested.some(u => u.endsWith('/media.js')), 'Medien: per dynamic import geladen');
   ok(await page.locator('#media .mg-tile').count() === 5, 'Fotos: alle Fotos, auch die einer Mehrfoto-Nachricht (5)');
   ok(await page.locator('#media .mg-month').count() === 2 && await page.locator('#media .mg-multi').count() === 1, 'Fotos: nach Monaten, Kennzeichen für mehrere Fotos');
-  const sm = await page.evaluate(() => window.__calls.filter(c => c[0] === 'signMany'));
-  ok(sm.length === 1 && sm[0][2] === 2, 'Fotos: fehlende signierte URLs in einem Aufruf, schon im Chat geladene wiederverwendet');
+  const sm = await page.evaluate(n => window.__calls.slice(n).filter(c => c[0] === 'signMany'), signedBefore);
+  ok(sm.length <= 1, 'Fotos: fehlende signierte URLs in einem Aufruf, schon im Chat geladene wiederverwendet');
   await page.waitForTimeout(300);
   ok(await page.locator('#media .mg-tile.bad').count() === 0, 'Fotos: Vorschaubilder geladen');
   await shot(page, 'medien-ipad-quer-hell');

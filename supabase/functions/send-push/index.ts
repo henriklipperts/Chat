@@ -51,6 +51,7 @@ interface MessageRecord {
   user_id: string;
   body: string | null;
   media_type: string | null;
+  media?: unknown[] | null;
 }
 
 Deno.serve(async (req) => {
@@ -91,7 +92,8 @@ Deno.serve(async (req) => {
     : roomRes.data;
   const who = sender?.username ?? "Neue Nachricht";
   const title = room?.kind === "group" ? `${who} in ${room.name ?? "Gruppe"}` : who;
-  const body = m.media_type === "image" ? "📷 Foto"
+  const nPics = Array.isArray(m.media) ? m.media.length : 1;
+  const body = m.media_type === "image" ? (m.body ? `📷 ${clip(m.body)}` : nPics > 1 ? `📷 ${nPics} Fotos` : "📷 Foto")
     : m.media_type === "audio" ? "🎤 Sprachnachricht"
     : m.media_type === "sound" ? `🔊 ${clip(m.body ?? "Sound")}`
     : clip(m.body ?? "");

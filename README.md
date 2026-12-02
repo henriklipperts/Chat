@@ -166,6 +166,21 @@ Sounds im Push als „🔊 Name“ erscheinen.
 Hinweise: Aufnahmen werden als AAC (m4a) gespeichert, wo der Browser das kann (Safari, aktuelle Chrome-Versionen), sonst als
 Opus/WebM. Am sichersten für alle Geräte sind mp3 und m4a; ogg/webm spielen ältere iPhones und iPads eventuell nicht ab.
 
+## Chat: Fotos, Senden, Verbindung
+
+**Mehrere Fotos:** Über das Kamera-Symbol bis zu 10 Fotos auswählen (auf dem Computer auch einfügen oder in den Chat ziehen). Sie erscheinen als Leiste über der Eingabe: mit x entfernen, mit + weitere hinzufügen. Gesendet wird erst mit dem Senden-Knopf; der Text im Eingabefeld wird zur Bildunterschrift. Die Fotos werden vor dem Hochladen auf höchstens 1600 px verkleinert (spart Speicher im Free-Plan) und gehen als **eine** Nachricht raus: ein Foto groß, mehrere als Raster (ab 5 mit „+n“). Antippen öffnet die Großansicht zum Durchwischen.
+
+**Datenbank:** Dafür `migration-12.sql` einmal im Supabase SQL Editor ausführen (kann gefahrlos mehrfach laufen). Sie fügt `messages.media` (Liste der Fotos mit Größe) und `messages.client_id` (keine Doppelten beim Wiederholen) hinzu, erlaubt das Löschen eigener Uploads (gelöschte Nachrichten geben ihren Speicher frei) und zählt Ungelesenes mit einer Abfrage. Ohne die Migration läuft die App weiter; mehrere Fotos gehen dann als einzelne Nachrichten raus. Die Edge Function `send-push` zeigt bei Fotos jetzt auch die Bildunterschrift; dafür sie neu bereitstellen (`supabase functions deploy send-push`), sonst bleibt es bei „📷 Foto“.
+
+**Stabiler und schneller:**
+- Die Liste springt nicht mehr: Reaktionen, Bearbeitungen und neue Nachrichten ändern nur die betroffene Nachricht. Wer weiter oben liest, bleibt dort; unten rechts erscheint ein Knopf mit der Zahl neuer Nachrichten.
+- Nachrichten erscheinen beim Senden sofort (mit Uhr-Symbol), gehen der Reihe nach raus und zeigen bei Problemen „Nicht gesendet · Erneut senden“. Sobald das Netz zurück ist, wird automatisch neu gesendet.
+- Nach Standby, Netzwechsel oder Verbindungsabbruch baut die App die Live-Verbindung neu auf und holt Verpasstes nach (neue, geänderte und gelöschte Nachrichten).
+- Ein Chat lädt zuerst die letzten 80 Nachrichten; ältere kommen beim Hochscrollen. Antippen eines Zitats springt zur Nachricht, auch wenn sie älter ist.
+- Weniger Anfragen: Foto-Links werden gebündelt signiert, Profile gesammelt geladen, „gelesen“ wird gebündelt gespeichert.
+
+Test: `node tests/smoke/chat.mjs [--shots <ordner>]`.
+
 ## Aussehen
 
 Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:
