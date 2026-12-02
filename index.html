@@ -87,14 +87,14 @@
       <div id="pinbar" class="pinbar hidden"></div>
       <div id="msgs"></div>
       <div id="typing" class="typing"></div>
-      <div id="replybar" class="replybar hidden"><span id="reply-text"></span><button class="icon" id="reply-x">✕</button></div>
+      <div id="replybar" class="replybar hidden"><span id="reply-text"></span><button class="icon" id="reply-x" title="Abbrechen" aria-label="Abbrechen" data-ico="close"></button></div>
       <div id="recbar" class="recbar hidden"><span class="rec-dot"></span><span id="rec-time">0:00</span><span class="grow">Aufnahme läuft…</span><button class="ghost" id="rec-cancel">Abbrechen</button></div>
-      <footer class="composer">
-        <button class="icon" id="btn-emo" title="Emoji">☺</button>
-        <button class="icon" id="btn-attach" title="Bild senden">📷</button>
-        <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…"></textarea>
-        <button class="icon" id="btn-mic" title="Sprachnachricht">🎤</button>
-        <button class="gold send" id="btn-send" title="Senden">➤</button>
+      <footer class="composer" id="composer">
+        <button class="icon" id="btn-emo" title="Emoji" aria-label="Emoji" data-ico="smile"></button>
+        <button class="icon" id="btn-attach" title="Foto senden" aria-label="Foto senden" data-ico="camera"></button>
+        <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…" aria-label="Nachricht"></textarea>
+        <button class="icon" id="btn-mic" title="Sprachnachricht" aria-label="Sprachnachricht aufnehmen" data-ico="mic stop"></button>
+        <button class="send" id="btn-send" title="Senden" aria-label="Senden" data-ico="send"></button>
       </footer>
     </div>
   </section>

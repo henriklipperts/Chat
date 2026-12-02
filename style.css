@@ -1,4 +1,4 @@
-/* ===== Übergang (wird in den nächsten Schritten ersetzt): alte Regeln für Nachrichten, Modals, Login, Popover ===== */
+/* ===== Übergang (wird im nächsten Schritt ersetzt): alte Regeln für Modals, Login, Popover ===== */
 :root{--bg2:var(--card);--bg3:var(--card2);--gold:var(--accent-ink);--gold2:var(--accent-ink);--onGold:var(--on-accent);--bubble:var(--card);--bubbleMe:rgba(var(--accent-rgb)/.15);--serif:var(--display);--sans:var(--font)}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -343,7 +343,7 @@ html[data-theme=dark] .tabs button.on{background:var(--line2)}
 .ri.unread .rtime{color:var(--accent-ink);font-weight:600}
 .ri .badge{flex:none;min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .myrow{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 12px;padding-bottom:calc(8px + var(--safe-b));border-top:1px solid var(--line)}
-.myself{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:4px 8px;border-radius:var(--r-m);cursor:pointer;min-height:52px}
+.myself{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:4px 8px;border-radius:var(--r-m);cursor:pointer;border:0;min-height:52px}
 .myself:hover{background:var(--card2)}
 .myself .avatar{width:40px;height:40px;font-size:17px}
 .myself b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -395,3 +395,113 @@ html[data-theme=light] .sw{background:#C9C9D0}
 
 /* Übergang bis zum Nachrichten-Schritt: alter Senden-Knopf neben dem Eingabefeld */
 .gold.send{width:44px;min-height:44px;padding:0;border-radius:50%;flex:none}
+
+/* ---------- 5. Nachrichten ---------- */
+.pinbar{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 16px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:inset 3px 0 0 var(--accent);cursor:pointer;font-size:14px}
+.pinbar .ico{width:16px;height:16px;color:var(--accent-ink)}
+.pinbar b{flex:none;color:var(--accent-ink);font-weight:600;font-size:13px}
+.pinbar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+
+#msgs{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px 16px 8px;display:flex;flex-direction:column}
+.day{align-self:center;margin:14px 0 8px;padding:4px 12px;border-radius:999px;background:var(--card2);color:var(--mut);font-size:12px;font-weight:600;letter-spacing:0;text-transform:none}
+.day.empty-note{background:none;font-weight:400;font-size:14px}
+
+.m{display:flex;align-items:flex-end;gap:8px;margin-top:2px;max-width:min(78%,560px);position:relative}
+.m.first{margin-top:10px}
+.m.me{align-self:flex-end;flex-direction:row-reverse}
+.m .sp{width:32px;flex:none}
+.m:has(.rx) > .avatar,.m:has(.rx) > .sp{margin-bottom:30px}   /* Avatar bleibt an der Blase, nicht an den Reaktions-Pillen */
+.mcol{position:relative;display:flex;flex-direction:column;align-items:flex-start;min-width:0;max-width:100%}
+.m.me .mcol{align-items:flex-end}
+
+.bub{position:relative;max-width:100%;min-width:0;padding:7px 12px 5px;border-radius:var(--r-bub);background:var(--card);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow-s);transition:box-shadow var(--ease)}
+.m.me .bub{background:var(--accent);color:var(--on-accent);border-color:transparent}
+/* Gruppierung: Ecken zwischen Nachrichten desselben Absenders sind enger, unten sitzt die Spitze */
+.m:not(.me) .bub{border-bottom-left-radius:6px}
+.m:not(.me):not(.first) .bub{border-top-left-radius:6px}
+.m.me .bub{border-bottom-right-radius:6px}
+.m.me:not(.first) .bub{border-top-right-radius:6px}
+.m.sel .bub{box-shadow:0 0 0 3px rgba(var(--accent-rgb)/.28)}
+.m.flash .bub{animation:flash 1.4s ease}
+@keyframes flash{0%,60%{box-shadow:0 0 0 4px rgba(var(--accent-rgb)/.5)}100%{box-shadow:var(--shadow-s)}}
+
+.m .who{font-size:13px;font-weight:600;line-height:1.3;color:var(--accent-ink);margin-bottom:1px}
+.m .who.clk{padding:5px 0;margin:-5px 0 -3px}
+.m .body{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:16px;line-height:1.38}
+.m .body.sys{font-style:italic;color:var(--mut)}
+.m.me .body.sys{color:var(--on-accent)}
+.m .time{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:1px;font-size:12px;line-height:1.3;color:var(--mut)}
+.m.me .time{color:var(--on-accent)}
+.m .time .rcpt{margin-left:2px;letter-spacing:-2px;cursor:pointer}
+.m .time .rcpt.read{font-weight:800}
+.m .time .ed{margin-right:2px}
+.pinmark{display:inline-flex}.pinmark .ico{width:11px;height:11px}
+
+.quote{margin:0 0 5px;padding:4px 8px 4px 10px;border-left:3px solid var(--accent-ink);border-radius:4px 10px 10px 4px;background:rgba(var(--accent-rgb)/.10);font-size:13px;line-height:1.3;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.m.me .quote{border-left-color:var(--on-accent);background:rgba(0,0,0,.16);color:var(--on-accent)}
+
+.bub img.pic{display:block;width:min(300px,64vw);height:auto;max-height:340px;object-fit:cover;border-radius:14px;cursor:zoom-in;background:var(--card2);min-width:140px;min-height:90px;margin-bottom:2px}
+.bub:has(> img.pic){padding:4px}
+.bub:has(> img.pic) .who{padding:2px 8px 4px}
+.bub:has(> img.pic) .body{padding:4px 8px 0}
+.bub:has(> img.pic) .time{padding:0 6px 1px}
+.bub audio{display:block;width:250px;max-width:100%;height:44px;border-radius:22px}
+html[data-theme=dark] .bub audio{color-scheme:dark}
+.bub .ph{color:var(--mut);font-size:13px;padding:10px 0}
+
+/* Reaktionen: Pillen unter der Blase */
+.rx{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.m.me .rx{justify-content:flex-end}
+.rx button{position:relative;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-s);font-size:14px;line-height:1;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;transition:background var(--ease),border-color var(--ease)}
+.rx .rx-n{font-size:12px;font-weight:600;color:var(--mut);padding:0 1px}
+.rx button.mine{border-color:var(--accent);background:rgba(var(--accent-rgb)/.12)}
+.rx button.mine .rx-n{color:var(--accent-ink)}
+
+/* Aktionsleiste: Hover (Maus) schwebt über der Blase, Antippen (Touch) klappt sie über der Blase auf */
+.acts{display:none;gap:2px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow-m);z-index:3}
+.acts button{width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--mut);transition:background var(--ease),color var(--ease)}
+.acts button .ico{width:18px;height:18px}
+.acts button:hover{background:var(--card2);color:var(--accent-ink)}
+@media(hover:hover){
+  .m:hover .acts{display:flex;position:absolute;top:auto;left:0;right:auto;bottom:calc(100% - 6px)}
+  .m.me:hover .acts{left:auto;right:0}
+}
+.m.sel .acts,.m.sel:hover .acts{display:flex;position:static;margin:0 0 4px}
+
+.typing{height:22px;padding:0 20px;font-size:12px;color:var(--mut)}
+.replybar{display:flex;align-items:center;gap:6px;margin:0 10px 2px;padding:2px 2px 2px 12px;min-height:48px;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--r-s);font-size:14px;color:var(--mut)}
+.replybar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recbar{display:flex;align-items:center;gap:10px;margin:0 10px 4px;padding:2px 4px 2px 14px;min-height:50px;background:var(--card);border:1px solid var(--danger);border-radius:var(--r-m);color:var(--danger);font-size:15px;font-weight:500}
+.recbar .ghost{min-height:44px}
+.rec-dot{width:10px;height:10px;border-radius:50%;background:var(--danger);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+
+/* Eingabeleiste */
+.composer .icon{width:44px;height:44px}
+.composer{display:flex;align-items:flex-end;gap:2px;padding:8px 8px calc(8px + var(--safe-b)) 6px;background:var(--bg);border-top:1px solid var(--line)}
+.composer textarea{flex:1;min-width:0;display:block;resize:none;min-height:44px;max-height:calc(5 * 1.375em + 22px);padding:10px 16px;border-radius:22px;border:1px solid var(--line2);background:var(--card);line-height:1.375;font-size:16px;outline:none;overflow-y:auto;transition:border-color var(--ease),box-shadow var(--ease)}
+.composer textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb)/.16)}
+.composer textarea::placeholder{color:var(--mut);opacity:1}
+.send{width:44px;height:44px;flex:none;margin-left:2px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:var(--on-accent);transition:transform var(--ease),filter var(--ease)}
+.send:hover{filter:brightness(1.08)}.send:active{transform:scale(.94)}
+.send .ico{width:22px;height:22px;stroke-width:2.6}
+.composer:not(.has-text) .send{display:none}
+.composer.has-text #btn-mic:not(.on){display:none}
+#btn-mic .i-stop{display:none}
+#btn-mic.on .i-stop{display:block}
+#btn-mic.on .i-mic{display:none}
+#btn-mic.on{color:var(--danger);background:rgba(214,47,63,.12)}
+
+@media(pointer:coarse){
+  .rx{gap:12px 8px;margin-top:6px}
+  .rx button{height:32px;padding:0 12px;font-size:16px}
+  .rx .rx-n{font-size:14px}
+  .rx button::after{content:'';position:absolute;inset:-7px -5px}   /* 32 px sichtbar + je 6 px (nach dem 1-px-Rand) Trefferfläche = 44 px */
+  .m:has(.rx) > .avatar,.m:has(.rx) > .sp{margin-bottom:38px}
+  .acts button{width:44px;height:44px}
+  input,textarea{font-size:16px}
+}
+@media(max-width:759.98px){
+  #msgs{padding-left:calc(10px + var(--safe-l));padding-right:calc(10px + var(--safe-r))}
+  .m{max-width:88%}
+}

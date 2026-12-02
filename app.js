@@ -56,6 +56,9 @@ function ico(name) {
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'ico i-' + name);
   s.innerHTML = ICONS[name] || ''; return s;
 }
+function iconBtn(name, title, fn) {
+  const b = mk('button'); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.append(ico(name)); if (fn) b.onclick = fn; return b;
+}
 // Symbole der festen Knöpfe aus index.html (data-ico="name" oder "name1 name2")
 document.querySelectorAll('[data-ico]').forEach(b => b.dataset.ico.split(' ').forEach(n => b.append(ico(n))));
 
@@ -419,7 +422,7 @@ async function loadPins(id) {
 function renderPinbar() {
   const b = $('#pinbar');
   if (!S.pins.length) { b.classList.add('hidden'); return; }
-  b.classList.remove('hidden'); b.replaceChildren(mk('b', null, '📌'), mk('span', null, previewText(S.pins[0].messages)));
+  b.classList.remove('hidden'); b.replaceChildren(ico('pin'), mk('span', null, previewText(S.pins[0].messages)));
   if (S.pins.length > 1) b.append(mk('b', null, '+' + (S.pins.length - 1)));
   b.onclick = () => S.pins.length === 1 ? jumpTo(S.pins[0].message_id) : openPins();
 }
@@ -455,20 +458,23 @@ function isFirst(m, prev) {
   return !prev || prev.user_id !== m.user_id || (new Date(m.created_at) - new Date(prev.created_at)) > 5 * 60000
     || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
 }
+const isLast = (m, next) => !next || isFirst(next, m);   // letzte Nachricht einer Gruppe: bekommt den Avatar
 function renderMsgs(forceBottom) {
   const box = $('#msgs');
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   box.replaceChildren();
   if (!S.msgs.length) box.append(mk('div', 'day empty-note', 'Noch keine Nachrichten. Sag Hallo.'));
-  S.msgs.forEach((m, i) => { const prev = S.msgs[i - 1]; dayBreak(box, m, prev); box.append(msgEl(m, isFirst(m, prev))); });
+  S.msgs.forEach((m, i) => { const prev = S.msgs[i - 1]; dayBreak(box, m, prev); box.append(msgEl(m, isFirst(m, prev), isLast(m, S.msgs[i + 1]))); });
   if (forceBottom || near) box.scrollTop = box.scrollHeight;
   if (RX.id) renderRxPop();
 }
 function appendMsg(m, mine) {
   const box = $('#msgs'); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   box.querySelector('.empty-note')?.remove();
-  const prev = S.msgs[S.msgs.length - 2];
-  dayBreak(box, m, prev); box.append(msgEl(m, isFirst(m, prev)));
+  const prev = S.msgs[S.msgs.length - 2], first = isFirst(m, prev);
+  dayBreak(box, m, prev); box.append(msgEl(m, first, true));
+  // die bisher letzte Nachricht der Gruppe verliert den Avatar und bekommt die Gruppen-Ecken
+  if (prev && !first) box.querySelector(`.m[data-id="${prev.id}"]`)?.replaceWith(msgEl(prev, isFirst(prev, S.msgs[S.msgs.length - 3]), false));
   if (mine || near) box.scrollTop = box.scrollHeight;
 }
 function readersOf(m) {
@@ -485,13 +491,13 @@ function setChk(chk, m) {
 function refreshChecks() {
   S.msgs.forEach(m => { if (m.user_id !== S.me.id) return; const c = document.querySelector(`#msgs .m[data-id="${m.id}"] .rcpt`); if (c) setChk(c, m); });
 }
-function msgEl(m, first) {
+function msgEl(m, first, last) {
   const mine = m.user_id === S.me.id, u = S.users.get(m.user_id);
   const r = S.rooms.get(S.active);
-  const el = mk('div', 'm' + (mine ? ' me' : '') + (first ? ' first' : ''));
+  const el = mk('div', 'm' + (mine ? ' me' : '') + (first ? ' first' : '') + (last ? ' last' : ''));
   el.dataset.id = m.id;
-  if (!mine && r.kind === 'group') el.append(first ? makeClk(avatar(u, 'sm'), () => openProfile(m.user_id)) : mk('div', 'sp'));
-  const b = mk('div', 'bub');
+  if (!mine && r.kind === 'group') el.append(last ? makeClk(avatar(u, 'sm'), () => openProfile(m.user_id)) : mk('div', 'sp'));
+  const col = mk('div', 'mcol'), b = mk('div', 'bub');
   if (first && !mine && r.kind === 'group') b.append(makeClk(mk('div', 'who', u?.username || '…'), () => openProfile(m.user_id)));
   if (m.reply_to) {
     const q = S.msgs.find(x => x.id === m.reply_to);
@@ -520,22 +526,23 @@ function msgEl(m, first) {
       chipEvents(bt, cnt, m, e);
       row.append(bt);
     });
-    b.append(row);
+    col.append(row);
   }
   const tm = mk('div', 'time');
-  if (S.pins.some(p => p.message_id === m.id)) tm.append(mk('span', 'pinmark', '📌'));
+  if (S.pins.some(p => p.message_id === m.id)) { const pm = mk('span', 'pinmark'); pm.append(ico('pin')); tm.append(pm); }
   if (m.edited_at) tm.append(mk('span', 'ed', 'bearbeitet'));
   tm.append(document.createTextNode(fmtTime(m.created_at)));
   if (mine) { const chk = mk('span', 'rcpt'); setChk(chk, m); tm.append(chk); }
-  b.append(tm); el.append(b);
+  b.append(tm);
   const acts = mk('div', 'acts');
-  const bEmo = mk('button', null, '☺'); bEmo.onclick = ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); };
-  const bRe = mk('button', null, '↩'); bRe.onclick = ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); };
-  acts.append(bEmo, bRe);
-  if (canPin(r)) { const bp = mk('button', null, '📌'); bp.onclick = ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }; acts.append(bp); }
-  if (mine && m.body && !m.media_type) { const be = mk('button', null, '✎'); be.onclick = ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }; acts.append(be); }
-  if (mine) { const bd = mk('button', null, '🗑'); bd.onclick = ev => { ev.stopPropagation(); delMsg(m); }; acts.append(bd); }
-  el.append(acts);
+  acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
+  acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
+  if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => p.message_id === m.id) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
+  if (mine && m.body && !m.media_type) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+  if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); delMsg(m); }));
+  col.prepend(acts, b);   // Aktionsleiste liegt über der Blase
+  const rxRow = col.querySelector('.rx'); if (rxRow) col.append(rxRow);   // Reaktionen unter der Blase
+  el.append(col);
   el.addEventListener('click', () => { document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.toggle('sel'); });
   return el;
 }
@@ -594,7 +601,13 @@ const inp = $('#inp');
 const narrowMq = matchMedia('(max-width:430px)');
 const setPlaceholder = () => { inp.placeholder = narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
 setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
-function autosize() { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 140) + 'px'; }
+// Feld wächst mit dem Text bis zur max-height aus dem CSS (5 Zeilen). Mit Text zeigt die Leiste „Senden“, ohne Text das Mikrofon.
+function autosize() {
+  inp.style.height = 'auto';
+  const mh = parseFloat(getComputedStyle(inp).maxHeight) || 140, border = inp.offsetHeight - inp.clientHeight;
+  inp.style.height = Math.min(inp.scrollHeight + border, mh) + 'px';
+  $('#composer').classList.toggle('has-text', !!inp.value.trim());
+}
 inp.addEventListener('input', () => { autosize(); sendTyping(); });
 inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth >= 760) { e.preventDefault(); send(); } });
 $('#btn-send').onclick = send;
@@ -656,7 +669,7 @@ async function startRec() {
     rec = { mr, stream, chunks, start: Date.now(), cancel: false, room: S.active };
     mr.onstop = async () => {
       const r = rec; clearInterval(r.timer); r.stream.getTracks().forEach(t => t.stop());
-      $('#recbar').classList.add('hidden'); $('#btn-mic').textContent = '🎤'; rec = null;
+      $('#recbar').classList.add('hidden'); $('#btn-mic').classList.remove('on'); $('#btn-mic').setAttribute('aria-label', 'Sprachnachricht aufnehmen'); rec = null;
       if (r.cancel || Date.now() - r.start < 800) return;
       const type = mr.mimeType || mt || 'audio/mp4';
       const blob = new Blob(r.chunks, { type });
@@ -664,7 +677,7 @@ async function startRec() {
       await sendMedia('audio', blob, type.includes('mp4') ? 'm4a' : 'webm');
     };
     mr.start();
-    $('#recbar').classList.remove('hidden'); $('#btn-mic').textContent = '⏹';
+    $('#recbar').classList.remove('hidden'); $('#btn-mic').classList.add('on'); $('#btn-mic').setAttribute('aria-label', 'Aufnahme beenden und senden');
     rec.timer = setInterval(() => {
       const s = Math.floor((Date.now() - rec.start) / 1000);
       $('#rec-time').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
