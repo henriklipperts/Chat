@@ -1,5 +1,5 @@
 // Service Worker: macht die Seite installierbar und lädt schneller. Netz zuerst, Cache als Rückfall.
-const V = 'chat-v1';
+const V = 'chat-v2';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -16,12 +16,25 @@ self.addEventListener('fetch', e => {
   }).catch(() => caches.match(e.request)));
 });
 
-// Vorbereitet für echte Push-Nachrichten (kommt im nächsten Schritt)
+// Web Push: Der Server (Edge Function send-push) schickt { title, body, tag, url }.
+// iOS verlangt, dass jede Push-Nachricht eine sichtbare Benachrichtigung zeigt.
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
-  e.waitUntil(self.registration.showNotification(d.title || 'Neue Nachricht', { body: d.body || '', icon: 'icon-192.png', tag: d.tag, data: d }));
+  e.waitUntil(self.registration.showNotification(d.title || 'Neue Nachricht', {
+    body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png',
+    tag: d.tag, renotify: !!d.tag, data: { url: d.url || '' },
+  }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => l.length ? l[0].focus() : self.clients.openWindow('./')));
+  const url = new URL(e.notification.data?.url || '', self.registration.scope).href;
+  const room = (url.match(/#room=([0-9a-f-]+)/i) || [])[1];
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async list => {
+    const c = list[0];
+    if (c) {
+      if (room) c.postMessage({ type: 'open-room', room });
+      return c.focus();
+    }
+    return self.clients.openWindow(url);
+  }));
 });

@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -14,7 +14,7 @@ const S = {
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
   online: new Set(), unread: new Map(), preview: new Map(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
-  theme: lsGet('theme', 'dark'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1',
+  theme: lsGet('theme', 'dark'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
 };
 document.documentElement.dataset.theme = S.theme;
 
@@ -92,11 +92,55 @@ function lightbox(src) {
 }
 
 /* ---------- Start ---------- */
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Tipp auf eine Push-Benachrichtigung, während die App schon offen ist
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data?.type === 'open-room' && S.me && S.rooms.has(e.data.room)) openRoom(e.data.room);
+  });
+}
 const configured = SUPABASE_URL && !SUPABASE_URL.includes('DEIN') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('DEIN');
 if (!configured) show('#setup'); else init();
 
 function pendingJoin() { const m = location.hash.match(/join=([a-f0-9]+)/i); return m ? m[1] : null; }
+function openRoomFromHash() {
+  const m = location.hash.match(/room=([0-9a-f-]{36})/i); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (S.rooms.has(m[1])) openRoom(m[1]);
+}
+addEventListener('hashchange', () => { if (S.me) openRoomFromHash(); });
+
+/* ---------- Push-Nachrichten (Web Push) ---------- */
+const pushConfigured = !!VAPID_PUBLIC_KEY && !VAPID_PUBLIC_KEY.includes('DEIN');
+const pushSupported = () => pushConfigured && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('Service Worker nicht bereit')), 5000))]);
+function keyBytes(b64) {
+  const raw = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+// Gerät für Push anmelden und dem aktuellen Konto zuordnen (Berechtigung muss schon erteilt sein)
+async function pushSubscribe() {
+  const reg = await swReady(), key = keyBytes(VAPID_PUBLIC_KEY);
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options?.applicationServerKey) {   // anderer VAPID-Schlüssel als beim Anmelden → neu anmelden
+    const old = new Uint8Array(sub.options.applicationServerKey);
+    if (old.length !== key.length || old.some((v, i) => v !== key[i])) { await sub.unsubscribe(); sub = null; }
+  }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const j = sub.toJSON();
+  const { error } = await S.sb.rpc('save_push_subscription', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+  if (error) throw error;
+  S.pushOn = true;
+}
+// Dieses Gerät beim Konto abmelden. keepBrowserSub: Browser-Anmeldung behalten (z. B. beim Abmelden)
+async function pushUnsubscribe(keepBrowserSub) {
+  S.pushOn = false;
+  try {
+    const sub = await (await swReady()).pushManager.getSubscription(); if (!sub) return;
+    await S.sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+    if (!keepBrowserSub) await sub.unsubscribe();
+  } catch {}
+}
 
 async function init() {
   S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -159,6 +203,9 @@ async function startApp(user) {
     if (error) toast(error.message);
     else { await loadRooms(); renderRooms(); openRoom(data); toast('Du bist der Gruppe beigetreten'); }
   }
+  openRoomFromHash();
+  // Push-Anmeldung dieses Geräts auffrischen (hält sie aktuell und ordnet sie dem angemeldeten Konto zu)
+  if (S.notif && pushSupported() && Notification.permission === 'granted') pushSubscribe().catch(() => {});
 }
 
 async function loadRooms() {
@@ -533,7 +580,7 @@ function renderTyping() {
 setInterval(renderTyping, 1000);
 
 function notify(m) {
-  if (!S.notif || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  if (S.pushOn || !S.notif || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
   const r = S.rooms.get(m.room_id); const u = S.users.get(m.user_id);
   try { new Notification(r?.kind === 'group' ? `${u?.username || '?'} in ${r.name}` : (u?.username || 'Neue Nachricht'), { body: previewText(m), tag: m.room_id, icon: 'icon-192.png' }); } catch {}
 }
@@ -814,9 +861,13 @@ $('#btn-set').onclick = () => openModal(box => {
   mkRow('Ton bei neuer Nachricht', S.sound ? 'An' : 'Aus', b => { S.sound = !S.sound; lsSet('sound', S.sound ? '1' : '0'); b.textContent = S.sound ? 'An' : 'Aus'; if (S.sound) beep(); });
   mkRow('Hinweise bei neuen Nachrichten', !('Notification' in window) ? 'Nicht verfügbar' : (S.notif && Notification.permission === 'granted' ? 'An' : 'Aus'), async b => {
     if (!('Notification' in window)) return toast('Hier nicht möglich. Installiere die App über Teilen → Zum Home-Bildschirm.');
-    if (S.notif) { S.notif = false; lsSet('notif', '0'); b.textContent = 'Aus'; return; }
+    if (S.notif) { S.notif = false; lsSet('notif', '0'); b.textContent = 'Aus'; pushUnsubscribe(false); return; }
     const perm = await Notification.requestPermission();
     S.notif = perm === 'granted'; lsSet('notif', S.notif ? '1' : '0'); b.textContent = S.notif ? 'An' : 'Aus';
+    if (!S.notif) return toast('Hinweise sind in den Geräte-Einstellungen blockiert.');
+    if (!pushSupported()) return toast(pushConfigured ? 'Push wird hier nicht unterstützt. Hinweise gibt es nur bei geöffneter App.' : 'Push ist noch nicht eingerichtet. Hinweise gibt es nur bei geöffneter App.');
+    try { await pushSubscribe(); toast('Push-Nachrichten sind aktiv'); }
+    catch (err) { toast('Push konnte nicht eingerichtet werden: ' + (err.message || err)); }
   });
   mkRow('Avatar-Farbe', 'Neu würfeln', async () => {
     const c = Math.floor(Math.random() * 360);
@@ -824,7 +875,7 @@ $('#btn-set').onclick = () => openModal(box => {
     if (!error) { S.profile.color = c; renderMe(); renderRooms(); if (S.active) renderMsgs(); }
   });
   box.append(mk('p', null, 'Tipp: Auf dem iPad in Safari auf Teilen → "Zum Home-Bildschirm", dann läuft der Chat wie eine App.'));
-  mkRow(`Angemeldet als ${S.profile.username}`, 'Abmelden', async () => { await S.sb.auth.signOut(); });
+  mkRow(`Angemeldet als ${S.profile.username}`, 'Abmelden', async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); });
 });
 
 $('#file-av').onchange = async e => {
