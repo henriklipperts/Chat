@@ -32,14 +32,14 @@
 <div id="auth" class="screen hidden">
   <div class="panel">
     <div class="logo">Chat</div>
-    <p class="tag">Private Gespräche. Elegant einfach.</p>
+    <p class="tag">Private Gespräche. Einfach schön.</p>
     <div class="tabs" id="auth-tabs">
-      <button data-m="login" class="on">Anmelden</button>
-      <button data-m="signup">Registrieren</button>
+      <button data-m="login" class="on" type="button">Anmelden</button>
+      <button data-m="signup" type="button">Registrieren</button>
     </div>
     <form id="auth-form" autocomplete="on">
       <label id="lbl-user" class="hidden">Benutzername
-        <input id="a-user" type="text" minlength="3" maxlength="20" autocomplete="username" placeholder="z. B. henrik">
+        <input id="a-user" type="text" minlength="3" maxlength="20" autocomplete="username" autocapitalize="none" placeholder="z. B. henrik">
       </label>
       <label>E-Mail
         <input id="a-mail" type="email" required autocomplete="email" placeholder="du@beispiel.de">

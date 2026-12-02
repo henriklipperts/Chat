@@ -77,6 +77,17 @@ Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abge
   (`supabase functions deploy send-push --no-verify-jwt`), damit das Gruppenbild auch im Push erscheint. Ohne diesen Schritt
   funktionieren Pushes unverändert weiter.
 
+## Aussehen
+
+Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:
+- **Design:** *System* (Standard, folgt dem Gerät), *Hell* oder *Dunkel*.
+- **Akzentfarbe:** Violett (Standard), Blau, Grün, Rosa, Orange oder **Gold**. Gold bringt das frühere goldene Farbschema mit
+  warmen Flächen und Serifenschrift zurück.
+
+Beides wird auf dem Gerät gespeichert (`localStorage`). Auf dem Handy sind Chatliste und Chat getrennte Ansichten; der
+Zurück-Wisch von iOS führt aus dem Chat zurück zur Liste. Ab 760 px Breite stehen beide nebeneinander. Die Farben und Größen
+stehen als CSS-Variablen ganz oben in `style.css`.
+
 ## Hinweise
 - Bilder werden vor dem Hochladen verkleinert (max. 1600 px), Sprachnachrichten dauern höchstens 2 Minuten.
 - Der Speicher im kostenlosen Supabase-Plan ist 1 GB.

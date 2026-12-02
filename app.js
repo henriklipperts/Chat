@@ -49,6 +49,7 @@ const ICONS = {
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
   close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
 };
 function ico(name) {
@@ -459,8 +460,10 @@ function isFirst(m, prev) {
     || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
 }
 const isLast = (m, next) => !next || isFirst(next, m);   // letzte Nachricht einer Gruppe: bekommt den Avatar
+let stickUntil = 0;   // nach dem Öffnen eines Chats bleibt die Liste unten, auch wenn Fotos nachladen und das Layout verschieben
 function renderMsgs(forceBottom) {
   const box = $('#msgs');
+  if (forceBottom) stickUntil = Date.now() + 3000;
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   box.replaceChildren();
   if (!S.msgs.length) box.append(mk('div', 'day empty-note', 'Noch keine Nachrichten. Sag Hallo.'));
@@ -506,6 +509,7 @@ function msgEl(m, first, last) {
   if (m.media_type === 'image' && m.media_path) {
     const img = mk('img', 'pic'); img.alt = 'Bild'; img.loading = 'lazy';
     mediaUrl(m.media_path).then(url => { if (url) img.src = url; });
+    img.onload = () => { if (Date.now() < stickUntil) { const bx = $('#msgs'); bx.scrollTop = bx.scrollHeight; } };
     img.onclick = ev => { ev.stopPropagation(); lightbox(img.src); };
     b.append(img);
   } else if (m.media_type === 'audio' && m.media_path) {
@@ -716,7 +720,7 @@ function popEmoji(anchor, list, pick, more) {
   const p = $('#pop'); p.replaceChildren(); const rect = rectOf(anchor);
   list.forEach(e => { const b = mk('button', null, e); b.onclick = ev => { ev.stopPropagation(); p.classList.add('hidden'); pick(e); }; p.append(b); });
   if (more) {
-    const b = mk('button', 'plus', '＋'); b.title = 'Weitere Emojis'; b.setAttribute('aria-label', 'Weitere Emojis');
+    const b = mk('button', 'plus'); b.append(ico('plus')); b.title = 'Weitere Emojis'; b.setAttribute('aria-label', 'Weitere Emojis');
     b.onclick = ev => { ev.stopPropagation(); p.classList.add('hidden'); openPicker(rect, pick); };
     p.append(b);
   }
@@ -828,7 +832,7 @@ function chipEvents(bt, cnt, m, e) {
 function buildRx() {
   const el = mk('div', 'rxpop hidden'); el.id = 'rxpop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Reaktionen');
   const head = mk('div', 'rxhead'); head.append(mk('b', null, 'Reaktionen'));
-  const x = mk('button', 'icon', '✕'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.onclick = ev => { ev.stopPropagation(); closePops(); };
+  const x = mk('button', 'icon'); x.append(ico('close')); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.onclick = ev => { ev.stopPropagation(); closePops(); };
   head.append(x);
   RX.tabs = mk('div', 'rxtabs'); RX.list = mk('div', 'rxlist');
   el.append(head, RX.tabs, RX.list); document.body.append(el);
@@ -980,7 +984,11 @@ function subscribe() {
 const INFO = { room: null, draw: null };   // offenes Gruppen-Info (für Live-Updates von Name und Bild)
 function openModal(build) {
   INFO.room = null; INFO.draw = null;
-  const box = $('#box'); box.replaceChildren(); build(box);
+  const box = $('#box'); box.replaceChildren(); box.scrollTop = 0;
+  // Schließen-Knopf, der beim Scrollen oben stehen bleibt (bei hohen Sheets bleibt sonst kein abgedunkelter Rand zum Antippen)
+  const bar = mk('div', 'mbar'), x = mk('button', 'icon pfx'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.append(ico('close')); x.onclick = closeModal;
+  bar.append(x); box.append(bar);
+  build(box);
   $('#modal').classList.remove('hidden');
 }
 function closeModal() { INFO.room = null; INFO.draw = null; $('#modal').classList.add('hidden'); }
@@ -1099,7 +1107,7 @@ function groupHead(r, box) {
     if (r.avatar_path) makeClk(pic, () => lightbox(avatarUrl(r.avatar_path)));
     av.append(pic);
     if (admin) {
-      const pen = mk('button', 'pen', '✎'); pen.type = 'button'; pen.title = 'Gruppenbild ändern'; pen.setAttribute('aria-label', 'Gruppenbild ändern');
+      const pen = mk('button', 'pen'); pen.append(ico('edit')); pen.type = 'button'; pen.title = 'Gruppenbild ändern'; pen.setAttribute('aria-label', 'Gruppenbild ändern');
       pen.onclick = () => { GAV.room = r.id; $('#file-gav').click(); };
       av.append(pen);
     }
@@ -1137,7 +1145,7 @@ function groupHead(r, box) {
     } else {
       const nm = mk('div', 'grpname'); nm.append(mk('h3', null, r.name || 'Gruppe'));
       if (admin) {
-        const pen = mk('button', 'pen', '✎'); pen.type = 'button'; pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
+        const pen = mk('button', 'pen'); pen.append(ico('edit')); pen.type = 'button'; pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
         pen.onclick = () => { editing = true; draft = r.name || ''; draw(); };
         nm.append(pen);
       }
@@ -1171,11 +1179,10 @@ async function openProfile(id) {
   const mine = id === S.me.id, r = S.rooms.get(S.active);
   openModal(box => {
     const w = mk('div', 'pf'); box.append(w);
-    const x = mk('button', 'icon pfx', '✕'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.onclick = closeModal;
     const big = avatar(u, 'xl');
     if (u.avatar_path) makeClk(big, () => lightbox(avatarUrl(u.avatar_path)));
     if (S.online.has(id)) big.append(mk('span', 'dot'));
-    w.append(x, big, mk('h3', 'pf-name', u.username));
+    w.append(big, mk('h3', 'pf-name', u.username));
     if (u.status) w.append(mk('p', 'pf-status', u.status));
     if (S.online.has(id)) w.append(mk('p', 'pf-meta on', '● online'));   // „zuletzt online“ gibt es nicht: keine Daten dafür
     if (u.created_at) w.append(mk('p', 'pf-meta', 'Dabei seit ' + new Date(u.created_at).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })));
@@ -1207,7 +1214,7 @@ function openInfo() {
     if (r.kind === 'dm') {
       const o = otherOf(r); const li = mk('div', 'li'); li.append(avatar(o, 'sm'));
       const g = mk('div', 'grow'); g.append(mk('b', null, o?.username || '?')); if (o?.status) g.append(mk('span', 'stat', o.status));
-      li.append(g, mk('span', null, S.online.has(o?.id) ? '● online' : 'offline')); box.append(li);
+      li.append(g, mk('span', S.online.has(o?.id) ? 'online' : null, S.online.has(o?.id) ? '● online' : 'offline')); box.append(li);
       if (o) li.onclick = () => openProfile(o.id);
       return;
     }
@@ -1219,7 +1226,7 @@ function openInfo() {
       if (r.roles.get(id) === 'admin') nm.append(mk('span', 'badge-admin', 'Admin'));
       g.append(nm); if (u?.status) g.append(mk('span', 'stat', u.status)); li.append(g);
       makeClk(li.firstChild, () => openProfile(id)); makeClk(g, () => openProfile(id));   // Avatar und Name öffnen das Profil
-      if (S.online.has(id)) li.append(mk('span', null, '●'));
+      if (S.online.has(id)) li.append(mk('span', 'online', '● online'));
       if (r.role === 'admin') {
         const isAdm = r.roles.get(id) === 'admin';
         if (id !== S.me.id || isAdm) {
@@ -1267,7 +1274,7 @@ function openInfo() {
         toast(u.username + ' hinzugefügt'); updateSub(); openInfo();
       });
     }
-    const leave = mk('button', 'ghost', 'Gruppe verlassen'); leave.style.cssText = 'margin-top:18px;color:var(--danger)';
+    const leave = mk('button', 'ghost danger leave', 'Gruppe verlassen');
     leave.onclick = async () => {
       const { error } = await S.sb.from('room_members').delete().eq('room_id', r.id).eq('user_id', S.me.id);
       if (error) return toast(error.message);
