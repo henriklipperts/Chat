@@ -161,16 +161,20 @@ async function startApp(user) {
   }
 }
 
+let _loadSeq = 0;
 async function loadRooms() {
+  const seq = ++_loadSeq;
   const { data: mem } = await S.sb.from('room_members').select('last_read, rooms(*)').eq('user_id', S.me.id);
   S.rooms.clear(); S.reads.clear();
   (mem || []).forEach(m => { if (m.rooms) S.rooms.set(m.rooms.id, { ...m.rooms, last_read: m.last_read, members: [], roles: new Map(), lastTs: m.rooms.created_at }); });
   const ids = [...S.rooms.keys()];
   if (!ids.length) return;
   const { data: all } = await S.sb.from('room_members').select('room_id,user_id,role,last_read,profiles(*)').in('room_id', ids);
+  if (seq !== _loadSeq) return;
   (all || []).forEach(m => {
     const r = S.rooms.get(m.room_id); if (!r) return;
-    r.members.push(m.user_id); r.roles.set(m.user_id, m.role);
+    if (!r.members.includes(m.user_id)) r.members.push(m.user_id);
+    r.roles.set(m.user_id, m.role);
     if (m.user_id === S.me.id) r.role = m.role;
     if (!S.reads.has(m.room_id)) S.reads.set(m.room_id, new Map());
     S.reads.get(m.room_id).set(m.user_id, m.last_read);
