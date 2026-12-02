@@ -2,6 +2,15 @@
 const M = () => window.__MOCK;
 const log = (...a) => (window.__calls ||= []).push(a);
 const clone = x => JSON.parse(JSON.stringify(x));
+// Kurzer Ton als WAV-Data-URL (für Sound-Dateien im Bucket "sounds"), damit Abspielen im Test wirklich klappt
+const WAV_URL = (() => {
+  const rate = 8000, n = rate * 0.8, b = new Uint8Array(44 + n * 2), dv = new DataView(b.buffer);
+  const str = (o, t) => [...t].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, 'data'); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * 440) * 3000, true);
+  let bin = ''; b.forEach(x => { bin += String.fromCharCode(x); }); return 'data:audio/wav;base64,' + btoa(bin);
+})();
 
 class Q {
   constructor(t) { this.t = t; this.f = []; this.sel = '*'; this.op = 'select'; this.lim = null; this.ord = null; this.one = null; this.head = false; }
@@ -24,7 +33,7 @@ class Q {
     log('from', this.t, this.op, this.sel);
     if (this.op === 'insert') {
       if (M().banned && ['messages', 'reactions'].includes(this.t)) return { data: null, error: { message: 'Dein Konto ist gesperrt' } };
-      const r = { id: Date.now(), created_at: new Date().toISOString(), reactions: [], ...this.row };
+      const r = { id: this.t === 'sounds' ? crypto.randomUUID() : Date.now() + Math.floor(Math.random() * 1000), created_at: new Date().toISOString(), reactions: [], ...this.row };
       rows.push(r); return { data: this.one ? clone(r) : [clone(r)], error: null };
     }
     let out = rows.filter(r => this.f.every(f => f(r)));
@@ -39,6 +48,7 @@ class Q {
       if (this.sel.includes('rooms(')) r.rooms = byId('rooms', r.room_id);
       if (this.sel.includes('profiles(')) r.profiles = byId('profiles', r.user_id);
       if (this.sel.includes('messages(')) r.messages = byId('messages', r.message_id);
+      if (this.t === 'messages' && this.sel.includes('reactions(') && r.media_type === 'sound' && !r.reactions) r.reactions = [];
       if (this.sel.includes('reactions(')) r.reactions = (db.reactions || []).filter(x => x.message_id === r.id).map(x => ({ emoji: x.emoji, user_id: x.user_id }));
     });
     if (this.one) return { data: out[0] || null, error: null };
@@ -68,8 +78,9 @@ export function createClient() {
     storage: {
       from: b => ({
         getPublicUrl: p => ({ data: { publicUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#7a9"/></svg>`) } }),
-        createSignedUrl: async (p, s) => { log('sign', b, p, s); return { data: { signedUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`) }, error: null }; },
-        upload: async () => ({ error: null }),
+        createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s); return { data: ps.map(p => ({ path: p, signedUrl: WAV_URL, error: null })), error: null }; },
+        createSignedUrl: async (p, s) => { log('sign', b, p, s); if (b === 'sounds') return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`) }, error: null }; },
+        upload: async (p, blob, o) => { log('upload', b, p, blob?.size, o?.contentType); (M().uploads ||= []).push({ bucket: b, path: p, size: blob?.size, type: o?.contentType }); return { error: null }; },
         remove: async paths => { log('remove', b, paths); return { data: [], error: null }; },
       }),
     },

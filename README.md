@@ -14,6 +14,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    5. `migration-5.sql` (eigenen Namen ändern, siehe „Profil und Gruppen bearbeiten“)
    6. `migration-6.sql` (Zwischenspeicher für die Link-Vorschau, siehe „Links und Link-Vorschau“)
    7. `migration-7.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
+   8. `migration-8.sql` (Soundboard, siehe „Soundboard“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -135,6 +136,35 @@ insert into public.site_admins (user_id) values ('NUTZER-ID') on conflict do not
 Weitere Admins werden genauso eingetragen, entfernt mit `delete from public.site_admins where user_id = '…';`. Nach dem Eintragen
 einmal die App neu laden. Bilder und Sprachnachrichten in Gruppen lädt der Admin über eine eng begrenzte Speicher-Regel, die nur für
 Ordner von Gruppen gilt (nie für Privatchats).
+
+## Soundboard
+
+Unten in der App gibt es eine **Tab-Leiste** mit *Chats* und *Soundboard*. Die App merkt sich den zuletzt offenen Tab.
+`sounds.js` wird erst geladen, wenn das Soundboard oder die Sound-Auswahl im Chat zum ersten Mal geöffnet wird.
+
+- **Ein Soundboard für alle:** Jede angemeldete Person sieht und hört alle Sounds. Kacheln mit Emoji, Name und Länge.
+  Tippen spielt, nochmal Tippen stoppt. Es spielt immer nur ein Sound gleichzeitig (auch zusammen mit Sounds im Chat).
+- **Neuer Sound (＋):** *Aufnehmen* (Mikrofon, höchstens 30 Sekunden, danach anhören) oder *Datei importieren*
+  (mp3, m4a, wav, ogg, webm). Dazu Name, Emoji und Kategorie. Längere Dateien werden auf die ersten 30 Sekunden gekürzt,
+  zu große auf Mono/22 kHz verkleinert (dann als WAV gespeichert). Grenze: 2 MB pro Datei.
+- **Filter und Suche:** *Alle*, *★ Favoriten* (pro Person, nur für sich sichtbar), *Meine* und die Kategorien Lustig, Meme,
+  Sprüche, Musik, Tiere, Effekte, Sonstiges. Die Suche findet Name, Kategorie und wer den Sound erstellt hat.
+- **Details (⋯):** zeigt, wer den Sound wann erstellt hat. Umbenennen, Emoji und Kategorie ändern und Löschen dürfen nur
+  die Person, die den Sound erstellt hat, und Site-Admins (das Löschen fremder Sounds steht im Admin-Protokoll).
+- **Im Chat:** Der Lautsprecher-Knopf in der Eingabeleiste öffnet die Sound-Auswahl (startet mit den Favoriten). *Senden*
+  schickt den Sound als Nachricht, alle im Chat können ihn abspielen. Wird der Sound später gelöscht, bleibt die Nachricht
+  mit dem Namen stehen („Sound wurde gelöscht“).
+
+**Einrichtung:** `migration-8.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen, braucht
+`migration-7.sql`). Sie legt die Tabellen `sounds` und `sound_favorites`, die Spalte `messages.sound_id` und den privaten
+Bucket `sounds` an (2 MB, nur Audio-Formate). Die Datenbank prüft selbst: Dateien nur im eigenen Ordner `<nutzer-id>/…`,
+höchstens 100 Sounds pro Person, gesperrte Konten können nichts hochladen, Name/Emoji/Kategorie sind die einzigen änderbaren
+Felder, der Text einer Sound-Nachricht kommt aus der Datenbank und ist nicht bearbeitbar. Die Länge (30 s) prüft die App.
+Wer Push-Nachrichten nutzt, liefert `send-push` neu aus (`supabase functions deploy send-push --no-verify-jwt`), damit
+Sounds im Push als „🔊 Name“ erscheinen.
+
+Hinweise: Aufnahmen werden als AAC (m4a) gespeichert, wo der Browser das kann (Safari, aktuelle Chrome-Versionen), sonst als
+Opus/WebM. Am sichersten für alle Geräte sind mp3 und m4a; ogg/webm spielen ältere iPhones und iPads eventuell nicht ab.
 
 ## Aussehen
 
