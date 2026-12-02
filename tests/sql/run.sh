@@ -1,0 +1,19 @@
+#!/bin/sh
+# SQL-Tests auf einem Wegwerf-Postgres. Aufruf: tests/sql/run.sh  (PGHOST/PGPORT/PGUSER setzen, Standard: lokaler Socket)
+# Legt die Datenbank chat_test neu an, spielt Supabase-Attrappen, supabase.sql und alle Migrationen ein
+# (migration-6.sql zweimal, um die Idempotenz zu prüfen) und führt danach die Prüfungen aus.
+set -e
+cd "$(dirname "$0")/../.."
+P="psql -X -v ON_ERROR_STOP=1 -q"
+$P -d postgres -c 'drop database if exists chat_test' -c 'create database chat_test'
+# Rollen gelten clusterweit: nur anlegen, wenn sie fehlen
+if $P -d postgres -tAc "select 1 from pg_roles where rolname='anon'" | grep -q 1; then
+  sed '/^create role/d;/^grant anon, authenticated/d' tests/sql/00-supabase-stub.sql | $P -d chat_test
+else
+  $P -d chat_test -f tests/sql/00-supabase-stub.sql
+fi
+for f in supabase.sql migration-2.sql migration-3.sql migration-4.sql migration-5.sql migration-6.sql migration-6.sql; do
+  echo "== $f"; $P -d chat_test -f "$f"
+done
+echo "== Prüfungen"
+$P -d chat_test -f tests/sql/10-admin-tests.sql
