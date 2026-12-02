@@ -698,6 +698,17 @@ const recentGet = () => { try { const l = JSON.parse(lsGet('emoji_recent', '[]')
 function recentAdd(e) { lsSet('emoji_recent', JSON.stringify([e, ...recentGet().filter(x => x !== e)].slice(0, 24))); }
 function vp() { const v = window.visualViewport; return { x: v?.offsetLeft || 0, y: v?.offsetTop || 0, w: v?.width || innerWidth, h: v?.height || innerHeight }; }
 function rectOf(a) { const r = a.getBoundingClientRect ? a.getBoundingClientRect() : a; return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }
+// Ein Profil hat sich geändert (Name, Bild, Status, Farbe): alle Stellen neu zeichnen, die Namen oder Avatare zeigen.
+// Chatliste und Header (auch der Titel eines Privatchats = Name der anderen Person), Nachrichten mit Namen, Zitaten und Avataren,
+// Reaktions-Popover, offenes Profil und offenes Gruppen-Info.
+function refreshUserViews(id) {
+  if (id === S.me.id) renderMe();
+  renderRooms();
+  if (S.active) { renderHeader(); renderMsgs(); }
+  if (RX.id) renderRxPop();
+  if (PF.id === id) openProfile(id);
+  else if (INFO.room && !$('#box .grpedit')) openInfo();   // Gruppen-Info nicht mitten im Bearbeiten des Gruppennamens neu bauen
+}
 function nameOf(id) { return id === S.me.id ? 'Du' : (S.users.get(id)?.username || '…'); }
 
 const EP = { el: null, open: false, pick: null, rect: null };   // Picker mit allen Emojis
@@ -963,8 +974,8 @@ function subscribe() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, p => {
       const row = p.new; const cur = S.users.get(row.id); if (!cur) return;
       S.users.set(row.id, { ...cur, ...row });
-      if (row.id === S.me.id) { S.profile = S.users.get(row.id); renderMe(); }
-      renderRooms(); if (S.active) { renderHeader(); renderMsgs(); }
+      if (row.id === S.me.id) S.profile = S.users.get(row.id);
+      refreshUserViews(row.id);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
     .subscribe();
@@ -982,8 +993,9 @@ function subscribe() {
 
 /* ---------- Modal ---------- */
 const INFO = { room: null, draw: null };   // offenes Gruppen-Info (für Live-Updates von Name und Bild)
+const PF = { id: null };   // Person, deren Profil gerade offen ist (für Live-Updates des Namens)
 function openModal(build) {
-  INFO.room = null; INFO.draw = null;
+  INFO.room = null; INFO.draw = null; PF.id = null;
   const box = $('#box'); box.replaceChildren(); box.scrollTop = 0;
   // Schließen-Knopf, der beim Scrollen oben stehen bleibt (bei hohen Sheets bleibt sonst kein abgedunkelter Rand zum Antippen)
   const bar = mk('div', 'mbar'), x = mk('button', 'icon pfx'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.append(ico('close')); x.onclick = closeModal;
@@ -991,7 +1003,7 @@ function openModal(build) {
   build(box);
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { INFO.room = null; INFO.draw = null; $('#modal').classList.add('hidden'); }
+function closeModal() { INFO.room = null; INFO.draw = null; PF.id = null; $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePops(); document.querySelector('.lightbox')?.remove(); } });
 
@@ -1178,11 +1190,16 @@ async function openProfile(id) {
   closePops();
   const mine = id === S.me.id, r = S.rooms.get(S.active);
   openModal(box => {
+    PF.id = id;
     const w = mk('div', 'pf'); box.append(w);
     const big = avatar(u, 'xl');
     if (u.avatar_path) makeClk(big, () => lightbox(avatarUrl(u.avatar_path)));
     if (S.online.has(id)) big.append(mk('span', 'dot'));
-    w.append(big, mk('h3', 'pf-name', u.username));
+    const nameEl = mk('h3', 'pf-name', u.username);
+    if (mine) {
+      const nm = mk('div', 'grpname pfn'), pen = mk('button', 'pen'); pen.type = 'button'; pen.append(ico('edit')); pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
+      pen.onclick = () => openNameSheet(() => openProfile(id)); nm.append(nameEl, pen); w.append(big, nm);
+    } else w.append(big, nameEl);
     if (u.status) w.append(mk('p', 'pf-status', u.status));
     if (S.online.has(id)) w.append(mk('p', 'pf-meta on', '● online'));   // „zuletzt online“ gibt es nicht: keine Daten dafür
     if (u.created_at) w.append(mk('p', 'pf-meta', 'Dabei seit ' + new Date(u.created_at).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })));
@@ -1202,6 +1219,62 @@ async function openProfile(id) {
       };
       w.append(b);
     }
+  });
+}
+
+/* Eigenen Namen ändern (Regeln wie bei der Registrierung, geprüft vom Server in set_username) */
+const NAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
+function nameLockHours() {
+  const t = S.profile?.username_changed_at; if (!t) return 0;
+  const ms = new Date(t).getTime() + 864e5 - Date.now(); return ms > 0 ? Math.ceil(ms / 36e5) : 0;
+}
+const hoursText = h => `${h} ${h === 1 ? 'Stunde' : 'Stunden'}`;
+function openNameSheet(back) {
+  const cur = S.profile.username, done = () => (back ? back() : closeModal());
+  openModal(box => {
+    box.append(mk('h3', null, 'Name ändern'));
+    box.append(mk('p', null, 'So sehen dich alle anderen. 3 bis 20 Zeichen: Buchstaben, Zahlen, _ . und -. Der Name kann einmal alle 24 Stunden geändert werden.'));
+    const inp = mk('input'); inp.type = 'text'; inp.value = cur; inp.maxLength = 20; inp.autocomplete = 'off'; inp.autocapitalize = 'none'; inp.spellcheck = false;
+    inp.setAttribute('autocorrect', 'off'); inp.setAttribute('aria-label', 'Neuer Name'); inp.setAttribute('aria-describedby', 'name-stat');
+    const meta = mk('div', 'nmeta'), stat = mk('span', 'nstat'), cnt = mk('span', 'ncnt'); stat.id = 'name-stat'; stat.setAttribute('role', 'status'); meta.append(stat, cnt);
+    const btns = mk('div', 'nbtns'), save = mk('button', 'gold', 'Speichern'), cancel = mk('button', 'ghost', 'Abbrechen');
+    save.type = 'button'; cancel.type = 'button'; btns.append(save, cancel);
+    box.append(inp, meta, btns);
+    let ok = false, seq = 0, timer = 0;
+    const say = (t, cls) => { stat.textContent = t; stat.className = 'nstat' + (cls ? ' ' + cls : ''); };
+    const check = () => {
+      const v = inp.value.trim(), my = ++seq; clearTimeout(timer); ok = false; save.disabled = true; cnt.textContent = `${inp.value.length}/20`;
+      const h = nameLockHours();
+      if (h) return say(`Du kannst deinen Namen erst in ${hoursText(h)} wieder ändern.`, 'bad');
+      if (v === cur) return say('Das ist dein aktueller Name.');
+      if (!v) return say('');
+      if (v.length < 3) return say('Mindestens 3 Zeichen.', 'bad');
+      if (!NAME_RE.test(v)) return say('Nur Buchstaben, Zahlen, _ . und - (keine Leerzeichen oder Umlaute).', 'bad');
+      if (v.toLowerCase() === cur.toLowerCase()) { ok = true; save.disabled = false; return say('Frei (nur die Schreibweise ändert sich).', 'good'); }
+      say('Prüfe…');
+      timer = setTimeout(async () => {
+        const { data, error } = await S.sb.rpc('username_free', { p: v });
+        if (my !== seq) return;   // inzwischen weitergetippt
+        if (error) return say('Prüfung gerade nicht möglich. Du kannst es trotzdem versuchen.', 'bad');
+        if (data === false) return say('Name ist schon vergeben.', 'bad');
+        ok = true; save.disabled = false; say('Name ist frei.', 'good');
+      }, 350);
+    };
+    inp.addEventListener('input', check);
+    const nameError = e => (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''))
+      ? 'Namen ändern ist noch nicht eingerichtet (migration-5.sql im Supabase SQL Editor ausführen).' : (e.message || 'Speichern fehlgeschlagen.');
+    const doSave = async () => {
+      if (!ok) return;
+      const v = inp.value.trim(); save.disabled = true; say('Speichere…');
+      const { data, error } = await S.sb.rpc('set_username', { p_name: v });
+      if (error) { save.disabled = false; return say(nameError(error), 'bad'); }
+      S.users.set(S.me.id, { ...S.users.get(S.me.id), ...(data || { username: v }) }); S.profile = S.users.get(S.me.id);
+      refreshUserViews(S.me.id); toast('Name geändert'); done();
+    };
+    save.onclick = doSave; cancel.onclick = done;
+    inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doSave(); } });
+    check();
+    if (matchMedia('(pointer:fine)').matches) { inp.focus(); inp.select(); }   // am Touch-Gerät nicht, sonst springt die Tastatur sofort auf
   });
 }
 
@@ -1307,6 +1380,10 @@ $('#btn-set').onclick = () => openModal(box => {
   const g1 = group('Profil');
   const pr = mk('div', 'srow'); pr.append(avatar(S.profile)); const pg = mk('div', 'grow'); pg.append(mk('b', null, S.profile.username)); pr.append(pg);
   const pb = mk('button', 'ghost', 'Bild ändern'); pb.type = 'button'; pb.onclick = () => $('#file-av').click(); pr.append(pb); g1.append(pr);
+  const penN = mk('button', 'pen'); penN.type = 'button'; penN.append(ico('edit')); penN.title = 'Namen ändern'; penN.setAttribute('aria-label', 'Namen ändern');
+  penN.onclick = () => openNameSheet(() => $('#btn-set').click());
+  const lockH = nameLockHours();
+  row(g1, 'Name', penN, S.profile.username + (lockH ? ` · änderbar in ${hoursText(lockH)}` : ''));
   const sr = mk('div', 'srow');
   const st = mk('input'); st.type = 'text'; st.maxLength = 60; st.placeholder = 'Dein Status, z. B. Lerne gerade'; st.value = S.profile.status || ''; st.setAttribute('aria-label', 'Status');
   const stb = mk('button', 'ghost', 'Speichern'); stb.type = 'button';

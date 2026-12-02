@@ -418,3 +418,14 @@ html[data-theme=dark] .bub audio{color-scheme:dark}
   .box .ghost,.box .ghost.sm{min-height:44px}
   .box .tabs button,.tabs button{min-height:44px}
 }
+
+/* Name ändern */
+.pfn{margin-top:14px}
+.pfn .pf-name{margin:0}
+.nmeta{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;min-height:22px;margin:-2px 4px 14px;font-size:13px;line-height:1.4}
+.nstat{color:var(--mut)}
+.nstat.good{color:var(--ok);font-weight:500}
+.nstat.bad{color:var(--danger)}
+.ncnt{flex:none;color:var(--mut);font-variant-numeric:tabular-nums}
+.nbtns{display:flex;flex-direction:column;gap:8px}
+.box .nbtns .ghost{width:100%;min-height:48px}

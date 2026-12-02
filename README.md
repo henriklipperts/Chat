@@ -11,6 +11,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    2. `migration-2.sql` (Bilder, Sprache, Pins, Einladungslinks, Profil)
    3. `migration-3.sql` (Push-Nachrichten, nur im Zusammenhang mit dem Abschnitt „Push-Nachrichten“ unten ausführen)
    4. `migration-4.sql` (Gruppenbild und Gruppenname ändern, siehe „Profil und Gruppen bearbeiten“)
+   5. `migration-5.sql` (eigenen Namen ändern, siehe „Profil und Gruppen bearbeiten“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -71,6 +72,12 @@ Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abge
 - **Gruppenname und Gruppenbild** ändern nur Admins: Gruppe öffnen → ⓘ → Stift am Bild oder am Namen. Das Bild wird auf
   512 × 512 px zugeschnitten und verkleinert (Datei-Dialog oder Kamera). *Bild entfernen* bringt den Anfangsbuchstaben zurück.
   Im Chat erscheint dazu eine Meldung („✏️ hat die Gruppe in … umbenannt“, „🖼️ hat das Gruppenbild geändert“).
+- **Eigenen Namen ändern:** *Einstellungen → Name* (Stift) oder der Stift am Namen im eigenen Profil. Es gelten dieselben Regeln wie bei
+  der Registrierung: 3 bis 20 Zeichen aus Buchstaben, Zahlen, `_`, `.`, `-`, eindeutig ohne Beachtung der Groß-/Kleinschreibung.
+  Die App zeigt beim Tippen, ob der Name frei ist. Nur die Schreibweise des eigenen Namens zu ändern ist erlaubt. Eine Änderung
+  ist einmal alle 24 Stunden möglich. Der neue Name erscheint bei allen sofort, auch in Push-Nachrichten. Dafür einmalig
+  `migration-5.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie legt `profiles.username_changed_at`, die
+  Funktion `set_username` und, falls es keine Namens-Dubletten gibt, einen eindeutigen Index auf `lower(username)` an.
 - **Einmalig:** `migration-4.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen). Sie legt die Spalte
   `rooms.avatar_path`, die Funktion `update_group`, die Speicher-Regeln für `groups/<Gruppen-ID>/…` im Bucket `avatars` und
   die Live-Updates für `rooms` an. Wer die Push-Nachrichten nutzt, liefert danach die Function neu aus
