@@ -93,6 +93,7 @@ Deno.serve(async (req) => {
   const title = room?.kind === "group" ? `${who} in ${room.name ?? "Gruppe"}` : who;
   const body = m.media_type === "image" ? "📷 Foto"
     : m.media_type === "audio" ? "🎤 Sprachnachricht"
+    : m.media_type === "sound" ? `🔊 ${clip(m.body ?? "Sound")}`
     : clip(m.body ?? "");
 
   // Bild der Benachrichtigung: Gruppenbild, im Privatchat das Profilbild des Absenders (öffentlicher Bucket "avatars")
