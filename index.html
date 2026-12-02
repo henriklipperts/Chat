@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Salon · Chat</title>
+<meta name="theme-color" content="#0b0c10">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Setup-Hinweis, falls config.js noch nicht ausgefüllt ist -->
+<div id="setup" class="screen hidden">
+  <div class="panel">
+    <div class="logo">Salon</div>
+    <h2>Fast fertig</h2>
+    <p>Trage in <code>config.js</code> deine Supabase-URL und den anon-Key ein. Die Anleitung steht in der <code>README.md</code>.</p>
+  </div>
+</div>
+
+<!-- Login / Registrierung -->
+<div id="auth" class="screen hidden">
+  <div class="panel">
+    <div class="logo">Salon</div>
+    <p class="tag">Private Gespräche. Elegant einfach.</p>
+    <div class="tabs" id="auth-tabs">
+      <button data-m="login" class="on">Anmelden</button>
+      <button data-m="signup">Registrieren</button>
+    </div>
+    <form id="auth-form" autocomplete="on">
+      <label id="lbl-user" class="hidden">Benutzername
+        <input id="a-user" type="text" minlength="3" maxlength="20" autocomplete="username" placeholder="z. B. henrik">
+      </label>
+      <label>E-Mail
+        <input id="a-mail" type="email" required autocomplete="email" placeholder="du@beispiel.de">
+      </label>
+      <label>Passwort
+        <input id="a-pass" type="password" required minlength="6" autocomplete="current-password" placeholder="mind. 6 Zeichen">
+      </label>
+      <button class="gold" id="a-go" type="submit">Anmelden</button>
+      <p id="a-msg" class="msg-line"></p>
+    </form>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <aside id="side">
+    <div class="side-head">
+      <div class="logo sm">Salon</div>
+      <div class="row">
+        <button class="icon" id="btn-new" title="Neuer Chat">＋</button>
+        <button class="icon" id="btn-set" title="Einstellungen">⚙</button>
+      </div>
+    </div>
+    <div class="search"><input id="q" type="search" placeholder="Chats durchsuchen…"></div>
+    <div id="roomlist"></div>
+    <div class="me" id="me"></div>
+  </aside>
+
+  <section id="main">
+    <div id="empty" class="empty">
+      <div class="logo">Salon</div>
+      <p>Wähle links einen Chat oder starte einen neuen.</p>
+    </div>
+    <div id="chat" class="hidden">
+      <header class="chat-head">
+        <button class="icon only-mobile" id="btn-back">‹</button>
+        <div class="avatar" id="ch-av"></div>
+        <div class="grow">
+          <div class="ch-title" id="ch-title"></div>
+          <div class="ch-sub" id="ch-sub"></div>
+        </div>
+        <button class="icon" id="btn-info" title="Info">ⓘ</button>
+      </header>
+      <div id="msgs"></div>
+      <div id="typing" class="typing"></div>
+      <div id="replybar" class="replybar hidden"><span id="reply-text"></span><button class="icon" id="reply-x">✕</button></div>
+      <footer class="composer">
+        <button class="icon" id="btn-emo" title="Emoji">☺</button>
+        <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…"></textarea>
+        <button class="gold send" id="btn-send" title="Senden">➤</button>
+      </footer>
+    </div>
+  </section>
+</div>
+
+<div id="pop" class="pop hidden"></div>
+<div id="modal" class="modal hidden"><div class="box" id="box"></div></div>
+<div id="toast" class="toast"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
