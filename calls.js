@@ -93,10 +93,13 @@ export function subscribe() {
       else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setTimeout(() => { if (mine === ch) subscribe(); }, 15000);
     });
 }
+// Akku: app.js schließt den Kanal im Hintergrund, aber nie während eines Anrufs oder Klingelns (busy)
+export const busy = () => K.phase !== 'idle' || !!R.id;
+export function pauseLive() { ch = null; }   // den Kanal selbst schließt app.js (removeAllChannels)
 // App kommt aus dem Hintergrund: Verbindung prüfen, Klingeln nachholen, Kamera wieder holen
 export function wake() {
   if (!C?.me) return;
-  if (ch && ch.state && ch.state !== 'joined' && ch.state !== 'joining') subscribe();
+  if (!ch || (ch.state && ch.state !== 'joined' && ch.state !== 'joining')) subscribe();
   checkIncoming();
   if (K.id && K.phase === 'in') { beat(); catchUpSignals(); if (K.camOn && (!K.cam || K.cam.readyState === 'ended')) restartCam(); }
   if (C.activeRoom()) refreshBar(C.activeRoom());
@@ -599,6 +602,7 @@ function drawRing() {
 }
 
 function tickUi() {
+  if (document.hidden) return;   // niemand sieht hin: nichts zeichnen
   const t = ui?.querySelector('.cv-time'); if (!t) return;
   t.textContent = K.peers.size ? fmtDur(Date.now() - K.since) : statusText();
 }

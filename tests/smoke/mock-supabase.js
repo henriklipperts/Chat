@@ -112,6 +112,8 @@ export function createClient() {
       }),
     },
     channel,
-    removeChannel() {},
+    removeChannel(ch) { window.__chs = (window.__chs || []).filter(c => c !== ch); },
+    async removeAllChannels() { log('removeAllChannels', (window.__chs || []).length); window.__chs = []; window.__rtConnected = false; return []; },
+    realtime: { connect() { window.__rtConnected = true; }, disconnect() { window.__rtConnected = false; }, isConnected: () => window.__rtConnected !== false },
   };
 }

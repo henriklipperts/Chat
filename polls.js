@@ -38,6 +38,17 @@ export function pollOf(m) {
 }
 
 /* ---------- Live ---------- */
+// Akku: Im Hintergrund schließt app.js alle Live-Kanäle (pauseLive) und baut sie beim Zurückkommen wieder auf (resumeLive).
+export function pauseLive() { P.was = !!P.ch; P.ch = null; }   // den Kanal selbst schließt app.js (removeAllChannels)
+export async function resumeLive(roomId) {
+  if (P.off || !P.was) return;
+  P.was = false; listen();
+  // Stimmen, die in der Pause dazugekommen sind, für den offenen Chat nachladen
+  if (!roomId) return;
+  const before = new Map([...P.byId.values()].filter(p => p.room_id === roomId).map(p => [p.id, JSON.stringify(p)]));
+  await loadRoomPolls(roomId);
+  [...P.byId.values()].filter(p => p.room_id === roomId && before.get(p.id) !== JSON.stringify(p)).forEach(p => C.refreshMsg(p.message_id));
+}
 function listen() {
   if (P.ch || P.off) return;
   P.ch = C.sb.channel('polls')

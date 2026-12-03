@@ -75,6 +75,7 @@ async function newPage(browser, sc, vp = { width: 1180, height: 820 }, scheme = 
     try { r.fulfill({ contentType: TYPES[extname(p)] || 'application/octet-stream', body: readFileSync(join(ROOT, p)) }); } catch { r.fulfill({ status: 404, body: '' }); }
   });
   await page.addInitScript(setup, sc);
+  if (opts.init) await page.addInitScript(opts.init);
   await page.goto(ORIGIN + '/');
   await page.waitForSelector('#app:not(.hidden)');
   await page.waitForTimeout(200);
@@ -255,6 +256,52 @@ const browser = await chromium.launch();
   await page.fill('#inp', 'Text geht auch'); await page.click('#btn-send'); await page.waitForTimeout(200);
   ok((await msgRows(page)).some(x => x.body === 'Text geht auch'), 'Ohne Migration: Text senden geht');
   await ctx.close();
+}
+
+// 4) Akku: Live-Verbindung schläft im Hintergrund und kommt beim Zurückkehren mit allem Verpassten wieder
+{
+  const hide = h => page => page.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => h ? 'hidden' : 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+  const chans = page => page.evaluate(() => (window.__chs || []).map(c => c.name.replace(/-\d+$/, '')).sort().join(','));
+  // a) Ton an, kein Push: Verbindung bleibt offen (sonst käme im Hintergrund kein Ton mehr)
+  {
+    const { page, ctx } = await newPage(browser, {}, undefined, 'light', { init: () => { window.__sleepAfterMs = 300; } });
+    await openChat(page, 'Allgemein');
+    const before = await chans(page);
+    await hide(true)(page); await page.waitForTimeout(700);
+    ok(await chans(page) === before && before.includes('db'), 'Hintergrund mit Ton und ohne Push: Live-Verbindung bleibt offen');
+    await ctx.close();
+  }
+  // b) Ton aus (oder Push an): Nach der Wartezeit werden alle Kanäle geschlossen, beim Zurückkommen neu geöffnet
+  {
+    const { page, ctx } = await newPage(browser, {}, undefined, 'light', { init: () => { window.__sleepAfterMs = 300; try { localStorage.setItem('sound', '0'); } catch {} } });
+    await openChat(page, 'Allgemein');
+    const before = await chans(page);
+    await hide(true)(page); await page.waitForTimeout(150);
+    ok(await chans(page) === before, 'Kurz im Hintergrund: Verbindung bleibt noch offen');
+    await page.waitForTimeout(500);
+    ok(await chans(page) === '' && await page.evaluate(() => window.__rtConnected === false), 'Länger im Hintergrund: alle Live-Kanäle zu, Verbindung getrennt');
+    // „wieder online“ im Hintergrund weckt sie nicht
+    await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(200);
+    ok(await chans(page) === '', 'Netz wieder da, App aber im Hintergrund: schläft weiter');
+    await page.evaluate(([std, bob]) => { window.__MOCK.db.messages.push({ id: 99200, room_id: std, user_id: bob, body: 'Kam während die App schlief', created_at: new Date(Date.now() + 1000).toISOString(), media_type: null, media_path: null, reply_to: null, edited_at: null }); }, [STD, BOB]);
+    await hide(false)(page); await page.waitForTimeout(500);
+    const after = await chans(page); ok(after === before, 'Zurück: dieselben Live-Kanäle wieder offen (' + before + ' / ' + after + ')');
+    ok(await page.locator('#msgs .m', { hasText: 'Kam während die App schlief' }).count() === 1, 'Zurück: verpasste Nachricht ist da (genau einmal)');
+    // Live geht wieder: neue Nachricht über den neuen Kanal
+    await page.evaluate(([std, bob]) => { const row = { id: 99201, room_id: std, user_id: bob, body: 'Live nach dem Aufwachen', created_at: new Date(Date.now() + 2000).toISOString(), media_type: null, media_path: null, reply_to: null, edited_at: null, reactions: [] }; window.__MOCK.db.messages.push(row); window.__emit('messages', 'INSERT', row); }, [STD, BOB]);
+    await page.waitForTimeout(300);
+    ok(await page.locator('#msgs .m', { hasText: 'Live nach dem Aufwachen' }).count() === 1, 'Live-Nachrichten kommen nach dem Aufwachen wieder an');
+    // Schnell hin und her: kein doppelter Kanal
+    await hide(true)(page); await page.waitForTimeout(400); await hide(false)(page); await page.waitForTimeout(10); await hide(true)(page); await page.waitForTimeout(400); await hide(false)(page); await page.waitForTimeout(400);
+    ok(await chans(page) === before, 'Mehrmals Hintergrund/Vordergrund: Kanäle genau einmal offen');
+    // Tipp-Anzeige: verschwindet ohne Dauer-Timer nach 3,5 s
+    await page.evaluate(([std, bob]) => { const ch = window.__chs.find(c => c.name === 'typing'); ch.hs.find(h => h.kind === 'broadcast').cb({ payload: { room: std, user: 'bob', id: bob } }); }, [STD, BOB]);
+    await page.waitForTimeout(100);
+    ok((await page.locator('#typing-t').textContent()) === 'bob schreibt…', 'Tipp-Anzeige erscheint');
+    await page.waitForTimeout(3600);
+    ok((await page.locator('#typing-t').textContent()) === '', 'Tipp-Anzeige verschwindet wieder');
+    await ctx.close();
+  }
 }
 
 // 5) Screenshots: Handy und iPad, hell und dunkel

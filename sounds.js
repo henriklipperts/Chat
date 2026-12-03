@@ -54,6 +54,13 @@ async function loadCreators(list) {
   (data || []).forEach(p => C.users.set(p.id, p));
 }
 // Live: neue, geänderte und gelöschte Sounds anderer Leute erscheinen sofort
+// Akku: Im Hintergrund schließt app.js alle Live-Kanäle (pauseLive) und baut sie beim Zurückkommen wieder auf (resumeLive)
+export function pauseLive() { T.live = null; }   // den Kanal selbst schließt app.js (removeAllChannels)
+export async function resumeLive() {
+  if (!T.loaded) return;   // Liste noch nie geladen: dann gab es auch keinen Kanal
+  await load(true); listen();   // in der Pause neu hochgeladene oder gelöschte Sounds holen, Kanal wieder öffnen
+  renderGrid(); refreshSheets();
+}
 function listen() {
   if (T.live) return;
   T.live = C.sb.channel('sounds').on('postgres_changes', { event: '*', schema: 'public', table: 'sounds' }, async p => {

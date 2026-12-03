@@ -301,6 +301,12 @@ function eloFromRow(g) {
   if (g.player_x) RT.set(g.player_x, g.elo_x + g.elo_dx);
   if (g.player_o) RT.set(g.player_o, g.elo_o + g.elo_do);
 }
+// Nach einer Verbindungspause (Hintergrund, Standby): laufende Spiele neu holen, damit verpasste Züge erscheinen
+export function refresh() {
+  const ids = new Set([...G.values()].filter(g => g.status === 'active').map(g => g.id));
+  document.querySelectorAll('.gm-card[data-game]').forEach(s => { const g = G.get(s.dataset.game); if (!g || g.status === 'active') ids.add(s.dataset.game); });
+  ids.forEach(queueFetch);
+}
 // Echtzeit (aus app.js: postgres_changes auf games)
 export function onGameChange(p) {
   let row = norm(p.new); if (!row?.id) return;

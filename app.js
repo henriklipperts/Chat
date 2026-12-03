@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
-import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll } from './polls.js';
+import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 
@@ -153,10 +153,18 @@ function fmtDay(t) {
   if (d.toDateString() === y.toDateString()) return 'Gestern';
   return d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+// Ein gemeinsamer AudioContext, der nach dem Ton wieder schläft. Früher gab es pro Nachricht einen neuen, der nie geschlossen
+// wurde: Jeder offene AudioContext hält den Audio-Teil des Geräts wach und kostet dauerhaft Akku.
+let beepAc = null, beepT = 0;
 function beep() {
   if (!S.sound) return;
-  try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
-    o.type = 'sine'; o.frequency.value = 740; g.gain.value = .05; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .12); } catch {}
+  try {
+    const a = beepAc ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (a.state === 'suspended') a.resume().catch(() => {});
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.value = 740; g.gain.value = .05; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .12);
+    clearTimeout(beepT); beepT = setTimeout(() => { if (beepAc?.state === 'running') beepAc.suspend().catch(() => {}); }, 400);
+  } catch {}
 }
 async function userOf(id) {
   if (S.users.has(id)) return S.users.get(id);
@@ -783,7 +791,7 @@ async function openRoom(id) {
   $('#empty').classList.add('hidden'); $('#chat').classList.remove('hidden');
   document.body.classList.add('in-chat');
   if (mobileMq.matches) { if (history.state?.chat) history.replaceState({ chat: id }, ''); else history.pushState({ chat: id }, ''); }
-  renderHeader();
+  renderHeader(); renderTyping();
   $('#callbar').classList.add('hidden');
   if (callsP) callsP.then(m => m.refreshBar(id)).catch(() => {});
   SC.hasMore = true; SC.loadingOld = false; SC.newCount = 0; SC.atBottom = true; updDown();
@@ -1806,12 +1814,17 @@ function sendTyping() {
   lastTypingSent = Date.now();
   typingCh.send({ type: 'broadcast', event: 'typing', payload: { room: S.active, user: S.profile.username, id: S.me.id } });
 }
+// Läuft nur, solange jemand tippt (früher: ein Timer jede Sekunde, die ganze Zeit, auch im Hintergrund)
+let typingT = 0;
 function renderTyping() {
-  const names = [...S.typers.entries()].filter(([, v]) => v.room === S.active && Date.now() - v.t < 3500).map(([, v]) => v.user);
+  clearTimeout(typingT); typingT = 0;
+  const now = Date.now();
+  S.typers.forEach((v, k) => { if (now - v.t >= 3500) S.typers.delete(k); });
+  const names = [...S.typers.values()].filter(v => v.room === S.active).map(v => v.user);
   const t = names.length ? `${names.join(', ')} schreibt…` : '', el = $('#typing-t');
   if (el.textContent !== t) el.textContent = t;
+  if (S.typers.size) typingT = setTimeout(renderTyping, Math.max(100, Math.min(...[...S.typers.values()].map(v => v.t + 3500 - now))));
 }
-setInterval(renderTyping, 1000);
 
 function notify(m) {
   if (S.pushOn || !S.notif || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
@@ -1842,15 +1855,15 @@ async function ingest(m, live) {
 const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
 
 /* Verbindung: Nach Standby, Netzwechsel oder Fehlern wird der Kanal neu aufgebaut und Verpasstes nachgeholt */
-const RT = { db: null, n: 0, down: false, retry: 0, timer: 0, hiddenAt: 0, lastCatch: 0 };
+const RT = { db: null, pr: null, n: 0, down: false, retry: 0, timer: 0, hiddenAt: 0, lastCatch: 0, asleep: false, sleepT: 0, closing: null };
 function subscribe() {
   subDb();
   typingCh = S.sb.channel('typing').on('broadcast', { event: 'typing' }, ({ payload }) => {
     if (payload.id === S.me.id) return; S.typers.set(payload.id, { room: payload.room, user: payload.user, t: Date.now() }); renderTyping();
   }).subscribe();
 
-  const pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
-  pr.on('presence', { event: 'sync' }, () => { S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
+  const pr = RT.pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
+  pr.on('presence', { event: 'sync' }, () => { if (pr !== RT.pr) return; S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
     .subscribe(async st => { if (st === 'SUBSCRIBED') await pr.track({ at: Date.now() }); });
 }
 function subDb() {
@@ -1925,8 +1938,9 @@ function subDb() {
       if (ch !== RT.db) return;   // alter, schon ersetzter Kanal
       if (st === 'SUBSCRIBED') {
         clearTimeout(RT.timer); RT.retry = 0;
-        if (RT.down) { RT.down = false; catchUp(); }
+        if (RT.down) { RT.down = false; catchUp(true); }
       } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+        if (RT.asleep) return;   // absichtlich geschlossen (Hintergrund)
         RT.down = true;
         // supabase-js versucht es selbst erneut; kommt der Kanal nicht zurück, bauen wir ihn neu auf (1 s, 2 s, 4 s … höchstens 30 s)
         clearTimeout(RT.timer);
@@ -1934,17 +1948,62 @@ function subDb() {
       }
     });
 }
+/* Akku: Live-Verbindung im Hintergrund schlafen legen.
+   Solange die App offen ist, hält die Live-Verbindung (WebSocket) das Funkmodul wach: Herzschlag alle ~25 s, dazu jede
+   Änderung irgendwo (Nachrichten, Reaktionen, Spiele, Anrufe …). Ist die App länger als eine Minute nicht sichtbar und
+   kommen Nachrichten und Anrufe ohnehin per Push, schließen wir alle Live-Kanäle. Beim Zurückkommen werden sie neu
+   aufgebaut und alles Verpasste nachgeladen (wie nach einem Standby). Ohne Push bleibt die Verbindung offen, damit
+   Ton und Benachrichtigung im Hintergrund weiter funktionieren; während eines Anrufs oder Klingelns sowieso. */
+const SLEEP_AFTER = window.__sleepAfterMs || 60000;   // (Tests setzen eine kürzere Zeit)
+async function canSleep() {
+  if (!S.me || !document.hidden || RT.asleep) return false;
+  const localAlerts = S.sound || (S.notif && 'Notification' in window && Notification.permission === 'granted');
+  if (!S.pushOn && localAlerts) return false;
+  if (callsP && (await callsP.catch(() => null))?.busy()) return false;
+  return true;
+}
+function sleepLive() { RT.closing = closeLive().finally(() => { RT.closing = null; }); }
+async function closeLive() {
+  if (!(await canSleep()) || !document.hidden) return;
+  RT.asleep = true; RT.down = true; clearTimeout(RT.timer);
+  RT.db = null; RT.pr = null; typingCh = null;
+  pausePolls();
+  await Promise.all([callsP, soundsP].map(p => p?.then(m => m.pauseLive()).catch(() => {})));
+  // Alle Kanäle schließen und die Verbindung trennen (removeAllChannels trennt am Ende selbst)
+  try { await S.sb.removeAllChannels(); } catch {}
+}
+async function resumeLive() {
+  if (RT.closing) await RT.closing;   // erst fertig schließen, sonst trennt das Schließen die neuen Kanäle gleich wieder
+  if (!RT.asleep) return false;
+  RT.asleep = false; RT.down = true; RT.lastCatch = 0;
+  try { S.sb.realtime.connect(); } catch {}
+  subscribe();   // nach SUBSCRIBED holt catchUp() alles Verpasste (RT.down)
+  if (callsP) callsP.then(m => m.subscribe()).catch(() => {});
+  if (soundsP) soundsP.then(m => m.resumeLive()).catch(() => {});
+  resumePolls(S.tab === 'chats' ? S.active : null).catch(() => {});
+  return true;
+}
 // App kommt aus dem Hintergrund / Netz ist wieder da: Verbindung prüfen und Verpasstes holen
 function wake() {
   if (!S.me) return;
-  try { if (S.sb.realtime && S.sb.realtime.isConnected && !S.sb.realtime.isConnected()) S.sb.realtime.connect(); } catch {}
-  if (RT.db && RT.db.state && RT.db.state !== 'joined' && RT.db.state !== 'joining') { RT.down = true; subDb(); }
+  if (RT.asleep || RT.closing) {
+    if (document.hidden) return;   // z. B. Netz wieder da, App aber noch im Hintergrund: weiterschlafen
+    resumeLive().then(did => { if (!did) checkConn(); if (callsP) callsP.then(m => m.wake()).catch(() => {}); });
+    catchUp(); return;
+  }
+  checkConn();
   catchUp();
   if (callsP) callsP.then(m => m.wake()).catch(() => {});
 }
+function checkConn() {
+  try { if (S.sb.realtime && S.sb.realtime.isConnected && !S.sb.realtime.isConnected()) S.sb.realtime.connect(); } catch {}
+  if (RT.db && RT.db.state && RT.db.state !== 'joined' && RT.db.state !== 'joining') { RT.down = true; subDb(); }
+}
 document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
-  if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); return; }
+  clearTimeout(RT.sleepT);
+  if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
+  if (RT.asleep || RT.closing) { wake(); RT.hiddenAt = 0; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
   if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
   if (RT.hiddenAt && Date.now() - RT.hiddenAt > 10000) wake();
@@ -1953,9 +2012,11 @@ addEventListener('online', wake);
 addEventListener('pageshow', e => { if (e.persisted) wake(); });
 addEventListener('pagehide', () => { if (S.me) flushReads(); });
 // Verpasstes nachholen: Chatliste (Vorschau, Ungelesen) und im offenen Chat neue, geänderte und gelöschte Nachrichten
-async function catchUp() {
-  if (!S.me || Date.now() - RT.lastCatch < 3000) return;
+// force: direkt nachdem der Live-Kanal steht (sonst könnte eine Nachricht zwischen Nachholen und Kanal-Start fehlen)
+async function catchUp(force) {
+  if (!S.me || (!force && Date.now() - RT.lastCatch < 3000)) return;
   RT.lastCatch = Date.now();
+  if (gamesP) gamesP.then(m => m.refresh()).catch(() => {});
   await Promise.all([loadRooms().then(() => { renderRooms(); if (S.active) updateSub(); }), S.active ? catchUpRoom(S.active) : null]);
 }
 async function catchUpRoom(rid) {
