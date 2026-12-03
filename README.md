@@ -278,6 +278,26 @@ Tests: `tests/sql/45-chess-tests.sql` und `tests/sql/chess-random.mjs` (40 Zufal
 müssen genau übereinstimmen; beides in `tests/sql/run.sh`), `node tests/unit/chess-rules.test.mjs` (Perft-Zählungen,
 Sonderregeln, Computer) und `node tests/smoke/chess.mjs [--shots ordner]`.
 
+### Schachuhr und Elo
+
+- **Bedenkzeit:** Nach *Schach* im Start-Dialog (oder beim *Herausfordern*) wählen: Ohne Limit, 3 Min, 3 + 2 (2 Sekunden
+  pro Zug dazu), 5 Min oder 10 Min. Die Uhren stehen in der Karte und groß im *Großen Brett*; unter 20 Sekunden wird die
+  Uhr rot. Der erste Zug von Weiß kostet keine Zeit, danach läuft immer die Uhr der Person am Zug. *Revanche* behält die Zeit.
+- **Kein Schummeln:** Die Datenbank führt die Uhr selbst (Restzeit + Startzeit des Zugs, Server-Zeit). Ein zu später Zug
+  zählt nicht mehr, die Partie ist dann auf Zeit verloren. Ist die Zeit des Gegners abgelaufen, meldet die App das automatisch
+  (`chess_flag`, die Datenbank prüft), sonst gibt es den Knopf *Zeit abgelaufen melden*. Partien, bei denen niemand mehr
+  hinschaut, beendet die Datenbank beim nächsten Laden einer Bestenliste. Kann der Gegner nicht mehr matt setzen (nur König
+  oder König + Läufer/Springer), endet Zeitablauf remis.
+- **Elo-Rangliste:** Tab *Spiele* → Bestenliste → *Schach*. Alle starten mit 1200, K = 40 in den ersten 10 Partien, danach 32,
+  nie unter 100. Gewertet wird jede beendete Partie zwischen zwei Personen (Matt, Remis, Aufgeben, Zeit), nicht gegen den
+  Computer. Nach dem Ende zeigt die Karte die Änderung (z. B. *+16*). Die anderen Filter zeigen weiter Punkte (3/1).
+
+**Einrichtung:** `migration-15.sql` im SQL Editor ausführen (nach `migration-14.sql`, mehrfach ausführbar). Neue Spalten in
+`games` (`tc_base`, `tc_inc`, `clock_x`, `clock_o`, `turn_started`, `elo_*`), Tabelle `chess_ratings` (nur lesbar), Funktionen
+`chess_create`, `chess_flag`, `chess_leaderboard`; `chess_move`, `chess_draw`, `game_resign`, `game_rematch` und
+`game_leaderboard` werden um die Uhr ergänzt. Schon fertige Partien werden einmal nachgerechnet. Ohne die Migration läuft
+Schach wie vorher (ohne Uhr und Elo). Tests: `tests/sql/46-chess-clock-tests.sql` (in `run.sh`), `node tests/smoke/chess-clock.mjs [--shots ordner]`.
+
 ## Umfragen, Sprachnachrichten, Medien, Erwähnungen
 
 - **Umfragen (nur in Gruppen):** Kamera-Symbol → *Umfrage*. Frage, 2 bis 10 Antworten, auf Wunsch *Mehrere Antworten erlauben*.
