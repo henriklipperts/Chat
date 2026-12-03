@@ -6,7 +6,7 @@ import {
   clonePos, uci, outcome, sqName, LEVELS, START, aiMove,
 } from './chess-rules.js';
 
-let H = null;      // Hilfen aus games.js: { C, btn, name, ensureUsers, pieceOf, isMyTurn, isBusy, act: { move, join, resign, rematch, draw, jump }, rematchOf }
+let H = null;      // Hilfen aus games.js: { C, btn, name, pieceOf, isMyTurn, isBusy, get, rating, act: { move, join, resign, rematch, draw, flag }, rematchOf }
 export function initChess(h) { H = h; }
 const mk = (...a) => H.C.mk(...a);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -116,14 +116,103 @@ function capturedEl(list) {
   return d;
 }
 
+/* ---------- Schachuhr (migration-15.sql) ---------- */
+// Die Datenbank führt die Uhr: clock_x/clock_o = Restzeit in ms, turn_started = seit wann die Person am Zug nachdenkt
+// (Zeit des Servers). Hier wird nur angezeigt; abgelaufen ist es erst, wenn die Datenbank es bestätigt (chess_flag).
+let skew = null;   // Handy-Uhr minus Server-Uhr (ms), kleinster gesehener Wert
+const ts = v => { if (!v) return NaN; let t = String(v).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1'); if (/[+-]\d\d$/.test(t)) t += ':00'; return Date.parse(t); };
+// frische Zeile vom Server (eigener Zug oder Echtzeit): daraus den Uhrenunterschied schätzen
+export function noteServerTime(iso) {
+  const t = ts(iso); if (!Number.isFinite(t)) return;
+  const d = Date.now() - t;
+  if (Math.abs(d) < 6 * 3600e3 && (skew === null || d < skew)) skew = d;
+}
+const serverNow = () => Date.now() - (skew ?? 0);
+// Restzeit von Farbe pc (ms, nie unter 0) oder null ohne Zeitlimit
+export function clockMs(g, pc) {
+  if (!g?.tc_base) return null;
+  const base = pc === 1 ? g.clock_x : g.clock_o;
+  if (base == null) return null;
+  if (g.status !== 'active' || g.turn !== pc || !g.turn_started) return Math.max(0, base);
+  return Math.max(0, base - (serverNow() - ts(g.turn_started)));
+}
+// Uhrenstand nach dem eigenen Zug (sofort anzeigen; der Server schickt den echten Stand)
+export function clockAfterMove(g) {
+  if (!g.tc_base) return {};
+  const pc = g.turn, left = clockMs(g, pc) + (g.tc_inc || 0) * 1000;
+  return { [pc === 1 ? 'clock_x' : 'clock_o']: Math.round(left), turn_started: new Date(serverNow()).toISOString() };
+}
+export function tcLabel(g) {
+  if (!g?.tc_base) return '';
+  const m = Math.round(g.tc_base / 60);
+  return g.tc_inc ? `${m} + ${g.tc_inc}` : `${m} Min`;
+}
+function fmtClock(ms) {
+  if (ms < 10000) { const t = Math.floor(ms / 100); return `0:0${Math.floor(t / 10)},${t % 10}`; }
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function clockEl(g, pc) {
+  const el = mk('span', 'cs-clk');
+  el.dataset.game = g.id; el.dataset.pc = pc;
+  el.setAttribute('role', 'timer');
+  setClock(el, g, pc);
+  if (el.classList.contains('run')) tick();
+  return el;
+}
+function setClock(el, g, pc) {
+  const ms = clockMs(g, pc), run = g.status === 'active' && g.turn === pc && !!g.turn_started;
+  el.textContent = fmtClock(ms);
+  el.classList.toggle('run', run);
+  el.classList.toggle('low', ms < 20000 && (g.status === 'active' || ms === 0));
+  el.classList.toggle('out', ms === 0);
+  el.setAttribute('aria-label', `${pc === 1 ? 'Weiß' : 'Schwarz'}: noch ${fmtClock(ms).replace(',', ' Komma ')}`);
+  return ms;
+}
+// Eine Uhr für alle Karten: tickt nur, solange irgendwo eine Uhr läuft
+let tickT = null;
+const zeroSeen = new Set();
+function tick() {
+  if (tickT) return;
+  tickT = setInterval(() => {
+    const els = document.querySelectorAll('.cs-clk.run');
+    if (!els.length) { clearInterval(tickT); tickT = null; return; }
+    const ended = new Set();
+    els.forEach(el => {
+      const g = H.get(el.dataset.game); if (!g) return;
+      if (setClock(el, g, Number(el.dataset.pc)) === 0 && g.status === 'active') ended.add(g.id);
+    });
+    // Zeit sichtbar abgelaufen: Karte neu zeichnen (Knopf „Zeit abgelaufen melden“), Mitspieler melden es gleich selbst
+    ended.forEach(id => {
+      const g = H.get(id), key = id + ':' + g.moves;
+      if (zeroSeen.has(key)) return;
+      zeroSeen.add(key);
+      H.redraw(id);
+      if (H.pieceOf(g) && !H.C.isBanned()) setTimeout(() => H.act.flag(id, true), 400);
+    });
+  }, 200);
+}
+// Elo-Text für eine Person in einer Partie: nach dem Ende mit Änderung, sonst die aktuelle Zahl
+function eloOf(g, pc) {
+  const id = pc === 1 ? g.player_x : g.player_o; if (!id) return null;
+  if (g.elo_dx != null) {
+    const before = pc === 1 ? g.elo_x : g.elo_o, d = pc === 1 ? g.elo_dx : g.elo_do;
+    return { now: before + d, d };
+  }
+  const r = H.rating?.(id);
+  return r === undefined ? null : { now: r ?? 1200, d: null };
+}
+const signed = d => (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(d);
+
 /* ---------- Spiel-Karte im Chat ---------- */
 export function statusText(g) {
   const me = H.C.me.id, name = H.name, mine = H.pieceOf(g) > 0;
   if (g.status === 'waiting') return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
   if (g.status === 'cancelled') return 'Zurückgezogen';
-  if (g.status === 'draw') return 'Remis · ' + (REASON[g.reason] || 'Unentschieden');
+  if (g.status === 'draw') return 'Remis · ' + (g.reason === 'timeout' ? 'Zeit abgelaufen, zu wenig Material' : REASON[g.reason] || 'Unentschieden');
   if (g.status === 'won') {
     const loser = g.winner === g.player_x ? g.player_o : g.player_x;
+    if (g.reason === 'timeout') return loser === me ? 'Deine Zeit ist abgelaufen' : g.winner === me ? 'Zeit abgelaufen · Du gewinnst 🎉' : `Zeit abgelaufen · ${name(g.winner)} gewinnt`;
     if (g.resigned) return loser === me ? 'Du hast aufgegeben' : `${name(loser)} hat aufgegeben`;
     return g.winner === me ? 'Schachmatt! Du hast gewonnen 🎉' : mine ? `Schachmatt · ${name(g.winner)} hat gewonnen` : `Schachmatt · ${name(g.winner)} gewinnt`;
   }
@@ -136,8 +225,14 @@ function pill(g, pc, diff, big, rp) {
   const p = mk('span', 'gm-pp cs-pp' + (g.status === 'active' && g.turn === pc ? ' on' : '') + (g.status === 'won' && g.winner && g.winner === id ? ' won' : ''));
   p.append(pieceEl(pc === 1 ? 6 : 12, 'cs-pk'), mk('span', 'gm-pn', id ? H.name(id) : 'offen'));
   const adv = pc === 1 ? diff : -diff;
+  if (big) {
+    const e = eloOf(g, pc);
+    if (e) { const el = mk('span', 'cs-pelo', String(e.now)); el.title = 'Elo'; p.append(el); }
+  }
   if (adv > 0) p.append(mk('span', 'cs-adv', '+' + adv));
-  if (big && rp) { const w = mk('div', 'cs-side'); w.append(p, capturedEl(rp.captured[pc])); return w; }
+  const clk = g.tc_base && g.status !== 'waiting' && g.status !== 'cancelled' ? clockEl(g, pc) : null;
+  if (big && rp) { const w = mk('div', 'cs-side'); w.append(p, capturedEl(rp.captured[pc])); if (clk) w.append(clk); return w; }
+  if (clk) p.append(clk);
   return p;
 }
 export function drawChessCard(slot, g, big = false) {
@@ -147,7 +242,7 @@ export function drawChessCard(slot, g, big = false) {
   const pos = fromRow(g), rp = replayOf(g.id, g.history);
   const flip = myPc === 2, diff = material(pos.b);
   const head = mk('div', 'gm-head');
-  head.append(mk('span', 'gm-t', 'Schach'), mk('span', 'gm-st' + (H.isMyTurn(g) ? ' turn' : g.status === 'won' && g.winner === me ? ' good' : ''), statusText(g)));
+  head.append(mk('span', 'gm-t', 'Schach' + (g.tc_base ? ' · ' + tcLabel(g) : '')), mk('span', 'gm-st' + (H.isMyTurn(g) ? ' turn' : g.status === 'won' && g.winner === me ? ' good' : ''), statusText(g)));
   if (big) head.querySelector('.gm-st').setAttribute('aria-live', 'polite');
   const pl = mk('div', 'gm-pl cs-pl' + (big ? ' big' : ''));
   // oben steht der Gegner, unten man selbst (wie auf dem Brett)
@@ -165,6 +260,24 @@ export function drawChessCard(slot, g, big = false) {
   else if (rp.sans.length) {
     const n = rp.sans.length;
     slot.append(mk('div', 'cs-info', `Zug ${Math.ceil(n / 2)} · ${n % 2 ? '' : '… '}${rp.sans[n - 1]}`));
+  }
+  // Elo-Änderung nach dem Ende
+  if (g.elo_dx != null && g.player_x && g.player_o) {
+    const el = mk('div', 'cs-elo-res');
+    [1, 2].forEach(pc => {
+      const e = eloOf(g, pc), id = pc === 1 ? g.player_x : g.player_o;
+      const it = mk('span', null); it.append(mk('span', null, `${H.name(id)} ${e.now} `), mk('b', 'cs-d' + (e.d > 0 ? ' up' : e.d < 0 ? ' down' : ''), signed(e.d)));
+      el.append(it);
+    });
+    el.prepend(mk('span', 'cs-elo-t', 'Elo'));
+    slot.append(el);
+  }
+  // Zeit sichtbar abgelaufen, aber noch nicht bestätigt: melden (die Datenbank prüft selbst)
+  if (g.status === 'active' && g.tc_base && clockMs(g, g.turn) === 0) {
+    const bar = mk('div', 'cs-offer cs-flag');
+    bar.append(mk('span', null, H.pieceOf(g) === g.turn ? 'Deine Zeit ist abgelaufen' : `Die Zeit von ${H.name(g.turn === 1 ? g.player_x : g.player_o)} ist abgelaufen`));
+    if (H.pieceOf(g) !== g.turn) bar.append(H.btn('gold sm', 'Zeit abgelaufen melden', () => H.act.flag(g.id)));
+    slot.append(bar);
   }
   // Remis-Angebot
   if (g.status === 'active' && g.draw_offer) {

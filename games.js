@@ -1,6 +1,6 @@
 // Spiele: Tic Tac Toe, Vier gewinnt und Schach.
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
-//   (migration-13.sql, Schach: migration-14.sql; Brett und Computer für Schach in chess-ui.js)
+//   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
 // Wird erst geladen, wenn eine Spiel-Karte erscheint oder der Tab geöffnet wird.
 import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules.js';
@@ -14,16 +14,18 @@ let C = null;                       // Hilfen aus app.js
 const G = new Map();                // Spiel-id → Zeile aus public.games
 const busy = new Set();             // Spiele, bei denen gerade ein Zug zum Server unterwegs ist
 let fetchQ = new Set(), fetchT = null;
-const T = { view: 'home', scope: 'all', kind: 'all', level: 'medium', lb: null, lbKey: '', mine: null };
+const T = { view: 'home', scope: 'all', kind: 'all', level: 'medium', lb: null, elo: null, lbKey: '', mine: null };
+const RT = new Map();               // Elo-Zahlen: Person → Zahl (aus chess_ratings), null = noch keine Partie
+let rtQ = new Set(), rtT = null, rtOff = false;
 
 export function init(ctx) {
   C = ctx;
   T.level = C.lsGet('games_level', 'medium');
   T.kind = C.lsGet('games_lb_kind', 'all');
   CS.initChess({
-    C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id),
+    C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id), get: id => G.get(id), rating,
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
-    act: { move: chessMove, draw: chessDraw, join, resign, rematch },
+    act: { move: chessMove, draw: chessDraw, join, resign, rematch, flag },
   });
 }
 
@@ -195,7 +197,7 @@ async function chessMove(id, from, to, promo) {
   const history = [...(g.history || []), uci(m)];
   const r = replay(history), o = outcome(r.pos, r.keys);
   const opt = { ...g, board: q.b, turn: q.turn, castling: castleText(q.castling), ep: q.ep >= 0 ? q.ep : null, halfmove: q.half,
-    history, last_from: from, last_move: to, moves: g.moves + 1, draw_offer: null };
+    history, last_from: from, last_move: to, moves: g.moves + 1, draw_offer: null, ...CS.clockAfterMove(g) };
   if (o.status !== 'active') { opt.status = o.status; opt.reason = o.reason; opt.winner = o.status === 'won' ? C.me.id : null; }
   G.set(id, opt); busy.add(id); redraw(id);
   if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
@@ -225,6 +227,35 @@ async function resign(id) {
   if (error) { fail(error); return reloadGame(id); }
   apply(data, true); redraw(id);
 }
+// Zeit abgelaufen melden: die Datenbank prüft mit ihrer eigenen Uhr (chess_flag, migration-15.sql)
+const flagging = new Set();
+async function flag(id, quiet) {
+  if (flagging.has(id)) return;
+  flagging.add(id);
+  const { data, error } = await C.sb.rpc('chess_flag', { p_game: id });
+  flagging.delete(id);
+  if (error) {
+    if (/noch nicht abgelaufen/i.test(error.message || '')) { if (!quiet) C.toast('Die Zeit läuft noch'); return reloadGame(id); }
+    if (quiet) return;
+    return fail(error);
+  }
+  apply(data, true); redraw(id);
+}
+// Elo-Zahl einer Person (lädt gesammelt nach und zeichnet dann neu). undefined = unbekannt
+function rating(id) {
+  if (!id || rtOff) return undefined;
+  if (RT.has(id)) return RT.get(id);
+  rtQ.add(id); clearTimeout(rtT);
+  rtT = setTimeout(async () => {
+    const ids = [...rtQ]; rtQ = new Set();
+    const { data, error } = await C.sb.from('chess_ratings').select('user_id,rating').in('user_id', ids);
+    if (error) { rtOff = true; return; }       // migration-15.sql fehlt: dann ohne Elo
+    ids.forEach(u => RT.set(u, null));
+    (data || []).forEach(r => RT.set(r.user_id, r.rating));
+    [...G.values()].filter(g => g.kind === 'chess' && (ids.includes(g.player_x) || ids.includes(g.player_o))).forEach(g => redraw(g.id));
+  }, 40);
+  return undefined;
+}
 async function rematch(id) {
   const { data, error } = await C.sb.rpc('game_rematch', { p_game: id });
   if (error) return fail(error);
@@ -243,11 +274,19 @@ async function afterCreate(gid) {
 // Neue Zeile übernehmen, wenn sie nicht älter ist als die bekannte
 function apply(row, own) {
   row = norm(row); if (!row?.id) return;
+  CS.noteServerTime(row.updated_at);
   const cur = G.get(row.id);
   if (cur && !own && busy.has(row.id)) return null;   // eigener Zug unterwegs: Antwort des Servers abwarten
   if (cur && cur.updated_at && row.updated_at && new Date(row.updated_at) < new Date(cur.updated_at)) return null;
   G.set(row.id, row);
+  if (own) eloFromRow(row);
   return { prev: cur, row };
+}
+// Partie mit Elo-Wertung: neue Zahlen merken
+function eloFromRow(g) {
+  if (g?.kind !== 'chess' || g.elo_dx == null) return;
+  if (g.player_x) RT.set(g.player_x, g.elo_x + g.elo_dx);
+  if (g.player_o) RT.set(g.player_o, g.elo_o + g.elo_do);
 }
 // Echtzeit (aus app.js: postgres_changes auf games)
 export function onGameChange(p) {
@@ -255,6 +294,7 @@ export function onGameChange(p) {
   const res = apply(row, false);
   if (!res) return;
   const cur = res.prev; row = res.row;
+  eloFromRow(row);
   redraw(row.id);
   // Hinweis, wenn man woanders ist und jetzt dran ist
   if (cur && isMyTurn(row) && !isMyTurn(cur) && (C.activeRoom() !== row.room_id || document.body.dataset.tab !== 'chats')) {
@@ -272,22 +312,56 @@ export function onGameChange(p) {
 export function openStart(roomId) {
   if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
   const r = C.rooms().get(roomId); if (!r) return;
-  C.openModal(box => {
-    box.append(mk('h3', null, 'Spiel starten'));
+  C.openModal(function fill(box) {
+    box.replaceChildren(mk('h3', null, 'Spiel starten'));
     box.append(mk('p', 'hint', r.kind === 'dm' ? 'Ihr spielt sofort gegeneinander. Wer startet, beginnt.' : 'Die erste Person, die auf „Mitspielen“ tippt, spielt gegen dich.'));
     const list = mk('div', 'gm-pick');
+    const go = async (kind, tc) => {
+      box.querySelectorAll('button').forEach(x => x.disabled = true);
+      const { data, error } = await createGame(roomId, kind, tc);
+      if (error) { box.querySelectorAll('button').forEach(x => x.disabled = false); return fail(error); }
+      C.closeModal(); await afterCreate(data);
+    };
     for (const spec of Object.values(KINDS)) {
-      const b = btn('gm-tile', null, async () => {
-        list.querySelectorAll('button').forEach(x => x.disabled = true);
-        const { data, error } = await C.sb.rpc('game_create', { p_room: roomId, p_kind: spec.kind });
-        if (error) { list.querySelectorAll('button').forEach(x => x.disabled = false); return fail(error); }
-        C.closeModal(); await afterCreate(data);
-      });
+      // Schach: erst Bedenkzeit wählen
+      const b = btn('gm-tile', null, () => spec.chess ? chessStep() : go(spec.kind));
       b.append(tileArt(spec), mk('b', null, spec.title));
       list.append(b);
     }
     box.append(list);
+    const chessStep = () => {
+      box.replaceChildren(mk('h3', null, 'Schach starten'), mk('p', 'hint', 'Wie viel Bedenkzeit hat jede Person für alle ihre Züge zusammen?'));
+      const pick = tcPicker();
+      const acts = mk('div', 'gm-acts cs-tcacts');
+      acts.append(btn('ghost', 'Zurück', () => fill(box)), btn('gold sm', 'Schach starten', () => go('chess', pick.value())));
+      box.append(pick.el, acts);
+    };
   });
+}
+// Bedenkzeit für Schach: [Sekunden, Zuschlag pro Zug, Titel, Art]. null = ohne Zeitlimit
+const TCS = [[null, 0, 'Ohne Limit', 'Zeit egal'], [180, 0, '3 Min', 'Blitz'], [180, 2, '3 + 2', 'Blitz · +2 s pro Zug'], [300, 0, '5 Min', 'Blitz'], [600, 0, '10 Min', 'Schnellschach']];
+const tcKey = t => t[0] ? t[0] + '+' + t[1] : 'none';
+function tcPicker() {
+  let cur = C.lsGet('chess_tc', 'none');
+  if (!TCS.some(t => tcKey(t) === cur)) cur = 'none';
+  const el = mk('div', 'cs-tcs'); el.setAttribute('role', 'radiogroup'); el.setAttribute('aria-label', 'Bedenkzeit');
+  TCS.forEach(t => {
+    const b = btn('cs-tcb' + (tcKey(t) === cur ? ' on' : ''), null, () => {
+      cur = tcKey(t); C.lsSet('chess_tc', cur);
+      el.querySelectorAll('.cs-tcb').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    });
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(tcKey(t) === cur));
+    b.append(mk('b', null, t[0] ? t[2] : '∞'), mk('small', null, t[0] ? t[3] : t[2]));
+    el.append(b);
+  });
+  return { el, value: () => { const t = TCS.find(x => tcKey(x) === cur); return t && t[0] ? { base: t[0], inc: t[1] } : null; } };
+}
+// Spiel anlegen; Schach mit Zeitlimit über chess_create (migration-15.sql)
+async function createGame(room, kind, tc) {
+  if (kind !== 'chess' || !tc) return C.sb.rpc('game_create', { p_room: room, p_kind: kind });
+  const r = await C.sb.rpc('chess_create', { p_room: room, p_base: tc.base, p_inc: tc.inc });
+  if (r.error && /chess_create|schema cache|function/i.test(r.error.message || '')) return { error: { message: 'Schach mit Zeitlimit ist noch nicht eingerichtet (migration-15.sql fehlt).' } };
+  return r;
 }
 // kleines Vorschaubild eines Spiels
 function tileArt(spec) {
@@ -381,6 +455,8 @@ async function loadMine() {
   const { data, error } = await C.sb.from('games').select('*').or(`player_x.eq.${me},player_o.eq.${me}`).in('status', ['waiting', 'active']).order('updated_at', { ascending: false }).limit(30);
   T.mine = error ? [] : (data || []).map(norm);
   T.mine.forEach(g => { const cur = G.get(g.id); if (!cur || new Date(g.updated_at) >= new Date(cur.updated_at)) G.set(g.id, g); });
+  // Partien mit abgelaufener Zeit gleich beenden lassen (die Datenbank prüft)
+  T.mine.filter(g => g.kind === 'chess' && g.status === 'active' && CS.clockMs(g, g.turn) === 0).forEach(g => flag(g.id, true));
   drawMine();
 }
 function drawMine() {
@@ -401,7 +477,7 @@ function drawMine() {
     row.append(u ? C.avatar(u, 'sm') : mk('div', 'avatar sm gm-q', '?'));
     const t = mk('div', 'grow');
     const where = r && r.kind === 'group' ? ' · ' + C.roomTitle(r) : '';
-    t.append(mk('b', null, spec?.title || 'Spiel'), mk('small', null, (g.status === 'waiting' ? 'wartet auf Mitspieler' : 'gegen ' + name(opp)) + where));
+    t.append(mk('b', null, (spec?.title || 'Spiel') + (g.kind === 'chess' && g.tc_base ? ' · ' + CS.tcLabel(g) : '')), mk('small', null, (g.status === 'waiting' ? 'wartet auf Mitspieler' : 'gegen ' + name(opp)) + where));
     row.append(t);
     if (isMyTurn(g)) row.append(mk('span', 'gm-badge', 'Du bist dran'));
     row.append(C.ico('chev'));
@@ -412,11 +488,17 @@ function drawMine() {
 // Bestenliste
 async function loadLb() {
   const key = T.scope;
-  T.lbKey = key; T.lb = null; drawLb();
-  const { data, error } = await C.sb.rpc('game_leaderboard', { p_room: key === 'all' ? null : key });
+  T.lbKey = key; T.lb = null; T.elo = null; drawLb();
+  const room = key === 'all' ? null : key;
+  const [{ data, error }, er] = await Promise.all([
+    C.sb.rpc('game_leaderboard', { p_room: room }),
+    C.sb.rpc('chess_leaderboard', { p_room: room }),
+  ]);
   if (T.lbKey !== key) return;
   T.lb = error ? { err: error.message } : (data || []);
-  const miss = [...new Set((Array.isArray(T.lb) ? T.lb : []).map(x => x.user_id))].filter(id => id && !C.users.has(id));
+  T.elo = er.error ? { err: er.error.message } : (er.data || []);
+  if (Array.isArray(T.elo)) T.elo.forEach(r => RT.set(r.user_id, r.rating));
+  const miss = [...new Set([...(Array.isArray(T.lb) ? T.lb : []), ...(Array.isArray(T.elo) ? T.elo : [])].map(x => x.user_id))].filter(id => id && !C.users.has(id));
   if (miss.length) await Promise.all(miss.map(C.userOf)).catch(() => {});
   drawLb();
 }
@@ -425,6 +507,7 @@ function drawLb() {
   box.replaceChildren();
   if (T.lb == null) { box.append(mk('p', 'hint', 'Lade…')); return; }
   if (T.lb.err) { box.append(mk('p', 'hint', /game_leaderboard|function/i.test(T.lb.err) ? 'Die Bestenliste ist noch nicht eingerichtet (migration-13.sql fehlt).' : 'Bestenliste konnte nicht geladen werden.')); return; }
+  if (T.kind === 'chess' && Array.isArray(T.elo)) return drawElo(box);
   const sum = new Map();
   T.lb.filter(x => T.kind === 'all' || x.kind === T.kind).forEach(x => {
     const s = sum.get(x.user_id) || { id: x.user_id, played: 0, wins: 0, losses: 0, draws: 0, points: 0 };
@@ -454,6 +537,37 @@ function drawLb() {
     tbl.append(tr);
   });
   box.append(tbl, mk('p', 'hint', 'Sieg 3 Punkte, Unentschieden 1 Punkt. Aufgeben zählt als Niederlage. Spiele gegen den Computer zählen hier nicht.'));
+  if (T.kind === 'chess' && T.elo?.err) box.append(mk('p', 'hint', 'Die Elo-Rangliste ist noch nicht eingerichtet (migration-15.sql fehlt).'));
+}
+// Schach: Rangliste nach Elo
+function drawElo(box) {
+  const rows = T.elo;
+  const me = rows.find(r => r.user_id === C.me.id);
+  const own = mk('div', 'gm-own');
+  [['Elo', me ? me.rating : 1200], ['Partien', me?.games || 0], ['Siege', me?.wins || 0], ['Bestwert', me ? me.peak : 1200]].forEach(([l, v], i) => {
+    const c = mk('div', 'gm-stat' + (i === 0 ? ' cs-elo' : '')); c.append(mk('b', null, String(v)), mk('small', null, l)); own.append(c);
+  });
+  box.append(own);
+  if (!rows.length) { box.append(mk('p', 'hint', 'Noch keine gewerteten Partien. Fordere jemanden zum Schach heraus!')); return; }
+  const tbl = mk('div', 'gm-tbl cs-elotbl'); tbl.setAttribute('role', 'table'); tbl.setAttribute('aria-label', 'Elo-Rangliste Schach');
+  const hd = mk('div', 'gm-tr gm-th'); hd.setAttribute('role', 'row');
+  [['#'], ['Name', 'grow'], ['Sp.', null, 'Partien'], ['S', null, 'Siege'], ['U', null, 'Remis'], ['N', null, 'Niederlagen'], ['Elo', 'cs-ec']].forEach(([t, cls, title]) => {
+    const c = mk('span', cls || null, t); c.setAttribute('role', 'columnheader'); if (title) c.title = title; hd.append(c);
+  });
+  tbl.append(hd);
+  let rank = 0, prev = null;
+  rows.forEach((r, i) => {
+    if (r.rating !== prev) rank = i + 1; prev = r.rating;
+    const tr = mk('div', 'gm-tr' + (r.user_id === C.me.id ? ' me' : '')); tr.setAttribute('role', 'row');
+    const nm = mk('span', 'grow gm-nm'); const u = C.users.get(r.user_id);
+    if (u) nm.append(C.avatar(u, 'sm'));
+    nm.append(mk('span', null, u?.username || '…'));
+    tr.append(mk('span', 'gm-rk', rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : String(rank)), nm, mk('span', null, String(r.games)),
+      mk('span', null, String(r.wins)), mk('span', null, String(r.draws)), mk('span', null, String(r.losses)), mk('b', 'cs-ec', String(r.rating)));
+    tbl.append(tr);
+  });
+  box.append(tbl, mk('p', 'hint', 'Elo-Zahl: Alle starten mit 1200. Wer gegen Stärkere gewinnt, bekommt mehr Punkte, wer gegen Schwächere verliert, verliert mehr. '
+    + 'In den ersten 10 Partien ändert sich die Zahl schneller. Zählt in allen Chats, nur Partien gegen echte Personen (Aufgeben und Zeitablauf zählen als Niederlage).'));
 }
 
 // Herausfordern: Person wählen → Privatchat → Spiel starten
@@ -463,15 +577,16 @@ function challenge() {
   C.openModal(box => {
     box.append(mk('h3', null, 'Herausfordern'));
     const seg = mk('div', 'gm-seg');
+    const pick = tcPicker(); pick.el.hidden = true;
     Object.values(KINDS).forEach(s => {
-      const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
+      const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; pick.el.hidden = kind !== 'chess'; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
       seg.append(b);
     });
-    box.append(seg, mk('p', 'hint', 'Wähle eine Person. Das Spiel startet in eurem Privatchat.'));
+    box.append(seg, pick.el, mk('p', 'hint', 'Wähle eine Person. Das Spiel startet in eurem Privatchat.'));
     C.userSearch(box, async u => {
       const { data: room, error } = await C.sb.rpc('start_dm', { p_username: u.username });
       if (error) return fail(error);
-      const { data: gid, error: e2 } = await C.sb.rpc('game_create', { p_room: room, p_kind: kind });
+      const { data: gid, error: e2 } = await createGame(room, kind, kind === 'chess' ? pick.value() : null);
       if (e2) return fail(e2);
       C.closeModal();
       await C.reloadRooms();

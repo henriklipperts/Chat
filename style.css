@@ -938,3 +938,42 @@ html[data-theme=dark]{--cs-l:#CBB89A;--cs-d:#8D6A4E;--cs-ink-l:#7A5638;--cs-ink-
 /* drei Spiele: Kacheln */
 @media (min-width:520px){.gm-tiles,.gm-pick{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:519px){.gm-tiles > :nth-child(3):last-child,.gm-pick > :nth-child(3):last-child{grid-column:1 / -1}}
+
+/* ---------- Schachuhr und Elo (chess-ui.js, migration-15.sql) ---------- */
+.cs-clk{flex:none;margin-left:auto;padding:2px 7px;border-radius:8px;background:var(--card);color:var(--mut);font-size:13px;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums;letter-spacing:.01em;transition:background var(--ease),color var(--ease)}
+.cs-clk.run{background:var(--ink);color:var(--card)}
+.cs-clk.low{color:var(--danger)}
+.cs-clk.run.low{background:var(--danger);color:#fff}
+.cs-clk.out{text-decoration:line-through;text-decoration-thickness:2px}
+.cs-pp .cs-clk{margin-right:-6px}
+.gm-pp.cs-pp:has(.cs-clk){max-width:49%}
+.cs-side .cs-clk{min-width:76px;padding:5px 10px;border-radius:10px;font-size:20px;text-align:center;background:var(--card2);color:var(--ink)}
+.cs-side .cs-clk.run{background:var(--ink);color:var(--card)}
+.cs-side .cs-clk.run.low{background:var(--danger);color:#fff}
+.cs-side .cs-clk.low:not(.run){color:var(--danger)}
+.cs-side .cs-capt{flex:1;justify-content:flex-start}
+.cs-pelo{font-size:12px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums}
+.cs-elo-res{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums}
+.cs-elo-t{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.cs-d{font-weight:700;color:var(--ink)}
+.cs-d.up{color:var(--ok)}
+.cs-d.down{color:var(--danger)}
+.cs-flag{background:rgba(214,47,63,.10)}
+html[data-theme=dark] .cs-flag{background:rgba(255,107,120,.14)}
+.cs-flag .gold.sm{border-radius:var(--r-s);min-height:40px;width:auto}
+/* Bedenkzeit wählen */
+.cs-tcs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cs-tcs[hidden]{display:none}
+.cs-tcb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:66px;padding:8px 6px;border-radius:var(--r-m);background:var(--card2);color:var(--ink);border:2px solid transparent;transition:border-color var(--ease),background var(--ease)}
+.cs-tcb:first-child{grid-column:1 / -1;min-height:52px}
+.cs-tcb b{font-size:19px;font-variant-numeric:tabular-nums;line-height:1.15}
+.cs-tcb small{font-size:12px;color:var(--mut);text-align:center}
+.cs-tcb:hover{border-color:rgba(var(--accent-rgb)/.45)}
+.cs-tcb.on{border-color:var(--accent);background:rgba(var(--accent-rgb)/.12)}
+.cs-tcb.on b{color:var(--accent-ink)}
+.cs-tcacts{margin-top:4px}
+@media (min-width:520px){.cs-tcs{grid-template-columns:repeat(4,1fr)}}
+/* Elo-Rangliste */
+.cs-elotbl .gm-tr > .cs-ec{width:50px}
+.gm-stat.cs-elo b{color:var(--accent-ink)}
+@media (max-width:400px){.cs-elotbl .gm-tr > span:not(.grow):not(.gm-rk){width:26px}}

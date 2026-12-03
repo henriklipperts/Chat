@@ -249,7 +249,7 @@ export function outcome(p, keys = []) {
 }
 export const REASON = {
   checkmate: 'Schachmatt', stalemate: 'Patt', material: 'Zu wenig Material', repetition: 'Dreifache Wiederholung',
-  fifty: '50-Züge-Regel', agreed: 'Remis vereinbart', resign: 'Aufgabe',
+  fifty: '50-Züge-Regel', agreed: 'Remis vereinbart', resign: 'Aufgabe', timeout: 'Zeit abgelaufen',
 };
 
 // Partie aus der Zugliste (UCI) nachspielen: Stellung, Notation, geschlagene Figuren, Wiederholungs-Schlüssel
