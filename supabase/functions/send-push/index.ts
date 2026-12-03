@@ -64,6 +64,7 @@ interface MessageRecord {
   body: string | null;
   media_type: string | null;
   media?: unknown[] | null;
+  call_id?: string | null;
 }
 
 Deno.serve(async (req) => {
@@ -113,6 +114,23 @@ Deno.serve(async (req) => {
   // Bild der Benachrichtigung: Gruppenbild, im Privatchat das Profilbild des Absenders (öffentlicher Bucket "avatars")
   const avatarPath = room?.kind === "group" ? room?.avatar_path : sender?.avatar_path;
   const icon = avatarPath ? `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/avatars/${avatarPath}` : undefined;
+  // Videoanruf (migration-16.sql): eigene Mitteilung, bleibt stehen, bis man reagiert
+  if (m.call_id) {
+    const callTitle = room?.kind === "group" ? `📹 ${who} startet einen Videoanruf in ${room.name ?? "der Gruppe"}` : `📹 ${who} ruft dich an`;
+    const callMsg = JSON.stringify({ title: callTitle, body: "Videoanruf · Tippe, um die App zu öffnen", tag: `call-${m.call_id}`, url: `#room=${m.room_id}`, icon, call: true });
+    let sentC = 0, removedC = 0;
+    await Promise.all(subs.map(async (s) => {
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, callMsg, { TTL: 60, urgency: "high" });
+        sentC++;
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410) { await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); removedC++; }
+        else console.error("push failed", code, (e as Error).message);
+      }
+    }));
+    return json(200, { sent: sentC, removed: removedC, call: true });
+  }
   const message = JSON.stringify({ title, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
   // @-Erwähnungen in Gruppen: Erwähnte bekommen „… hat dich in … erwähnt“ (gleiche Regeln wie extras.js in der App)
   const mentioned = new Set<string>();

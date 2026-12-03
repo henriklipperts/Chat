@@ -298,6 +298,47 @@ Sonderregeln, Computer) und `node tests/smoke/chess.mjs [--shots ordner]`.
 `game_leaderboard` werden um die Uhr ergänzt. Schon fertige Partien werden einmal nachgerechnet. Ohne die Migration läuft
 Schach wie vorher (ohne Uhr und Elo). Tests: `tests/sql/46-chess-clock-tests.sql` (in `run.sh`), `node tests/smoke/chess-clock.mjs [--shots ordner]`.
 
+## Videoanrufe
+
+Im Privatchat und in Gruppen: Kamera-Knopf oben im Chat. Bild (und auf Wunsch Ton) gehen **direkt von Gerät zu Gerät** (WebRTC),
+nicht über Supabase. Supabase vermittelt nur den Verbindungsaufbau (kleine Nachrichten, nur an die angesprochene Person).
+Speicher und Datenverkehr im Gratisplan werden dadurch praktisch nicht belastet.
+
+- **Klingeln:** Vollbild mit Annehmen/Ablehnen, Klingelton und Vibration (wenn das Gerät es erlaubt), 60 Sekunden lang.
+  Bei geschlossener App kommt eine Push-Mitteilung („… ruft dich an“), ein Tipp öffnet den Chat; dort steht der Anruf als Karte.
+- **Ton:** Der Anruf startet nur mit Kamera, das Mikrofon ist aus. Mit dem Mikrofon-Knopf schaltet man den Ton zu (ohne neuen
+  Verbindungsaufbau). Die anderen sehen ein durchgestrichenes Mikrofon, solange der Ton aus ist.
+- **Im Anruf:** Kamera an/aus, Mikrofon an/aus, Kamera wechseln (vorne/hinten, wenn das Gerät zwei hat), Auflegen, Verkleinern
+  (Anruf läuft weiter, die grüne Leiste über dem Chat führt zurück).
+- **Gruppen:** höchstens 4 Personen gleichzeitig (jedes Gerät schickt sein Bild an alle anderen). Wer später kommt, tritt über
+  die Leiste „Videoanruf läuft · Beitreten“ oder die Karte im Chat bei. Ist der Anruf voll, steht dort „Voll“.
+- **Im Chat:** jeder Anruf ist eine Karte: „Videoanruf läuft“, „Verpasster Videoanruf“, „Nicht angenommen“ oder die Dauer,
+  mit „Zurückrufen“.
+- **Regeln (Datenbank):** Nur Mitglieder sehen Anrufe, können anrufen, beitreten und Verbindungsdaten schicken. Gesperrte Konten
+  können nichts davon; wer gesperrt wird oder die Gruppe verlässt, fliegt beim nächsten Lebenszeichen raus. Abgestürzte Geräte
+  gelten nach 35 Sekunden ohne Lebenszeichen als aufgelegt. Unbeantwortete Anrufe enden nach spätestens 90 Sekunden.
+- **iPhone/iPad:** Die App muss offen und der Bildschirm an bleiben (die App hält ihn an, solange es geht). Wird gesperrt oder
+  die App gewechselt, stoppt iOS die Kamera. Ein echtes Klingeln wie bei FaceTime bei geschlossener App ist für Web-Apps nicht
+  möglich, nur die Push-Mitteilung.
+
+**Einrichtung:**
+
+1. `migration-16.sql` im SQL Editor ausführen (nach `migration-15.sql`, mehrfach ausführbar). Legt `calls`, `call_participants`,
+   `call_signals`, die Spalte `messages.call_id` und die Funktionen `call_start/join/decline/leave/heartbeat/signal` an.
+2. Push-Mitteilung für Anrufe: `supabase functions deploy send-push --no-verify-jwt` (neue Version). Ohne das kommt die normale
+   Mitteilung „📹 Videoanruf“.
+3. **TURN (empfohlen):** Ohne TURN scheitert etwa jeder fünfte bis zehnte Anruf in strengen Netzen (Schul-WLAN, manche
+   Mobilfunknetze). Kostenlos bei Cloudflare (1.000 GB im Monat frei):
+   - Cloudflare-Konto anlegen, im Dashboard **Realtime → TURN Server → Create** (Name z. B. „chat“). Angezeigt werden
+     eine **ID** und ein geheimer **Token** (der Token wird nur einmal gezeigt, gleich kopieren).
+   - In Supabase unter **Edge Functions → Secrets** eintragen: `TURN_KEY_ID` = die ID, `TURN_KEY_API_TOKEN` = der Token.
+   - `supabase functions deploy turn-credentials --no-verify-jwt` (die Funktion prüft die Anmeldung selbst).
+   Die App holt sich die Zugangsdaten dann selbst. Ist die Funktion nicht eingerichtet, benutzt sie nur STUN aus `config.js`
+   (`ICE_SERVERS`, `TURN_FUNCTION`). Andere TURN-Anbieter mit festen Zugangsdaten kann man direkt in `ICE_SERVERS` eintragen.
+
+Tests: `tests/sql/47-call-tests.sql` (in `run.sh`) und `node tests/smoke/calls.mjs` (echte Verbindungen zwischen zwei und drei
+Browser-Seiten mit Test-Kamera).
+
 ## Umfragen, Sprachnachrichten, Medien, Erwähnungen
 
 - **Umfragen (nur in Gruppen):** Kamera-Symbol → *Umfrage*. Frage, 2 bis 10 Antworten, auf Wunsch *Mehrere Antworten erlauben*.
