@@ -16,6 +16,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    7. `migration-7.sql` (Admin-Bereich für den Betreiber, siehe „Admin-Bereich“)
    8. `migration-8.sql` (Soundboard, siehe „Soundboard“)
    9. `migration-11.sql` (Umfragen, Sprachnachrichten mit Wellenform, Weiterleiten, siehe „Umfragen, Sprachnachrichten, Medien, Erwähnungen“)
+   10. weitere Migrationen der Reihe nach bis `migration-18.sql` (Rechtliches und Sicherheit, siehe „Rechtliches und Sicherheit“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -188,6 +189,62 @@ Opus/WebM. Am sichersten für alle Geräte sind mp3 und m4a; ogg/webm spielen ä
 - Videos: Es spielt nur das sichtbare Video, nur das nächste wird vorgeladen, beim Verlassen des Tabs oder der App wird pausiert (war schon so).
 
 Test: `node tests/smoke/chat.mjs [--shots <ordner>]`.
+
+## Rechtliches und Sicherheit
+
+**Einrichtung:** `migration-18.sql` im Supabase **SQL Editor** ausführen (kann gefahrlos mehrfach laufen, braucht migration-2 bis 17).
+Danach in `config.js` bei `BETREIBER` Name, Anschrift, E-Mail, Bundesland und die Supabase-Region eintragen (Region:
+*Project Settings → General*). Solange Platzhalter wie `[E-MAIL]` drinstehen, erscheinen sie in den Texten rot markiert, und
+Site-Admins sehen in den Einstellungen einen Hinweis.
+
+**Wichtig:** Die Texte in `legal.js` sind eine sorgfältige Vorlage, aber keine Rechtsberatung. Vor dem Livebetrieb von einer
+Fachperson oder mit einem Generator (z. B. eRecht24) prüfen lassen, besonders Mindestalter/Elternzustimmung und Haftung.
+Wer die Texte inhaltlich ändert, setzt `LEGAL_VERSION` in `legal.js` hoch: dann sehen alle beim nächsten Start den Zustimmungs-Dialog.
+
+- **Texte:** Nutzungsbedingungen, Datenschutzerklärung, Impressum, Jugendschutz und Hilfe. Erreichbar ohne Anmeldung (Links unter dem
+  Login, direkt per `#impressum`, `#datenschutz`, `#agb`, `#jugendschutz`) und unter *Einstellungen → Rechtliches und Daten*.
+- **Zustimmung:** Bei der Registrierung Pflicht: Alter (unter 13 nicht möglich, 13 bis 15 nur mit Häkchen „Eltern sind
+  einverstanden“) und Häkchen für Bedingungen und Datenschutz. Gespeichert in `legal_consents` mit Version und Zeitpunkt vom Server.
+  Bestehende Konten sehen beim nächsten Start einmal den Zustimmungs-Dialog (mit *Abmelden* und *Konto löschen* als Alternative).
+- **Melden:** Nachricht antippen → Fahne, Profil → *Person melden*, Sound-Details → *Melden* (Videos und Kommentare wie bisher).
+  Bei Nachrichten aus Privatchats wird nur der Text dieser einen Nachricht an den Admin übermittelt. Höchstens 20 Meldungen pro Stunde.
+  Im **Admin-Bereich → Meldungen**: alle Meldungen (auch Videos) mit Text, Grund und Anzahl; *Löschen* (nur genau die gemeldete
+  Nachricht bzw. den Sound), *Person* (zum Sperren), *Erledigt*. Alles steht im Protokoll.
+- **Meine Daten:** *Einstellungen → Meine Daten → Herunterladen* lädt alle eigenen Daten als JSON (DSGVO Art. 15/20).
+- **Konto löschen:** mit Eintippen des Benutzernamens. Löscht erst die eigenen Dateien über die Storage-API, dann Anmeldung, Profil
+  und alle eigenen Inhalte. Wer einziger Gruppen-Admin war, gibt die Rolle an das älteste Mitglied ab. Site-Admins können sich nicht
+  selbst löschen.
+
+**Sicherheitsprüfung (Dezember 2026) und Fixes in migration-18.sql:**
+- Kritisch: Gruppenmitglieder konnten ihre eigene Mitgliedszeile ändern und sich so zum Gruppen-Admin machen oder in fremde Chats
+  (auch Privatchats) verschieben. Jetzt ist nur „zuletzt gelesen“ änderbar. Bei eigenen Nachrichten nur Text und Bearbeitungszeit.
+- Nicht angemeldete Besucher haben keine Tabellenrechte mehr und dürfen nur noch `username_free` aufrufen.
+- Zeitstempel neuer Nachrichten setzt der Server; Spam-Bremse 60 Nachrichten pro Minute.
+- Uploads: Medien nur Bilder (JPEG/PNG/WebP/GIF) und Audio, Profilbilder nur Bilder (vorher z. B. auch HTML/SVG).
+- Content-Security-Policy als Meta-Tag in `index.html` (Skripte nur von der eigenen Seite und jsDelivr, Verbindungen nur zu Supabase).
+  Ändert sich die Supabase-Adresse nicht, muss man daran nichts tun. Das Theme-Skript liegt dafür jetzt in `theme-init.js`.
+- Geprüft und in Ordnung: RLS auf allen Tabellen, `search_path` bei allen SECURITY DEFINER-Funktionen, Privatchats für Admins
+  unlesbar, Admin nur über `site_admins` (Nutzer-ID), keine HTML-Einfügung von Nutzertexten (alles über `textContent`, Links nur
+  http/https/mailto), Edge Functions mit Prüfung (Webhook-Geheimwort bzw. Anmelde-Token), keine geheimen Schlüssel im Repo.
+
+**Backup (Gratis-Plan hat keine automatischen Sicherungen):** etwa einmal im Monat auf einem Rechner mit der Supabase CLI:
+```
+supabase login
+supabase link --project-ref rikdgmekrzedxjkjosdl
+supabase db dump -f backup-$(date +%F).sql            # Tabellen und Funktionen
+supabase db dump --data-only -f daten-$(date +%F).sql # Inhalte
+```
+Die Dateien enthalten persönliche Daten: verschlüsselt und nicht im Repo aufbewahren. Fotos, Sounds und Videos im Speicher sind
+darin nicht enthalten (Dashboard → Storage → Bucket → Dateien herunterladen).
+
+**Aufräumen alter Meldungen** (die Datenschutzerklärung sagt: höchstens 12 Monate nach Erledigung), gelegentlich im SQL Editor:
+```sql
+delete from public.reports where resolved_at < now() - interval '12 months';
+delete from public.video_reports where resolved_at < now() - interval '12 months';
+delete from public.admin_audit_log where created_at < now() - interval '12 months';
+```
+
+Tests: `tests/sql/49-legal-security-tests.sql` (in `run.sh`), `node tests/smoke/legal.mjs [--shots <ordner>]`.
 
 ## Videos
 
