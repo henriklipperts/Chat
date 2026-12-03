@@ -35,7 +35,7 @@ select test.fails($q$insert into public.messages (room_id, user_id, body, media_
   ('7b000000-0000-0000-0000-00000000000b', auth.uid(), 'x', 'image', '[{"p":"7b000000-0000-0000-0000-00000000000b/../d0000000/x.jpg"}]')$q$, 'Ungültige Fotoliste', 'Pfad mit .. abgelehnt');
 select test.fails($q$insert into public.messages (room_id, user_id, body, media_type, media) values
   ('7b000000-0000-0000-0000-00000000000b', auth.uid(), 'x', 'image', '["7b000000-0000-0000-0000-00000000000b/a.jpg"]')$q$, 'Ungültige Fotoliste', 'Eintrag ohne Objekt abgelehnt');
-select test.fails($q$update public.messages set media = '[{"p":"d0000000-0000-0000-0000-00000000000d/x.jpg"}]' where client_id = 'c0000000-0000-0000-0000-000000000001'$q$, 'Ungültige Fotoliste', 'Fotoliste nicht auf fremden Raum umbiegbar');
+select test.fails($q$update public.messages set media = '[{"p":"d0000000-0000-0000-0000-00000000000d/x.jpg"}]' where client_id = 'c0000000-0000-0000-0000-000000000001'$q$, 'permission denied', 'Fotoliste nicht änderbar (seit migration-18 nur Text änderbar)');
 
 -- Eigene Uploads löschen: nur die eigenen
 select test.ok(test.del($q$delete from storage.objects where bucket_id = 'chat-media' and name = '7b000000-0000-0000-0000-00000000000b/b.jpg'$q$) = 0, 'fremden Upload nicht löschbar');
