@@ -8,7 +8,7 @@
 --
 -- Grenzen wegen des Gratis-Plans (1 GB Speicher, begrenzter Datenverkehr):
 --   * höchstens 30 Sekunden und 15 MB pro Video (die App verkleinert vorher auf 720p)
---   * höchstens 5 Videos pro Person
+--   * beliebig viele Videos pro Person, solange alle zusammen unter 500 MB bleiben
 --   * alle Videos zusammen höchstens 500 MB (Platz für Chat-Bilder und Sounds bleibt frei)
 -- Sichtbar nur für angemeldete Nutzer. Der Bucket "videos" ist privat (signierte URLs).
 -- Gesperrte Nutzer können nichts hochladen, liken, kommentieren oder melden.
@@ -20,7 +20,6 @@ returns jsonb language sql immutable set search_path = public as $$
   select jsonb_build_object(
     'max_seconds', 30,
     'max_bytes', 15 * 1024 * 1024,
-    'max_per_user', 5,
     'max_total_bytes', 500 * 1024 * 1024,
     'max_description', 150,
     'max_comment', 500
@@ -130,10 +129,10 @@ create policy video_reports_insert on public.video_reports for insert to authent
 
 -- ---------- Prüfungen beim Schreiben ----------
 -- Neues Video: Datei muss schon im Bucket liegen (im eigenen Ordner), Größe kommt aus dem Speicher,
--- nicht vom Client. Höchstens 5 Videos pro Person und 500 MB insgesamt.
+-- nicht vom Client. Alle Videos zusammen höchstens 500 MB (pro Person keine Grenze).
 create or replace function public.videos_before_insert()
 returns trigger language plpgsql security definer set search_path = public as $$
-declare lim jsonb := public.video_limits(); sz bigint; n int; total bigint;
+declare lim jsonb := public.video_limits(); sz bigint; total bigint;
 begin
   if new.user_id is null then raise exception 'Nicht angemeldet'; end if;
   perform pg_advisory_xact_lock(hashtext('videos:' || new.user_id::text));
@@ -148,8 +147,6 @@ begin
   if not found then raise exception 'Videodatei fehlt'; end if;
   if coalesce(sz, 0) > (lim->>'max_bytes')::bigint then raise exception 'Video: höchstens 15 MB'; end if;
   new.size_bytes := coalesce(sz, 0);
-  select count(*) into n from public.videos where user_id = new.user_id;
-  if n >= (lim->>'max_per_user')::int then raise exception 'Du hast schon % Videos. Lösche eins, um ein neues hochzuladen.', n; end if;
   select coalesce(sum(size_bytes), 0) into total from public.videos;
   if total + new.size_bytes > (lim->>'max_total_bytes')::bigint then raise exception 'Der Speicher für Videos ist voll'; end if;
   new.created_at := now();
@@ -210,8 +207,8 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('videos', 'videos', false, 15728640, array['video/mp4', 'video/webm', 'video/quicktime', 'image/jpeg'])
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
--- Hochladen erlaubt? Eigener Ordner, nicht gesperrt, unter den Grenzen. Halbe Uploads zählen mit,
--- deshalb höchstens 2 × max_per_user + 2 Dateien im eigenen Ordner (Videos + Vorschaubilder + Reserve).
+-- Hochladen erlaubt? Eigener Ordner, nicht gesperrt, Gesamtspeicher noch nicht voll (bis auf eine Datei).
+-- Gegen liegengebliebene halbe Uploads: höchstens 10 Dateien im eigenen Ordner, die zu keinem Video gehören.
 create or replace function public.video_upload_allowed(p_name text)
 returns boolean language plpgsql security definer stable set search_path = public as $$
 declare lim jsonb := public.video_limits(); f text[]; uid uuid := auth.uid();
@@ -220,14 +217,25 @@ begin
   f := storage.foldername(p_name);
   if coalesce(array_length(f, 1), 0) <> 1 or f[1] <> uid::text then return false; end if;
   if p_name !~* '/[0-9a-z-]{1,64}\.(mp4|webm|mov|jpg)$' then return false; end if;
-  if (select count(*) from public.videos where user_id = uid) >= (lim->>'max_per_user')::int then return false; end if;
-  if (select count(*) from storage.objects where bucket_id = 'videos' and name like uid::text || '/%') >= 2 * (lim->>'max_per_user')::int + 2 then return false; end if;
+  if (select count(*) from storage.objects o where o.bucket_id = 'videos' and o.name like uid::text || '/%'
+        and not exists (select 1 from public.videos v where v.path = o.name or v.poster_path = o.name)) >= 10 then return false; end if;
   if (select coalesce(sum((metadata->>'size')::bigint), 0) from storage.objects where bucket_id = 'videos')
      > (lim->>'max_total_bytes')::bigint - (lim->>'max_bytes')::bigint then return false; end if;
   return true;
 end $$;
 revoke all on function public.video_upload_allowed(text) from public, anon;
 grant execute on function public.video_upload_allowed(text) to authenticated;
+
+-- Belegter und freier Speicher für Videos (zeigt die App beim Hochladen an)
+create or replace function public.video_quota()
+returns jsonb language sql security definer stable set search_path = public as $$
+  select jsonb_build_object(
+    'used_bytes', (select coalesce(sum((metadata->>'size')::bigint), 0) from storage.objects where bucket_id = 'videos'),
+    'max_bytes', (public.video_limits()->>'max_total_bytes')::bigint,
+    'max_file_bytes', (public.video_limits()->>'max_bytes')::bigint);
+$$;
+revoke all on function public.video_quota() from public, anon;
+grant execute on function public.video_quota() to authenticated;
 
 drop policy if exists videos_obj_select on storage.objects;
 create policy videos_obj_select on storage.objects for select to authenticated using (bucket_id = 'videos');
@@ -240,7 +248,7 @@ create policy videos_obj_delete on storage.objects for delete to authenticated
 
 -- ---------- Feed ----------
 -- Alle Videos mit Zählern und eigenem Like/Speichern-Status. Die App mischt selbst (ungesehene zuerst).
--- Bei 15 bis 20 Nutzern mit je höchstens 5 Videos reicht eine Abfrage ohne Seiten.
+-- Bei 15 bis 20 Nutzern und 500 MB Videospeicher reicht eine Abfrage ohne Seiten.
 create or replace function public.video_feed(p_id uuid default null)
 returns table (id uuid, user_id uuid, path text, poster_path text, description text, duration real,
                width int, height int, created_at timestamptz, like_count bigint, comment_count bigint, liked boolean, saved boolean, saved_at timestamptz)

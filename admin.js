@@ -455,7 +455,7 @@ function tabVideos(wrap) {
   rpc('admin_video_stats').then(s => {
     const lim = s.limits || {}, max = Number(lim.max_total_bytes) || 500 * 1024 ** 2, used = Number(s.video_bytes) || 0;
     stats.replaceChildren(
-      tile('Videos', num(s.videos), `höchstens ${num(lim.max_per_user || 3)} pro Person`),
+      tile('Videos', num(s.videos), 'beliebig viele pro Person'),
       tile('Speicher Videos', bytes(used), `von ${bytes(max)} (${pct(used, max)} %)`, used >= max * 0.9 ? 'warn' : ''),
       tile('Offene Meldungen', num(s.open_reports), s.open_reports ? 'bitte ansehen' : 'keine', s.open_reports ? 'warn' : ''),
       tile('Likes · Kommentare', `${num(s.likes)} · ${num(s.comments)}`),

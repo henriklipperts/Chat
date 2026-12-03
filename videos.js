@@ -9,7 +9,7 @@ let C = null;      // Kontext aus app.js
 let V = null;      // Zustand des Tabs
 let pendingId = null;   // Video aus einem geteilten Link (#video=<id>)
 
-const LIM = { sec: 30, bytes: 15 * 1024 * 1024, perUser: 5, desc: 150, comment: 500 };
+const LIM = { sec: 30, bytes: 15 * 1024 * 1024, totalMB: 500, desc: 150, comment: 500 };
 const SMALL_ENOUGH = 4 * 1024 * 1024;     // kleine MP4 werden nicht neu kodiert
 const MEDIA_CACHE = 'vid-media-v1', MEDIA_MAX = 40;
 const POSTER_CACHE = 'vid-poster-v1', POSTER_MAX = 150;
@@ -236,14 +236,13 @@ function drawGrid(k) {
   const wrap = C.mk('div', 'vg-wrap');
   if (k === 'mine') {
     const n = list.length, info = C.mk('div', 'vg-info');
-    info.append(C.mk('span', null, `${n} von ${LIM.perUser} Plätzen belegt`));
-    if (n < LIM.perUser) { const b = C.mk('button', 'ghost sm', 'Hochladen'); b.type = 'button'; b.onclick = openUpload; info.append(b); }
-    else info.append(C.mk('small', null, 'Lösche ein Video, um ein neues hochzuladen.'));
+    info.append(C.mk('span', null, n === 1 ? '1 Video' : `${n} Videos`));
+    const b = C.mk('button', 'ghost sm', 'Hochladen'); b.type = 'button'; b.onclick = openUpload; info.append(b);
     wrap.append(info);
   }
   if (!list.length) {
     wrap.append(k === 'saved' ? emptyState('Nichts gespeichert', 'Tippe im Feed auf das Lesezeichen, um ein Video hier zu sammeln.')
-                             : emptyState('Noch keine eigenen Videos', `Bis zu ${LIM.perUser} Videos mit je höchstens ${LIM.sec} Sekunden.`, true));
+                             : emptyState('Noch keine eigenen Videos', `Videos mit höchstens ${LIM.sec} Sekunden. Für alle zusammen gibt es ${LIM.totalMB} MB Speicher.`, true));
     V.body.append(wrap); return;
   }
   const grid = C.mk('div', 'vg-grid');
@@ -646,16 +645,27 @@ async function openComments(videoId) {
 }
 
 /* ---------- Hochladen ---------- */
-function openUpload() {
+// Freier Videospeicher (alle Nutzer zusammen höchstens 500 MB). null = unbekannt (dann entscheidet der Server).
+async function loadQuota() {
+  try {
+    const { data, error } = await C.sb.rpc('video_quota', {});
+    if (error || !data) return null;
+    return { used: Number(data.used_bytes) || 0, max: Number(data.max_bytes) || LIM.totalMB * 1048576 };
+  } catch { return null; }
+}
+const mb = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: n < 10 * 1048576 ? 1 : 0 });
+async function openUpload() {
   if (bannedStop()) return;
-  const mineN = [...V.all.values()].filter(v => v.user_id === C.me.id).length;
-  if (V.loaded && mineN >= LIM.perUser) {
-    C.toast(`Du hast schon ${LIM.perUser} Videos. Lösche eins unter „Meine“.`);
-    return setMode('mine');
-  }
+  const q = V.quota = await loadQuota();
+  const free = q ? Math.max(0, q.max - q.used) : null;
   C.openModal(box => {
     box.append(C.mk('h3', null, 'Video hochladen'));
-    box.append(C.mk('p', null, `Höchstens ${LIM.sec} Sekunden. Du hast noch ${Math.max(0, LIM.perUser - mineN)} von ${LIM.perUser} Plätzen frei. Alle angemeldeten Nutzer können das Video sehen.`));
+    if (free != null && free < LIM.bytes) {
+      box.append(C.mk('p', null, `Der Speicher für Videos ist voll (${mb(q.used)} von ${mb(q.max)} MB belegt). Lösche ältere Videos unter „Meine“, dann ist wieder Platz.`));
+      const m = C.mk('button', 'gold', 'Zu meinen Videos'); m.type = 'button'; m.onclick = () => { C.closeModal(); setMode('mine'); }; box.append(m);
+      return;
+    }
+    box.append(C.mk('p', null, `Höchstens ${LIM.sec} Sekunden. ${free != null ? `Noch ${mb(free)} MB von ${mb(q.max)} MB Videospeicher frei (für alle zusammen). ` : ''}Alle angemeldeten Nutzer können das Video sehen.`));
     const pick = (capture) => {
       const i = document.createElement('input'); i.type = 'file'; i.accept = 'video/*';
       if (capture) i.setAttribute('capture', 'environment');
@@ -729,6 +739,7 @@ async function prepareUpload(box, file) {
         }
       }
       if (blob.size > LIM.bytes) throw new Error(`Das Video ist größer als ${LIM.bytes / 1048576} MB. Bitte kürzer aufnehmen.`);
+      if (V.quota && blob.size > V.quota.max - V.quota.used) throw new Error('Der Speicher für Videos ist voll');
       setSt('Vorschaubild…', null);
       const poster = await grabPoster(src).catch(() => null);
       setSt('Wird hochgeladen…', null);

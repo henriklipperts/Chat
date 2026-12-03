@@ -101,9 +101,10 @@ function setup(sc) {
     rpc: {
       is_site_admin: () => !!sc.admin,
       video_feed: () => feed(),
+      video_quota: () => ({ used_bytes: sc.full ? 515e6 : 120e6, max_bytes: 524288000, max_file_bytes: 15728640 }),
       admin_stats: () => ({ users_total: 3, users_today: 0, users_7d: 1, active_24h: 2, active_7d: 3, banned: 0, messages_total: 120, messages_today: 4, messages_7d: 40, messages_text: 100, messages_image: 15, messages_audio: 5, reactions_total: 30, groups_public: 1, groups_private: 0, dms: 2, push_devices: 1,
         storage_bytes: { 'chat-media': 412e6, avatars: 3e6, sounds: 25e6, videos: 402e6 }, db_bytes: 31e6, daily: [], top_groups: [], generated_at: new Date().toISOString() }),
-      admin_video_stats: () => ({ videos: db.videos.length, video_bytes: 402e6, likes: db.video_likes.length, comments: db.video_comments.length, open_reports: 1, limits: { max_per_user: 5, max_total_bytes: 524288000 } }),
+      admin_video_stats: () => ({ videos: db.videos.length, video_bytes: 402e6, likes: db.video_likes.length, comments: db.video_comments.length, open_reports: 1, limits: { max_total_bytes: 524288000 } }),
       admin_list_videos: a => {
         const items = db.videos.map(v => ({ ...v, username: profiles.find(p => p.id === v.user_id)?.username, likes: db.video_likes.filter(l => l.video_id === v.id).length,
           comments: db.video_comments.filter(c => c.video_id === v.id).length, open_reports: v.id === db.videos[1]?.id ? 1 : 0 }))
@@ -261,7 +262,7 @@ async function swipe(page, dir = 1) {
   // Meine
   await page.click('.vf-seg button[data-k="mine"]');
   await page.waitForSelector('.vg-info');
-  ok((await page.locator('.vg-info').textContent()).includes('1 von 5'), 'Meine: 1 von 5 Plätzen');
+  ok((await page.locator('.vg-info').textContent()).includes('1 Video'), 'Meine: 1 Video');
   // Eigenes Video löschen
   await page.locator('.vg-cell').first().click();
   await page.waitForSelector('.vf-player .vf-item');
@@ -272,11 +273,12 @@ async function swipe(page, dir = 1) {
   ok(await page.evaluate(() => !window.__MOCK.db.videos.some(v => v.id.startsWith('a3'))), 'Eigenes Video gelöscht');
   const rm = await calls(page, 'remove', 'videos');
   ok(rm.length === 1 && rm[0][2].length === 2, 'Datei und Vorschaubild aus dem Speicher entfernt');
-  ok(await page.locator('.vf-player').count() === 0 && (await page.locator('.vg-info').textContent()).includes('0 von 5'), 'Meine: jetzt 0 von 5');
+  ok(await page.locator('.vf-player').count() === 0 && (await page.locator('.vg-info').textContent()).includes('0 Videos'), 'Meine: jetzt 0 Videos');
 
   // Hochladen: zu lang
   await page.click('.vf-up');
   await page.waitForSelector('.vu-pick');
+  ok((await page.locator('.box').textContent()).includes('Noch 386 MB von 500 MB'), 'Hochladen: freier Videospeicher angezeigt');
   await shot(page, 'videos-handy-hell-hochladen');
   let fc = page.waitForEvent('filechooser');
   await page.locator('.vu-pick button').first().click();
@@ -305,7 +307,7 @@ async function swipe(page, dir = 1) {
   ok(vUp && vUp.size < VID_UP.length, `Verkleinert: ${VID_UP.length} → ${vUp?.size} Bytes`);
   const row = await page.evaluate(() => window.__MOCK.db.videos.find(v => v.description === 'Mein neues Video 🎬'));
   ok(row && row.poster_path?.endsWith('.jpg') && row.duration > 2 && row.duration <= 4 && row.width === 480, 'Videozeile mit Vorschaubild, Länge und Größe angelegt');
-  ok(await page.locator('.vg-cell').count() === 1 && (await page.locator('.vg-info').textContent()).includes('1 von 5'), 'Danach unter „Meine“ sichtbar');
+  ok(await page.locator('.vg-cell').count() === 1 && (await page.locator('.vg-info').textContent()).includes('1 Video'), 'Danach unter „Meine“ sichtbar');
   await ctx.close();
 }
 
@@ -345,6 +347,16 @@ async function swipe(page, dir = 1) {
   await page.locator('.vf-item').first().locator('.vf-rb[aria-label="Kommentare"]').click();
   await page.waitForSelector('.vc-form');
   ok(await page.locator('.vc-form textarea').isDisabled(), 'Gesperrt: Kommentarfeld aus');
+  await ctx.close();
+}
+
+// ================= Speicher voll =================
+{
+  const { page, ctx } = await newPage({ full: true, tab: 'vid' }, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
+  await page.waitForSelector('.vf-item.playing', { timeout: 8000 });
+  await page.click('.vf-up'); await page.waitForSelector('.box h3');
+  ok((await page.locator('.box').textContent()).includes('Speicher für Videos ist voll') && await page.locator('.vu-pick').count() === 0, 'Speicher voll: kein Hochladen, Hinweis');
+  await shot(page, 'videos-handy-hell-speicher-voll');
   await ctx.close();
 }
 

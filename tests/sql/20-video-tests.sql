@@ -59,10 +59,9 @@ select test.fails($q$insert into public.videos (path, duration, description) val
 insert into public.videos (id, path, duration) values ('a2000000-0000-0000-0000-000000000002', 'b1000000-0000-0000-0000-000000000001/v2.mp4', 8);
 insert into public.videos (id, path, duration) values ('a3000000-0000-0000-0000-000000000003', 'b1000000-0000-0000-0000-000000000001/v3.mp4', 8);
 insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v4.mp4', 8);
-select test.ok(public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v7.mp4'), 'vera: mit 4 Videos noch Upload erlaubt');
 insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v5.mp4', 8);
-select test.fails($q$insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v6.mp4', 8)$q$, 'schon 5 Videos', 'höchstens 5 Videos pro Person');
-select test.ok(not public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v7.mp4'), 'vera: nach 5 Videos kein weiterer Upload');
+select test.ok(public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v7.mp4'), 'vera: mit 5 Videos weiter Upload erlaubt (keine Grenze pro Person)');
+select test.ok((public.video_quota()->>'used_bytes')::bigint = 48030000 and (public.video_quota()->>'max_bytes')::bigint = 524288000, 'video_quota: belegt und Grenze');
 select test.fails($q$update public.videos set description = 'neu'$q$, 'permission denied', 'Videos nicht änderbar');
 reset role;
 
@@ -141,13 +140,22 @@ select public.admin_delete_video_comment(9100);
 reset role;
 select test.ok((select count(*) from public.admin_audit_log where action in ('delete_video', 'delete_video_comment', 'resolve_video_reports')) = 3, 'admin: Protokoll');
 
--- vera: nach dem Löschen wieder Platz für ein fünftes Video
+-- vera: sechstes Video, dann löschen
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'b1000000-0000-0000-0000-000000000001', false);
 insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v6.mp4', 8);
 select test.ok(test.del($q$delete from public.videos where path like '%/v6.mp4'$q$) = 1, 'vera: eigenes Video löschen');
 select test.ok(test.del($q$delete from storage.objects where bucket_id = 'videos' and name = 'b1000000-0000-0000-0000-000000000001/v6.mp4'$q$) = 1, 'vera: eigene Datei löschen');
 reset role;
+
+-- Liegengebliebene Uploads: höchstens 10 fremde Dateien im eigenen Ordner
+insert into storage.objects (bucket_id, name, metadata)
+  select 'videos', 'b2000000-0000-0000-0000-000000000002/rest' || g || '.mp4', '{"size":1000}' from generate_series(1, 10) g;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'b2000000-0000-0000-0000-000000000002', false);
+select test.ok(not public.video_upload_allowed('b2000000-0000-0000-0000-000000000002/neu.mp4'), 'udo: zu viele halbe Uploads, kein Upload');
+reset role;
+delete from storage.objects where name like 'b2000000-0000-0000-0000-000000000002/rest%';
 
 -- Gesamtgrenze 500 MB
 insert into storage.objects (bucket_id, name, metadata) values ('videos', 'b2000000-0000-0000-0000-000000000002/riesig.mp4', '{"size":480000000}');
