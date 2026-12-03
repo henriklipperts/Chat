@@ -253,6 +253,31 @@ am Tag möglich. Ein neues Spiel der Art „n in einer Reihe“ braucht nur eine
 Tests: `tests/sql/40-game-tests.sql` (läuft mit `tests/sql/run.sh`, inkl. Schummelversuchen), `node tests/unit/game-rules.test.mjs`
 (Regeln und Computer-Gegner) und `node tests/smoke/games.mjs [--shots ordner]`.
 
+### Schach
+
+- **Im Chat:** Über ＋ → *Spiel* → *Schach*. Wer startet, spielt Weiß und beginnt (Privatchat sofort, Gruppe per *Mitspielen*).
+  Eigene Figur antippen, dann eines der markierten Zielfelder. Wer Schwarz spielt, sieht das Brett gedreht. Erreicht ein Bauer
+  die letzte Reihe, wählt man Dame, Turm, Läufer oder Springer. Die Karte zeigt den letzten Zug, *Großes Brett* öffnet die
+  Partie groß mit Zugliste (deutsche Notation) und geschlagenen Figuren. *Remis anbieten* kann der Gegner annehmen oder
+  ablehnen; mit dem nächsten Zug verfällt das Angebot. *Aufgeben* und *Revanche* (Farben getauscht) wie bei den anderen Spielen.
+- **Regeln:** alle Figurenzüge, Schach, Rochade, en passant, Umwandlung. Ende durch Schachmatt (Sieg, 3 Punkte), Patt,
+  dreifache Wiederholung, 50-Züge-Regel, zu wenig Material oder vereinbartes Remis (je 1 Punkt in der Bestenliste).
+- **Gegen den Computer** im Tab *Spiele*: Leicht (macht Fehler), Mittel (3 Züge tief), Schwer (bis 6 Züge tief, höchstens
+  etwa 2,5 Sekunden). Rechnet in einem Web Worker, damit die App nicht hängt. *Zug zurück* nimmt den eigenen und den
+  Computerzug zurück. Die Farbe wechselt jede Partie.
+
+**Einrichtung:** `migration-14.sql` im SQL Editor ausführen (nach `migration-13.sql`, mehrfach ausführbar). Sie erlaubt
+`kind = 'chess'`, ergänzt `games` um Rochaderechte, en passant, Zugliste und Remis-Angebot und legt `chess_move` und
+`chess_draw` an. `chess_move` prüft jeden Zug in der Datenbank selbst (eigener König darf nie im Schach stehen) und erkennt
+das Ende der Partie. Brett in `games.board`: 64 Felder von a8 bis h1, Figuren 1–6 Weiß (Bauer bis König), 7–12 Schwarz.
+
+Dateien: `chess-rules.js` (Regeln, Notation, Computer), `chess-ui.js` (Brett, Karte, Computer-Partie), `chess-ai-worker.js`,
+`chess-pieces.js` (Figuren „cburnett“ von Colin M.L. Burnett, Lizenz GPLv2+ / CC BY-SA 3.0, über lichess.org).
+
+Tests: `tests/sql/45-chess-tests.sql` und `tests/sql/chess-random.mjs` (40 Zufallspartien, Datenbank und chess-rules.js
+müssen genau übereinstimmen; beides in `tests/sql/run.sh`), `node tests/unit/chess-rules.test.mjs` (Perft-Zählungen,
+Sonderregeln, Computer) und `node tests/smoke/chess.mjs [--shots ordner]`.
+
 ## Umfragen, Sprachnachrichten, Medien, Erwähnungen
 
 - **Umfragen (nur in Gruppen):** Kamera-Symbol → *Umfrage*. Frage, 2 bis 10 Antworten, auf Wunsch *Mehrere Antworten erlauben*.
