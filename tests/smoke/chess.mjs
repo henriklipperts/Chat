@@ -1,0 +1,324 @@
+// Headless-Smoke-Test für Schach mit gemocktem supabase-js.  Aufruf:  node tests/smoke/chess.mjs [--shots <ordner>]
+// Prüft: Schach-Karte im Chat (gedrehtes Brett für Schwarz, Auswahl, Zielpunkte, Zug, Echtzeit-Zug des Gegners),
+// Umwandlung mit Figurenwahl, Remis-Angebot, großes Brett, Matt + Revanche, Schach im Start-Dialog,
+// gegen den Computer im Tab „Spiele“ (Zug, Antwort, Zug zurück), Bestenliste mit Schach.
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+import { readFileSync, mkdirSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { replay, castleText } from '../../chess-rules.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const shotsIdx = process.argv.indexOf('--shots'); const SHOTS = shotsIdx > 0 ? process.argv[shotsIdx + 1] : null;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const ORIGIN = 'http://localhost:8124';
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
+let fails = 0;
+const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) fails++; };
+
+const ALICE = '10000000-0000-0000-0000-000000000001', BOB = '20000000-0000-0000-0000-000000000002', CARL = '30000000-0000-0000-0000-000000000003';
+const STD = '00000000-0000-0000-0000-000000000001', D = 'd0000000-0000-0000-0000-00000000000d';
+const G4 = 'cc000000-0000-0000-0000-000000000004', G5 = 'cc000000-0000-0000-0000-000000000005', G6 = 'cc000000-0000-0000-0000-000000000006';
+// Spielzeile aus einer Zugliste (wie sie die Datenbank speichert)
+function row(id, x, o, moves, extra = {}) {
+  const r = replay(moves), p = r.pos;
+  return {
+    id, room_id: D, kind: 'chess', created_by: x, player_x: x, player_o: o, board: p.b, turn: p.turn, status: 'active', winner: null, win_line: null,
+    resigned: false, moves: moves.length, last_move: r.last?.to ?? null, last_from: r.last?.from ?? null, rematch_of: null, message_id: null,
+    castling: castleText(p.castling), ep: p.ep >= 0 ? p.ep : null, halfmove: p.half, history: moves, draw_offer: null, reason: null,
+    created_at: new Date(Date.now() - 4e6).toISOString(), updated_at: new Date(Date.now() - 3e6).toISOString(), ...extra,
+  };
+}
+const GAMES = [
+  // bob (Weiß) gegen alice (Schwarz), bob hat e4 gespielt: alice ist dran
+  row(G4, BOB, ALICE, ['e2e4'], { message_id: 31 }),
+  // alice (Weiß) kann auf b8 schlagen und umwandeln
+  row(G5, ALICE, BOB, ['a2a4', 'b7b5', 'a4b5', 'a7a6', 'b5a6', 'c8b7', 'a6a7', 'g8f6'], { message_id: 32, draw_offer: 2 }),
+  // fertig: alice hat bob mit dem Schäfermatt besiegt
+  row(G6, ALICE, BOB, ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], { message_id: 30, status: 'won', winner: ALICE, reason: 'checkmate', finished_at: new Date(Date.now() - 5e6).toISOString() }),
+];
+
+function setup(sc) {
+  const now = Date.now(), iso = ms => new Date(now - ms).toISOString();
+  const [ALICE, BOB, CARL, STD, D] = sc.ids;
+  const me = ALICE;
+  const profiles = [
+    { id: ALICE, username: 'alice', color: 20, status: null, avatar_path: null, created_at: iso(5e9), banned_at: sc.banned ? iso(1e5) : null },
+    { id: BOB, username: 'bob', color: 140, status: null, avatar_path: null, created_at: iso(3e9), banned_at: null },
+    { id: CARL, username: 'carl', color: 260, status: null, avatar_path: null, created_at: iso(3e9), banned_at: null },
+  ];
+  const rooms = [
+    { id: STD, name: 'Allgemein', kind: 'group', is_public: true, created_at: iso(9e9), avatar_path: null },
+    { id: D, name: null, kind: 'dm', is_public: false, created_at: iso(2e9), avatar_path: null },
+  ];
+  const mem = (room, user) => ({ room_id: room, user_id: user, role: 'member', last_read: iso(0), joined_at: iso(3e9) });
+  const M0 = { media_path: null, media_type: null, reply_to: null, edited_at: null, sound_id: null };
+  const games = JSON.parse(JSON.stringify(sc.games));
+  const messages = [
+    { id: 10, room_id: STD, user_id: BOB, body: 'Wer spielt Schach?', created_at: iso(6e6), ...M0, game_id: null },
+    { id: 30, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9e6), ...M0, game_id: games[2].id },
+    { id: 32, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(5e6), ...M0, game_id: games[1].id },
+    { id: 31, room_id: D, user_id: BOB, body: '🎮 Schach', created_at: iso(4e6), ...M0, game_id: games[0].id },
+  ];
+  const db = { profiles, rooms, room_members: [mem(STD, me), mem(STD, BOB), mem(STD, CARL), mem(D, me), mem(D, BOB)], messages, reactions: [], room_pins: [], games };
+  const G = id => db.games.find(g => g.id === id);
+  const touch = g => { g.updated_at = new Date().toISOString(); return JSON.parse(JSON.stringify(g)); };
+  const rules = () => import('/chess-rules.js');
+  const create = async (room, kind, x, o, rematch) => {
+    const id = crypto.randomUUID(), mid = Date.now();
+    const R = await rules();
+    const g = { id, room_id: room, kind, created_by: me, player_x: x, player_o: o, board: R.START.slice(), turn: 1, status: o ? 'active' : 'waiting', winner: null, win_line: null,
+      resigned: false, moves: 0, last_move: null, last_from: null, rematch_of: rematch || null, message_id: mid, castling: 'KQkq', ep: null, halfmove: 0, history: [], draw_offer: null, reason: null,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    db.games.push(g);
+    db.messages.push({ id: mid, room_id: room, user_id: me, body: '🎮 Schach', created_at: new Date().toISOString(), ...M0, game_id: id, reactions: [] });
+    return id;
+  };
+  window.__calls = [];
+  try { if (sc.tab) localStorage.setItem('tab', sc.tab); else localStorage.removeItem('tab'); ['games_ai_cur', 'games_ai_stats', 'games_level'].forEach(k => localStorage.removeItem(k)); } catch {}
+  window.__MOCK = {
+    me, banned: !!sc.banned, presence: { [BOB]: [{}] }, db,
+    rpc: {
+      is_site_admin: () => false,
+      start_dm: () => D,
+      game_create: ({ p_room, p_kind }) => {
+        const r = db.rooms.find(x => x.id === p_room);
+        const other = r.kind === 'dm' ? db.room_members.find(m => m.room_id === p_room && m.user_id !== me).user_id : null;
+        return create(p_room, p_kind, me, other, null);
+      },
+      game_join: ({ p_game }) => { const g = G(p_game); g.player_o = me; g.status = 'active'; return touch(g); },
+      chess_move: async ({ p_game, p_from, p_to, p_promo }) => {
+        const R = await rules(), g = G(p_game), pc = g.player_x === me ? 1 : g.player_o === me ? 2 : 0;
+        if (g.status !== 'active') throw new Error('Das Spiel ist schon vorbei');
+        if (pc !== g.turn) throw new Error('Du bist nicht am Zug');
+        const p = R.fromRow(g), m = R.findMove(p, p_from, p_to, p_promo || undefined);
+        if (m < 0) throw new Error('Dieser Zug ist nicht erlaubt');
+        g.history = [...g.history, R.uci(m)];
+        const r = R.replay(g.history), o = R.outcome(r.pos, r.keys);
+        Object.assign(g, { board: r.pos.b, turn: r.pos.turn, castling: R.castleText(r.pos.castling), ep: r.pos.ep >= 0 ? r.pos.ep : null, halfmove: r.pos.half,
+          last_from: p_from, last_move: p_to, moves: g.moves + 1, draw_offer: null, status: o.status, reason: o.reason, winner: o.status === 'won' ? me : null });
+        return touch(g);
+      },
+      chess_draw: ({ p_game, p_action }) => {
+        const g = G(p_game), pc = g.player_x === me ? 1 : 2;
+        if (p_action === 'offer') g.draw_offer = pc;
+        else if (p_action === 'accept') { g.status = 'draw'; g.reason = 'agreed'; g.draw_offer = null; }
+        else g.draw_offer = null;
+        return touch(g);
+      },
+      game_resign: ({ p_game }) => { const g = G(p_game); g.status = 'won'; g.resigned = true; g.winner = g.player_x === me ? g.player_o : g.player_x; return touch(g); },
+      game_rematch: ({ p_game }) => { const g = G(p_game); const ex = db.games.find(x => x.rematch_of === p_game); return ex ? ex.id : create(g.room_id, g.kind, g.player_o, g.player_x, p_game); },
+      game_leaderboard: () => [
+        { user_id: ALICE, kind: 'chess', played: 4, wins: 2, losses: 1, draws: 1, points: 7 },
+        { user_id: BOB, kind: 'chess', played: 4, wins: 1, losses: 2, draws: 1, points: 4 },
+        { user_id: BOB, kind: 'ttt', played: 2, wins: 2, losses: 0, draws: 0, points: 6 },
+      ],
+    },
+  };
+}
+
+async function newPage(browser, sc, vp = { width: 1180, height: 820 }, scheme = 'light', opts = {}) {
+  const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, serviceWorkers: 'block', deviceScaleFactor: SHOTS ? 2 : 1, hasTouch: !!opts.touch, isMobile: !!opts.mobile });
+  const page = await ctx.newPage();
+  const requested = [];
+  page.on('request', r => requested.push(r.url()));
+  page.on('pageerror', e => { console.log('PAGEERROR', e.message); fails++; });
+  await page.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) }));
+  await page.route(ORIGIN + '/**', r => {
+    let p = new URL(r.request().url()).pathname; if (p === '/') p = '/index.html';
+    try { r.fulfill({ contentType: TYPES[extname(p)] || 'application/octet-stream', body: readFileSync(join(ROOT, p)) }); } catch { r.fulfill({ status: 404, body: '' }); }
+  });
+  await page.addInitScript(setup, { ...sc, games: GAMES, ids: [ALICE, BOB, CARL, STD, D] });
+  await page.goto(ORIGIN + '/');
+  await page.waitForSelector('#app:not(.hidden)');
+  await page.waitForTimeout(250);
+  return { page, ctx, requested };
+}
+const shot = async (page, name) => { if (SHOTS) { await page.mouse.move(0, 0); await page.waitForTimeout(450); await page.screenshot({ path: join(SHOTS, name + '.png') }); } };
+const game = (page, id) => page.evaluate(id => window.__MOCK.db.games.find(g => g.id === id), id);
+const lastRpc = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0] === 'rpc' && c[1] === n).at(-1)?.[2] || null, name);
+const sq = n => (8 - Number(n[1])) * 8 + 'abcdefgh'.indexOf(n[0]);
+const cell = (card, name) => card.locator(`.cs-sq[aria-label^="${name},"]`);
+// Gegner zieht: Datenbank ändern und Echtzeit-Ereignis (Arrays als Postgres-Text) an games.js geben
+async function opponentMoves(page, id, mv) {
+  await page.evaluate(async ([id, mv]) => {
+    const R = await import('./chess-rules.js');
+    const g = window.__MOCK.db.games.find(x => x.id === id);
+    g.history = [...g.history, mv];
+    const r = R.replay(g.history);
+    Object.assign(g, { board: r.pos.b, turn: r.pos.turn, castling: R.castleText(r.pos.castling), ep: r.pos.ep >= 0 ? r.pos.ep : null, halfmove: r.pos.half,
+      last_from: r.last.from, last_move: r.last.to, moves: g.moves + 1, updated_at: new Date().toISOString() });
+    const m = await import('./games.js');
+    m.onGameChange({ new: { ...JSON.parse(JSON.stringify(g)), board: '{' + g.board.join(',') + '}', history: '{' + g.history.join(',') + '}' } });
+  }, [id, mv]);
+}
+
+const browser = await chromium.launch();
+
+// 1) Privatchat: Karte, gedrehtes Brett, Zug, Echtzeit, Umwandlung, Remis, großes Brett, Revanche
+{
+  const { page, ctx, requested } = await newPage(browser, {});
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c4 = page.locator(`.gm-card[data-game="${G4}"]`);
+  await c4.locator('.cs-board').waitFor();
+  ok(requested.some(u => u.endsWith('/chess-ui.js')) && requested.some(u => u.endsWith('/chess-pieces.js')), 'Schach-Module laden mit der Karte');
+  ok((await c4.locator('.gm-st').innerText()).includes('Du bist dran'), 'Karte: „Du bist dran“');
+  ok(await c4.locator('.cs-sq').first().getAttribute('aria-label') === 'h1, weißer Turm', 'Schwarz sieht das Brett gedreht (h1 oben links)');
+  ok(await c4.locator('.cs-sq.last').count() === 2, 'letzter Zug markiert (e2, e4)');
+  ok(await c4.locator('.cs-board .cs-pc').count() === 32, '32 Figuren');
+  ok((await c4.locator('.cs-info').innerText()).includes('e4'), 'letzter Zug in Notation');
+  await cell(c4, 'e7').click();
+  ok(await c4.locator('.cs-sq.sel').count() === 1 && await c4.locator('.cs-sq.tgt').count() === 2, 'Bauer e7 gewählt: zwei Zielfelder');
+  await cell(c4, 'g8').click();
+  ok(await c4.locator('.cs-sq.tgt').count() === 2 && (await c4.locator('.cs-sq.sel').getAttribute('aria-label')).startsWith('g8'), 'andere Figur antippen wechselt die Auswahl');
+  await cell(c4, 'g8').click();
+  ok(await c4.locator('.cs-sq.sel').count() === 0, 'nochmal antippen hebt die Auswahl auf');
+  await cell(c4, 'e7').click(); await cell(c4, 'e5').click();
+  await page.waitForTimeout(200);
+  const call = await lastRpc(page, 'chess_move');
+  ok(call && call.p_from === sq('e7') && call.p_to === sq('e5'), 'Zug e7–e5 an chess_move gesendet');
+  ok((await game(page, G4)).turn === 1 && (await c4.locator('.gm-st').innerText()).includes('bob ist dran'), 'nach dem Zug: bob ist dran');
+  ok(await c4.locator('.cs-board.live').count() === 0, 'Brett gesperrt, wenn man nicht dran ist');
+  await opponentMoves(page, G4, 'd1h5');
+  await page.waitForTimeout(150);
+  ok((await c4.locator('.gm-st').innerText()).includes('Du bist dran'), 'Echtzeit: Zug des Gegners kommt an');
+  ok(await c4.locator('.cs-sq.last').count() === 2 && (await c4.locator('.cs-info').innerText()).includes('Dh5'), 'Echtzeit: Zugliste aus Text-Array gelesen');
+  await shot(page, 'ipad-quer-hell-karte');
+
+  // Remis-Angebot von bob in G5
+  const c5 = page.locator(`.gm-card[data-game="${G5}"]`);
+  ok((await c5.locator('.cs-offer').innerText()).includes('bob bietet Remis an'), 'Remis-Angebot des Gegners sichtbar');
+  // Umwandlung: a7 schlägt den Springer auf b8 (a8 ist vom Turm blockiert)
+  await cell(c5, 'a7').click();
+  ok(await c5.locator('.cs-sq.tgt.cap').count() === 1, 'Bauer a7: nur Schlagen auf b8 möglich');
+  await cell(c5, 'b8').click();
+  ok(await c5.locator('.cs-promo').count() === 1, 'Umwandlung: Auswahl erscheint');
+  await shot(page, 'ipad-quer-hell-umwandlung');
+  await c5.locator('.cs-promo').getByRole('button', { name: 'Springer' }).click();
+  await page.waitForTimeout(200);
+  const pcall = await lastRpc(page, 'chess_move');
+  ok(pcall && pcall.p_from === sq('a7') && pcall.p_to === sq('b8') && pcall.p_promo === 'n', 'Umwandlung in Springer gesendet');
+  ok((await game(page, G5)).board[sq('b8')] === 2 && (await game(page, G5)).draw_offer === null, 'Springer steht auf b8, Remis-Angebot verfallen');
+  ok(await c5.locator('.cs-offer').count() === 0, 'Angebot verschwindet nach dem Zug');
+  // eigenes Angebot, dann vom Gegner angenommen → Test über Annehmen in neuer Lage
+  await page.evaluate(async id => { const g = window.__MOCK.db.games.find(x => x.id === id); g.draw_offer = 2; g.updated_at = new Date().toISOString(); (await import('./games.js')).onGameChange({ new: JSON.parse(JSON.stringify(g)) }); }, G5);
+  await c5.getByRole('button', { name: 'Annehmen' }).click(); await page.waitForTimeout(150);
+  ok((await c5.locator('.gm-st').innerText()).includes('Remis vereinbart'), 'Remis angenommen');
+  ok(await c5.getByRole('button', { name: 'Revanche' }).count() === 1, 'nach Remis: Revanche');
+
+  // Matt + großes Brett
+  const c6 = page.locator(`.gm-card[data-game="${G6}"]`);
+  ok((await c6.locator('.gm-st').innerText()).includes('Schachmatt! Du hast gewonnen'), 'Schachmatt angezeigt');
+  ok(await c6.locator('.cs-sq.chk').count() === 1, 'matter König rot markiert');
+  await c6.getByRole('button', { name: 'Großes Brett' }).click();
+  await page.waitForSelector('#box .gm-card.cs.big .cs-board');
+  ok((await page.locator('#box .cs-moves').innerText()).includes('Dxf7#'), 'großes Brett mit Zugliste (deutsche Notation)');
+  ok(await page.locator('#box .cs-capt .cs-pc').count() === 1, 'geschlagene Figuren');
+  await shot(page, 'ipad-quer-hell-gross');
+  await page.locator('#box').getByRole('button', { name: 'Revanche' }).click(); await page.waitForTimeout(400);
+  const re = await page.evaluate(id => window.__MOCK.db.games.find(g => g.rematch_of === id), G6);
+  ok(re && re.kind === 'chess' && re.player_x === BOB && await page.locator(`.gm-card[data-game="${re.id}"]`).count() === 1, 'Revanche: neues Schachspiel, bob hat Weiß');
+  ok(await page.locator('#modal').isHidden(), 'Fenster nach Revanche zu');
+  await ctx.close();
+}
+
+// 2) Start-Dialog und Gruppe
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.locator('.ri').filter({ hasText: 'Allgemein' }).click();
+  await page.click('#btn-attach'); await page.locator('.amenu button', { hasText: 'Spiel' }).click();
+  await page.waitForSelector('#box .gm-tile');
+  ok(await page.locator('#box .gm-tile', { hasText: 'Schach' }).count() === 1, 'Start-Dialog: Schach');
+  await shot(page, 'ipad-quer-hell-start');
+  await page.locator('#box .gm-tile', { hasText: 'Schach' }).click(); await page.waitForTimeout(400);
+  const ng = await page.evaluate(() => window.__MOCK.db.games.at(-1));
+  ok(ng.kind === 'chess' && ng.status === 'waiting', 'Schach in der Gruppe angelegt (wartet)');
+  const card = page.locator(`.gm-card[data-game="${ng.id}"]`);
+  ok((await card.innerText()).includes('Warte auf Mitspieler') && (await card.innerText()).includes('Zurückziehen'), 'eigene Karte: wartet, Zurückziehen');
+  await ctx.close();
+}
+
+// 3) Tab „Spiele“: gegen den Computer, Bestenliste
+{
+  const { page, ctx, requested } = await newPage(browser, {});
+  await page.click('#tab-games');
+  await page.waitForSelector('#games .gm-tile');
+  ok(await page.locator('#games .gm-tile', { hasText: 'Schach' }).count() === 1, 'Spiele-Tab: Schach-Kachel');
+  await page.waitForSelector('#games .gm-tr:not(.gm-th)');
+  await page.locator('#games .chip', { hasText: 'Schach' }).click();
+  ok((await page.locator('#games .gm-tr:not(.gm-th)').first().innerText()).includes('alice') && (await page.locator('#games .gm-tbl').innerText()).includes('7'), 'Bestenliste: Schach-Filter');
+  await page.locator('#games .chip', { hasText: 'Leicht' }).click();
+  await page.locator('#games .gm-tile', { hasText: 'Schach' }).click();
+  await page.waitForSelector('#games .cs-board');
+  const W = page.locator('#games');
+  ok((await W.locator('.gm-big-st').innerText()).includes('Du bist dran') && (await W.locator('.gm-aitop').innerText()).includes('Weiß'), 'Computer-Schach: ich spiele Weiß und beginne');
+  await cell(W, 'e2').click(); await cell(W, 'e4').click();
+  await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 2, null, { timeout: 8000 });
+  ok(requested.some(u => u.endsWith('/chess-ai-worker.js')), 'Computer hat geantwortet (im Web Worker)');
+  ok((await W.locator('.gm-big-st').innerText()).includes('Du bist dran'), 'wieder dran');
+  await W.getByRole('button', { name: 'Zug zurück' }).click();
+  ok(await W.locator('.cs-moves .cs-mv').count() === 0 && await W.locator(`.cs-sq[aria-label="e2, weißer Bauer"]`).count() === 1, 'Zug zurück');
+  await cell(W, 'd2').click(); await cell(W, 'd4').click();
+  await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 2, null, { timeout: 8000 });
+  await shot(page, 'ipad-quer-hell-computer');
+  await W.locator('.gm-aitop .icon').click();
+  ok((await W.locator('.gm-resume').innerText()).includes('Weiterspielen: Schach'), 'angefangene Partie weiterspielen');
+  await W.locator('.gm-resume').click();
+  await page.waitForSelector('#games .cs-board');
+  ok(await W.locator('.cs-moves .cs-mv').count() === 2, 'Partie wiederhergestellt');
+  // Aufgeben → zweite Partie: Computer hat Weiß und beginnt
+  await W.getByRole('button', { name: 'Aufgeben' }).click(); await W.getByRole('button', { name: 'Wirklich aufgeben?' }).click();
+  ok((await W.locator('.gm-big-st').innerText()).includes('Aufgegeben'), 'gegen Computer aufgegeben');
+  const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('games_ai_stats')));
+  ok(stats?.['chess:easy']?.l === 1, 'Niederlage lokal gezählt');
+  await W.getByRole('button', { name: 'Nochmal' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 1, null, { timeout: 8000 });
+  ok((await W.locator('.gm-aitop').innerText()).includes('Schwarz') && await W.locator('.cs-sq').first().getAttribute('aria-label') === 'h1, weißer Turm', 'zweite Partie: ich spiele Schwarz, Brett gedreht, Computer hat begonnen');
+  await ctx.close();
+}
+
+// 4) Gesperrt: keine Züge, kein Remis
+{
+  const { page, ctx } = await newPage(browser, { banned: true });
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c4 = page.locator(`.gm-card[data-game="${G4}"]`);
+  await c4.locator('.cs-board').waitFor();
+  ok(await c4.locator('.cs-board.live').count() === 0 && await c4.getByRole('button', { name: 'Remis anbieten' }).count() === 0, 'gesperrt: Brett zu, kein Remis-Angebot');
+  await ctx.close();
+}
+
+// 5) Screenshots: Handy und iPad, hell und dunkel
+if (SHOTS) {
+  const sizes = [['handy', { width: 390, height: 844 }], ['ipad-hoch', { width: 820, height: 1180 }], ['ipad-quer', { width: 1180, height: 820 }]];
+  for (const [nm, vp] of sizes) for (const scheme of ['light', 'dark']) {
+    const s = scheme === 'light' ? 'hell' : 'dunkel';
+    const { page, ctx } = await newPage(browser, {}, vp, scheme, { touch: true, mobile: nm === 'handy' });
+    await page.locator('.ri').filter({ hasText: 'bob' }).click();
+    const c4 = page.locator(`.gm-card[data-game="${G4}"]`);
+    await c4.locator('.cs-board').waitFor();
+    await cell(c4, 'g8').click();
+    await c4.scrollIntoViewIfNeeded();
+    await shot(page, `${nm}-${s}-chat-schach`);
+    await c4.getByRole('button', { name: 'Großes Brett' }).click();
+    await page.waitForSelector('#box .cs-board');
+    await shot(page, `${nm}-${s}-grosses-brett`);
+    await page.keyboard.press('Escape');
+    if (nm === 'handy') { await page.click('#btn-back'); await page.waitForTimeout(300); }
+    await page.click('#tab-games'); await page.waitForSelector('#games .gm-tile');
+    await shot(page, `${nm}-${s}-spiele`);
+    await page.locator('#games .gm-tile', { hasText: 'Schach' }).click();
+    const W = page.locator('#games');
+    for (const [f, t] of [['e2', 'e4'], ['g1', 'f3'], ['f1', 'c4']]) {
+      await cell(W, f).click(); await cell(W, t).click();
+      await page.waitForFunction(() => document.querySelector('#games .gm-big-st')?.textContent.includes('Du bist dran'), null, { timeout: 8000 });
+    }
+    await cell(W, 'd2').click();
+    await shot(page, `${nm}-${s}-computer`);
+    await ctx.close();
+  }
+}
+
+await browser.close();
+console.log(fails ? `\n${fails} FEHLER` : '\nALLE SCHACH-PRÜFUNGEN BESTANDEN');
+process.exit(fails ? 1 : 0);

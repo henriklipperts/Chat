@@ -1,8 +1,14 @@
-// Spiele: Tic Tac Toe und Vier gewinnt.
-// - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank (migration-13.sql)
+// Spiele: Tic Tac Toe, Vier gewinnt und Schach.
+// - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
+//   (migration-13.sql, Schach: migration-14.sql; Brett und Computer für Schach in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
 // Wird erst geladen, wenn eine Spiel-Karte erscheint oder der Tab geöffnet wird.
 import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules.js';
+import * as CS from './chess-ui.js';
+import { fromRow, findMove, clonePos, make, uci, replay, outcome, castleText } from './chess-rules.js';
+
+// alle Spielarten (Schach hat eigene Regeln in chess-rules.js)
+const KINDS = { ...SPECS, chess: { kind: 'chess', title: 'Schach', chess: true } };
 
 let C = null;                       // Hilfen aus app.js
 const G = new Map();                // Spiel-id → Zeile aus public.games
@@ -14,6 +20,11 @@ export function init(ctx) {
   C = ctx;
   T.level = C.lsGet('games_level', 'medium');
   T.kind = C.lsGet('games_lb_kind', 'all');
+  CS.initChess({
+    C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id),
+    rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
+    act: { move: chessMove, draw: chessDraw, join, resign, rematch },
+  });
 }
 
 /* ---------- Hilfen ---------- */
@@ -30,7 +41,13 @@ function arr(v) {
   if (typeof v === 'string') return v.replace(/[{}]/g, '').split(',').filter(x => x !== '').map(Number);
   return v;
 }
-function norm(row) { return row ? { ...row, board: arr(row.board) || [], win_line: arr(row.win_line) } : row; }
+// Text-Arrays (Schach-Zugliste) ebenso
+function txt(v) {
+  if (Array.isArray(v) || v == null) return v;
+  if (typeof v === 'string') return v.replace(/[{}"]/g, '').split(',').filter(x => x !== '');
+  return v;
+}
+function norm(row) { return row ? { ...row, board: arr(row.board) || [], win_line: arr(row.win_line), history: txt(row.history) } : row; }
 const pieceOf = (g, id = C.me.id) => id && id === g.player_x ? 1 : id && id === g.player_o ? 2 : 0;
 const isMyTurn = g => g.status === 'active' && pieceOf(g) === g.turn;
 function fail(error) {
@@ -122,6 +139,7 @@ function playerPill(spec, g, pc) {
   return p;
 }
 function drawCard(slot, g) {
+  if (g.kind === 'chess') { ensureUsers(g, () => drawCard(slot, G.get(g.id) || g)); return CS.drawChessCard(slot, g, slot.classList.contains('big')); }
   const spec = SPECS[g.kind]; if (!spec) { slot.replaceChildren(mk('div', 'gm-load', 'Unbekanntes Spiel')); return; }
   ensureUsers(g, () => drawCard(slot, G.get(g.id) || g));
   const mine = pieceOf(g) > 0, my = isMyTurn(g) && !busy.has(g.id) && !C.isBanned();
@@ -145,7 +163,7 @@ function drawCard(slot, g) {
   }
   if ((g.status === 'won' || g.status === 'draw') && mine && !C.isBanned()) {
     const rm = [...G.values()].find(x => x.rematch_of === g.id);
-    acts.append(btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => rm ? C.jumpToGame(rm) : rematch(g.id)));
+    acts.append(btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => rm ? C.jumpToGame(rm.id) : rematch(g.id)));
   }
   slot.replaceChildren(head, pl, bd);
   if (acts.childNodes.length) slot.append(acts);
@@ -167,6 +185,31 @@ async function move(id, mv) {
   if (error) { G.set(id, g); fail(error); reloadGame(id); }
   else apply(data, true);
   redraw(id);
+}
+// Schachzug: sofort zeigen, Server prüft (chess_move) und bestätigt oder lehnt ab
+async function chessMove(id, from, to, promo) {
+  const g = G.get(id); if (!g || busy.has(id) || !isMyTurn(g)) return;
+  const pos = fromRow(g), m = findMove(pos, from, to, promo || undefined);
+  if (m < 0) return;
+  const q = clonePos(pos); make(q, m);
+  const history = [...(g.history || []), uci(m)];
+  const r = replay(history), o = outcome(r.pos, r.keys);
+  const opt = { ...g, board: q.b, turn: q.turn, castling: castleText(q.castling), ep: q.ep >= 0 ? q.ep : null, halfmove: q.half,
+    history, last_from: from, last_move: to, moves: g.moves + 1, draw_offer: null };
+  if (o.status !== 'active') { opt.status = o.status; opt.reason = o.reason; opt.winner = o.status === 'won' ? C.me.id : null; }
+  G.set(id, opt); busy.add(id); redraw(id);
+  if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
+  const { data, error } = await C.sb.rpc('chess_move', { p_game: id, p_from: from, p_to: to, p_promo: promo || null });
+  busy.delete(id);
+  if (error) { G.set(id, g); fail(error); reloadGame(id); }
+  else apply(data, true);
+  redraw(id);
+}
+async function chessDraw(id, action) {
+  const { data, error } = await C.sb.rpc('chess_draw', { p_game: id, p_action: action });
+  if (error) { fail(error); return reloadGame(id); }
+  apply(data, true); redraw(id);
+  if (action === 'offer') C.toast('Remis angeboten');
 }
 async function reloadGame(id) {
   const { data } = await C.sb.from('games').select('*').eq('id', id).maybeSingle();
@@ -216,7 +259,12 @@ export function onGameChange(p) {
   // Hinweis, wenn man woanders ist und jetzt dran ist
   if (cur && isMyTurn(row) && !isMyTurn(cur) && (C.activeRoom() !== row.room_id || document.body.dataset.tab !== 'chats')) {
     const opp = pieceOf(row) === 1 ? row.player_o : row.player_x;
-    C.toast(`Du bist dran: ${SPECS[row.kind]?.title || 'Spiel'} gegen ${name(opp)}`);
+    C.toast(`Du bist dran: ${KINDS[row.kind]?.title || 'Spiel'} gegen ${name(opp)}`);
+  }
+  // Remis-Angebot des Gegners
+  if (cur && row.kind === 'chess' && row.status === 'active' && row.draw_offer && row.draw_offer !== cur.draw_offer && pieceOf(row) && row.draw_offer !== pieceOf(row)
+      && (C.activeRoom() !== row.room_id || document.body.dataset.tab !== 'chats')) {
+    C.toast(`${name(row.draw_offer === 1 ? row.player_x : row.player_o)} bietet dir im Schach Remis an`);
   }
 }
 
@@ -228,7 +276,7 @@ export function openStart(roomId) {
     box.append(mk('h3', null, 'Spiel starten'));
     box.append(mk('p', 'hint', r.kind === 'dm' ? 'Ihr spielt sofort gegeneinander. Wer startet, beginnt.' : 'Die erste Person, die auf „Mitspielen“ tippt, spielt gegen dich.'));
     const list = mk('div', 'gm-pick');
-    for (const spec of Object.values(SPECS)) {
+    for (const spec of Object.values(KINDS)) {
       const b = btn('gm-tile', null, async () => {
         list.querySelectorAll('button').forEach(x => x.disabled = true);
         const { data, error } = await C.sb.rpc('game_create', { p_room: roomId, p_kind: spec.kind });
@@ -243,6 +291,7 @@ export function openStart(roomId) {
 }
 // kleines Vorschaubild eines Spiels
 function tileArt(spec) {
+  if (spec.chess) return CS.miniBoard();
   const b = emptyBoard(spec);
   if (spec.gravity) [38, 37, 31, 39, 30, 24].forEach((i, k) => b[i] = k % 2 ? 2 : 1); else { b[0] = 1; b[4] = 2; b[8] = 1; b[2] = 2; }
   const el = boardEl(spec, b, {}); el.classList.add('mini'); el.setAttribute('aria-hidden', 'true');
@@ -280,7 +329,7 @@ function drawHome() {
   const tiles = mk('div', 'gm-tiles');
   const drawTiles = () => {
     tiles.replaceChildren();
-    for (const spec of Object.values(SPECS)) {
+    for (const spec of Object.values(KINDS)) {
       const st = aiStats(spec.kind, T.level);
       const b = btn('gm-tile', null, () => startAi(spec.kind, T.level));
       b.append(tileArt(spec), mk('b', null, spec.title), mk('small', null, st.w + st.l + st.d ? `${st.w} S · ${st.l} N · ${st.d} U` : 'Noch nicht gespielt'));
@@ -290,7 +339,7 @@ function drawHome() {
   drawTiles();
   const cur = loadAi();
   if (cur && cur.status === 'active') {
-    const res = btn('ghost gm-resume', `Weiterspielen: ${SPECS[cur.kind].title} (${levelName(cur.level)})`, () => { T.view = 'ai'; drawAi(); });
+    const res = btn('ghost gm-resume', `Weiterspielen: ${KINDS[cur.kind].title} (${levelName(cur.level)})`, () => { T.view = 'ai'; drawAi(); });
     ai.append(res);
   }
   ai.append(lv, tiles, mk('p', 'hint', 'Ergebnisse gegen den Computer werden nur auf diesem Gerät gezählt.'));
@@ -314,7 +363,7 @@ function drawHome() {
   sel.value = T.scope;
   sel.onchange = () => { T.scope = sel.value; loadLb(); };
   const kinds = mk('div', 'gm-seg');
-  [['all', 'Alle'], ...Object.values(SPECS).map(s => [s.kind, s.title])].forEach(([k, t]) => {
+  [['all', 'Alle'], ...Object.values(KINDS).map(s => [s.kind, s.title])].forEach(([k, t]) => {
     const b = btn('chip' + (T.kind === k ? ' on' : ''), t, () => { T.kind = k; C.lsSet('games_lb_kind', k); kinds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); drawLb(); });
     kinds.append(b);
   });
@@ -345,7 +394,7 @@ function drawMine() {
   if (!list.length) return;
   box.append(mk('div', 'sect', 'Laufende Spiele'));
   list.forEach(g => {
-    const spec = SPECS[g.kind], opp = pieceOf(g) === 1 ? g.player_o : g.player_x, r = C.rooms().get(g.room_id);
+    const spec = KINDS[g.kind], opp = pieceOf(g) === 1 ? g.player_o : g.player_x, r = C.rooms().get(g.room_id);
     ensureUsers(g, drawMine);
     const row = btn('gm-row', null, () => C.jumpToGame(g.id, g.room_id));
     const u = opp ? C.users.get(opp) : null;
@@ -414,7 +463,7 @@ function challenge() {
   C.openModal(box => {
     box.append(mk('h3', null, 'Herausfordern'));
     const seg = mk('div', 'gm-seg');
-    Object.values(SPECS).forEach(s => {
+    Object.values(KINDS).forEach(s => {
       const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
       seg.append(b);
     });
@@ -434,7 +483,7 @@ function challenge() {
 
 /* ---------- Gegen den Computer (nur auf diesem Gerät) ---------- */
 const AI_KEY = 'games_ai_cur', ST_KEY = 'games_ai_stats';
-function loadAi() { try { const x = JSON.parse(C.lsGet(AI_KEY, 'null')); return x && SPECS[x.kind] && Array.isArray(x.board) ? x : null; } catch { return null; } }
+function loadAi() { try { const x = JSON.parse(C.lsGet(AI_KEY, 'null')); return x && (CS.validAi(x) || (SPECS[x.kind] && Array.isArray(x.board))) ? x : null; } catch { return null; } }
 function saveAi(x) { C.lsSet(AI_KEY, JSON.stringify(x)); }
 function allStats() { try { return JSON.parse(C.lsGet(ST_KEY, '{}')) || {}; } catch { return {}; } }
 function aiStats(kind, level) { const s = allStats()[kind + ':' + level]; return { w: s?.w || 0, l: s?.l || 0, d: s?.d || 0 }; }
@@ -443,6 +492,7 @@ function addStat(kind, level, k) { const a = allStats(), key = kind + ':' + leve
 // Du spielst immer Rot/X (1), der Computer Gelb/O (2). Wer beginnt, wechselt jede Partie.
 function startAi(kind, level) {
   const prev = loadAi();
+  if (kind === 'chess') { saveAi(CS.newAi(level, prev)); T.view = 'ai'; drawAi(); return; }
   const humanFirst = prev && prev.kind === kind ? !prev.humanFirst : true;
   saveAi({ kind, level, board: emptyBoard(SPECS[kind]), turn: humanFirst ? 1 : 2, humanFirst, status: 'active', line: null, last: null });
   T.view = 'ai';
@@ -482,6 +532,15 @@ function finishAi(g, r) {
 function drawAi(drop) {
   const g = loadAi(); if (!g) { T.view = 'home'; return drawHome(); }
   const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
+  if (g.kind === 'chess') {
+    const wrap = mk('div', 'gm-wrap gm-ai cs-ai'); sc.append(wrap);
+    return CS.drawAi(wrap, g, {
+      load: loadAi, save: saveAi, addStat, stats: aiStats,
+      back: () => { T.view = 'home'; drawHome(); },
+      restart: lv => { T.level = lv; C.lsSet('games_level', lv); startAi('chess', lv); },
+      redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'chess') drawAi(); },
+    });
+  }
   const spec = SPECS[g.kind], wrap = mk('div', 'gm-wrap gm-ai'); sc.append(wrap);
   const top = mk('div', 'gm-aitop');
   const back = btn('icon acc', null, () => { T.view = 'home'; drawHome(); }); back.append(C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
