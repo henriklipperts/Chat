@@ -134,7 +134,7 @@ html[data-theme=dark] .tabs button.on{background:var(--line2)}
 .empty{margin:auto;text-align:center;color:var(--mut);padding:30px}
 .empty .logo{font:800 34px/1.1 var(--display);letter-spacing:-.02em;color:var(--accent-ink);margin-bottom:8px}
 #chat{display:flex;flex-direction:column;height:100%;min-height:0}
-.chat-head{display:flex;align-items:center;gap:10px;min-height:60px;padding:8px 8px 8px 14px;padding-top:calc(8px + var(--safe-t));background:var(--card);background:rgba(var(--card-rgb)/.88);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid var(--line);position:relative;z-index:2}
+.chat-head{display:flex;align-items:center;gap:10px;min-height:60px;padding:8px 8px 8px 14px;padding-top:calc(8px + var(--safe-t));background:var(--card);background:rgba(var(--card-rgb)/.88);border-bottom:1px solid var(--line);position:relative;z-index:2}
 .chat-head .avatar{width:40px;height:40px;font-size:17px}
 .ch-title{font-size:17px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch-sub{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -555,7 +555,7 @@ body.banned .acts,body.banned #btn-new{display:none!important}
 }
 
 /* ---------- 9. Tab-Leiste (Chats / Soundboard) ---------- */
-#tabbar{flex:none;display:flex;justify-content:center;gap:4px;padding:4px calc(8px + var(--safe-r)) calc(4px + var(--safe-b)) calc(8px + var(--safe-l));background:var(--card);background:rgba(var(--card-rgb)/.92);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-top:1px solid var(--line);position:relative;z-index:3}
+#tabbar{flex:none;display:flex;justify-content:center;gap:4px;padding:4px calc(8px + var(--safe-r)) calc(4px + var(--safe-b)) calc(8px + var(--safe-l));background:var(--card);background:rgba(var(--card-rgb)/.92);border-top:1px solid var(--line);position:relative;z-index:3}
 #tabbar button{flex:1;max-width:220px;min-height:50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:var(--r-s);color:var(--mut);font-size:11.5px;font-weight:600;letter-spacing:.01em;position:relative;transition:color var(--ease),background var(--ease)}
 #tabbar button .ico{width:24px;height:24px}
 #tabbar button:hover{background:var(--card2)}

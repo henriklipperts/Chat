@@ -181,28 +181,36 @@ function setClock(el, g, pc) {
   el.setAttribute('aria-label', `${pc === 1 ? 'Weiß' : 'Schwarz'}: noch ${fmtClock(ms).replace(',', ' Komma ')}`);
   return ms;
 }
-// Eine Uhr für alle Karten: tickt nur, solange irgendwo eine Uhr läuft
+// Eine Uhr für alle Karten: tickt nur, solange irgendwo eine Uhr läuft. Akku: Sie wacht nur auf, wenn sich die Anzeige
+// wirklich ändert (über 10 s einmal pro Sekunde, darunter alle Zehntel), und im Hintergrund höchstens einmal pro Sekunde.
 let tickT = null;
 const zeroSeen = new Set();
 function tick() {
   if (tickT) return;
-  tickT = setInterval(() => {
-    const els = document.querySelectorAll('.cs-clk.run');
-    if (!els.length) { clearInterval(tickT); tickT = null; return; }
-    const ended = new Set();
-    els.forEach(el => {
-      const g = H.get(el.dataset.game); if (!g) return;
-      if (setClock(el, g, Number(el.dataset.pc)) === 0 && g.status === 'active') ended.add(g.id);
-    });
-    // Zeit sichtbar abgelaufen: Karte neu zeichnen (Knopf „Zeit abgelaufen melden“), Mitspieler melden es gleich selbst
-    ended.forEach(id => {
-      const g = H.get(id), key = id + ':' + g.moves;
-      if (zeroSeen.has(key)) return;
-      zeroSeen.add(key);
-      H.redraw(id);
-      if (H.pieceOf(g) && !H.C.isBanned()) setTimeout(() => H.act.flag(id, true), 400);
-    });
-  }, 200);
+  tickT = setTimeout(tickRun, 0);
+}
+function tickRun() {
+  tickT = null;
+  const els = document.querySelectorAll('.cs-clk.run');
+  if (!els.length) return;
+  const ended = new Set();
+  let wait = 1000;
+  els.forEach(el => {
+    const g = H.get(el.dataset.game); if (!g) return;
+    const ms = setClock(el, g, Number(el.dataset.pc));
+    if (ms === 0 && g.status === 'active') ended.add(g.id);
+    if (ms > 0) wait = Math.min(wait, ms < 10000 ? ms % 100 + 1 : (ms % 1000 || 1000) + 1);
+  });
+  // Zeit sichtbar abgelaufen: Karte neu zeichnen (Knopf „Zeit abgelaufen melden“), Mitspieler melden es gleich selbst
+  ended.forEach(id => {
+    const g = H.get(id), key = id + ':' + g.moves;
+    if (zeroSeen.has(key)) return;
+    zeroSeen.add(key);
+    H.redraw(id);
+    if (H.pieceOf(g) && !H.C.isBanned()) setTimeout(() => H.act.flag(id, true), 400);
+  });
+  if (!document.querySelector('.cs-clk.run')) return;
+  tickT = setTimeout(tickRun, document.hidden ? 1000 : Math.max(20, wait));
 }
 // Elo-Text für eine Person in einer Partie: nach dem Ende mit Änderung, sonst die aktuelle Zahl
 function eloOf(g, pc) {

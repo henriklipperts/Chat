@@ -180,6 +180,13 @@ Opus/WebM. Am sichersten für alle Geräte sind mp3 und m4a; ogg/webm spielen ä
 - Ein Chat lädt zuerst die letzten 80 Nachrichten; ältere kommen beim Hochscrollen. Antippen eines Zitats springt zur Nachricht, auch wenn sie älter ist.
 - Weniger Anfragen: Foto-Links werden gebündelt signiert, Profile gesammelt geladen, „gelesen“ wird gebündelt gespeichert.
 
+**Akku sparen:**
+- Ist die App länger als eine Minute im Hintergrund, schließt sie die Live-Verbindung (Nachrichten, Tippen, Online-Status, Anrufe, Spiele, Umfragen, Soundboard). Beim Zurückkommen öffnet sie alles neu und holt Verpasstes nach (Nachrichten, laufende Spiele, Umfrage-Stimmen, neue Sounds). Das passiert nur, wenn Push an ist oder Ton und Benachrichtigungen aus sind: Ohne Push bleibt die Verbindung offen, damit Ton und Hinweis im Hintergrund weiter kommen. Während eines Anrufs oder Klingelns bleibt sie immer offen. Wer im Hintergrund ist, erscheint nach dieser Minute für andere nicht mehr als online.
+- Keine Dauer-Timer mehr: Die Tipp-Anzeige läuft nur, solange jemand tippt; die Schachuhr wacht nur auf, wenn sich die Anzeige ändert (im Hintergrund höchstens einmal pro Sekunde); die Anrufdauer wird im Hintergrund nicht gezeichnet.
+- Der Benachrichtigungston nutzt einen einzigen Audio-Kanal, der danach wieder schläft (vorher blieb pro Nachricht einer offen).
+- Der grüne Puls bei laufenden Anrufen läuft auf der Grafikkarte statt den Schatten ständig neu zu malen; Kopfzeile und Tab-Leiste ohne Weichzeichner (dahinter liegt nichts, es sieht gleich aus). Mit „Bewegung reduzieren“ im System sind Animationen aus.
+- Videos: Es spielt nur das sichtbare Video, nur das nächste wird vorgeladen, beim Verlassen des Tabs oder der App wird pausiert (war schon so).
+
 Test: `node tests/smoke/chat.mjs [--shots <ordner>]`.
 
 ## Videos
