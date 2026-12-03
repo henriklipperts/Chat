@@ -17,6 +17,7 @@
 <script>try{var d=document.documentElement,t=localStorage.getItem('theme')||'system';d.dataset.theme=(t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';d.dataset.accent=localStorage.getItem('accent')||'violet'}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="extras.css">
+<link rel="stylesheet" href="calls.css">
 </head>
 <body>
 
@@ -83,11 +84,13 @@
           <div class="ch-title" id="ch-title"></div>
           <div class="ch-sub" id="ch-sub"></div>
         </div>
+        <button class="icon" id="btn-call" title="Videoanruf" aria-label="Videoanruf starten" data-ico="video"></button>
         <button class="icon" id="btn-media" title="Medien, Links und Sprachnachrichten" aria-label="Medien, Links und Sprachnachrichten" data-ico="image"></button>
         <button class="icon" id="btn-search" title="Im Chat suchen" aria-label="Im Chat suchen" data-ico="search"></button>
         <button class="icon" id="btn-info" title="Info" aria-label="Info" data-ico="info"></button>
       </header>
       <div id="pinbar" class="pinbar hidden"></div>
+      <div id="callbar" class="callbar hidden" role="status"></div>
       <div id="msgs"></div>
       <div id="typing" class="typing"><span id="typing-t"></span><button type="button" id="btn-down" class="downbtn hidden" title="Nach unten" aria-label="Nach unten" data-ico="chevd"><span id="down-n"></span></button></div>
       <div id="replybar" class="replybar hidden"><span id="reply-text"></span><button class="icon" id="reply-x" title="Abbrechen" aria-label="Abbrechen" data-ico="close"></button></div>

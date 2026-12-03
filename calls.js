@@ -1,0 +1,658 @@
+// Videoanrufe im Privatchat und in Gruppen (bis 4 Personen).
+// - Bild (und auf Wunsch Ton) gehen direkt von Gerät zu Gerät (WebRTC). Supabase vermittelt nur den Verbindungsaufbau:
+//   call_signal() legt kleine Nachrichten in call_signals ab, Realtime stellt sie nur der angesprochenen Person zu.
+// - Jede Person ist mit jeder anderen verbunden („Mesh“). Wer neu dazukommt, schickt allen, die schon drin sind,
+//   ein Angebot (offer). So gibt es nie zwei Angebote gleichzeitig zwischen denselben zwei Geräten.
+// - Ton: Jede Verbindung hat von Anfang an einen Platz für den Ton. Der Anruf startet nur mit Kamera; das Mikrofon
+//   schaltet man mit dem Mikrofon-Knopf zu (ohne neuen Verbindungsaufbau).
+// - Datenbank und Regeln: migration-16.sql. TURN-Zugangsdaten: Edge Function turn-credentials (siehe README).
+import * as CFG from './config.js';
+
+let C = null;                           // Hilfen aus app.js
+const CARDS = new Map();                // Anruf-id → { call, parts: Map(user → Zeile) }
+const MAX = 4;                          // wie call_max() in migration-16.sql
+const RING_MS = 60000;                  // so lange klingelt es (der Server beendet unbeantwortete Anrufe nach 90 s)
+const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+
+// laufender Anruf auf diesem Gerät
+const K = {
+  id: null, room: null, phase: 'idle',  // idle | starting | joining | in
+  peers: new Map(),                     // Person → Peer
+  cam: null, mic: null,                 // eigene Spuren (MediaStreamTrack)
+  camOn: true, micOn: false, facing: 'user', canFlip: false,
+  hb: 0, waitT: 0, tick: 0, since: 0, seen: new Set(), lastSig: 0, chain: Promise.resolve(), wake: null, ice: null,
+};
+// eingehender Anruf, der gerade klingelt
+const R = { id: null, room: null, from: null, timer: 0, audio: null, osc: 0 };
+let ch = null, chN = 0, ui = null, iceCache = null, iceFail = false;
+
+export function init(ctx) { C = ctx; }
+
+/* ---------- Hilfen ---------- */
+const mk = (...a) => C.mk(...a);
+const me = () => C.me.id;
+const room = id => C.rooms().get(id);
+const isDm = id => room(id)?.kind === 'dm';
+function btn(cls, label, icon, fn) {
+  const b = mk('button', cls); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+  if (icon) b.append(C.ico(icon));
+  if (fn) b.onclick = ev => { ev.stopPropagation(); fn(ev); };
+  return b;
+}
+function fail(error, fallback) {
+  if (C.isBanError(error)) { C.setBanned(true); C.toast('Dein Konto ist gesperrt'); return; }
+  C.toast(error?.message || fallback || String(error));
+}
+const fmtDur = ms => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const supported = () => !!(window.RTCPeerConnection && navigator.mediaDevices?.getUserMedia);
+function callTitle(rid, fromId) {
+  const r = room(rid);
+  if (!r) return 'Videoanruf';
+  return r.kind === 'dm' ? (C.users.get(fromId)?.username || C.roomTitle(r)) : C.roomTitle(r);
+}
+
+/* ---------- ICE-Server (STUN/TURN) ---------- */
+// Mit TURN klappt es auch in strengen Netzen (Schule, Mobilfunk). Zugangsdaten holt die Edge Function turn-credentials
+// (nur für angemeldete, nicht gesperrte Konten). Ist sie nicht eingerichtet, gibt es nur STUN aus config.js.
+async function iceServers() {
+  const base = Array.isArray(CFG.ICE_SERVERS) && CFG.ICE_SERVERS.length ? CFG.ICE_SERVERS : DEFAULT_ICE;
+  if (iceCache && iceCache.exp > Date.now()) return iceCache.list;
+  const fn = CFG.TURN_FUNCTION;
+  if (fn && !iceFail && C.sb.functions?.invoke) {
+    try {
+      const res = await Promise.race([C.sb.functions.invoke(fn, { body: {} }), new Promise(r => setTimeout(() => r({ error: 'timeout' }), 4000))]);
+      const list = res?.data?.iceServers;
+      if (!res?.error && Array.isArray(list) && list.length) {
+        iceCache = { list, exp: Date.now() + 3 * 3600e3 };
+        return list;
+      }
+      iceFail = true;
+    } catch { iceFail = true; }
+  }
+  return base;
+}
+
+/* ---------- Echtzeit ---------- */
+// Eigener Kanal, damit ein Fehler hier (z. B. migration-16.sql noch nicht ausgeführt) den Chat nicht stört.
+export function subscribe() {
+  if (ch) try { C.sb.removeChannel(ch); } catch {}
+  const mine = ch = C.sb.channel('calls-' + (++chN))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'call_signals', filter: 'to_user=eq.' + me() }, p => onSignal(p.new))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'call_participants' }, p => onPart(p.new?.call_id ? p.new : p.old, p.eventType))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'calls' }, p => onCallRow(p.new?.id ? p.new : null))
+    .subscribe(st => {
+      if (mine !== ch) return;
+      if (st === 'SUBSCRIBED') { if (K.id) catchUpSignals(); }
+      else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setTimeout(() => { if (mine === ch) subscribe(); }, 15000);
+    });
+}
+// App kommt aus dem Hintergrund: Verbindung prüfen, Klingeln nachholen, Kamera wieder holen
+export function wake() {
+  if (!C?.me) return;
+  if (ch && ch.state && ch.state !== 'joined' && ch.state !== 'joining') subscribe();
+  checkIncoming();
+  if (K.id && K.phase === 'in') { beat(); catchUpSignals(); if (K.camOn && (!K.cam || K.cam.readyState === 'ended')) restartCam(); }
+  if (C.activeRoom()) refreshBar(C.activeRoom());
+}
+
+/* ---------- Daten für Karten und Leiste ---------- */
+let fetchQ = new Set(), fetchT = 0;
+function want(id) { fetchQ.add(id); clearTimeout(fetchT); fetchT = setTimeout(fetchCalls, 30); }
+async function fetchCalls(ids = [...fetchQ]) {
+  fetchQ = new Set();
+  if (!ids.length) return;
+  const [{ data: cs }, { data: ps }] = await Promise.all([
+    C.sb.from('calls').select('*').in('id', ids),
+    C.sb.from('call_participants').select('*').in('call_id', ids),
+  ]);
+  (cs || []).forEach(c => CARDS.set(c.id, { call: c, parts: CARDS.get(c.id)?.parts || new Map() }));
+  (ps || []).forEach(p => CARDS.get(p.call_id)?.parts.set(p.user_id, p));
+  const miss = [...new Set((ps || []).map(p => p.user_id).concat((cs || []).map(c => c.started_by)).filter(u => u && !C.users.has(u)))];
+  if (miss.length) await Promise.all(miss.map(u => C.userOf(u).catch(() => {})));
+  ids.forEach(redrawCards);
+  const rid = C.activeRoom(); if (rid) drawBar(rid);
+}
+// Läuft der Anruf noch wirklich? (Wer abstürzt, meldet sich nicht mehr; der Server räumt erst beim nächsten Aufruf auf.)
+function liveCall(d) {
+  if (!d || d.call.status !== 'active') return false;
+  const joined = [...d.parts.values()].filter(p => p.state === 'joined');
+  if (!joined.length) return false;
+  if (K.id === d.call.id) return true;
+  if (!d.call.answered_at && Date.now() - new Date(d.call.created_at) > 95000) return false;
+  return joined.some(p => Date.now() - new Date(p.seen_at || 0) < 50000);
+}
+const joinedOf = d => [...d.parts.values()].filter(p => p.state === 'joined').map(p => p.user_id);
+
+/* ---------- Anruf-Karte im Chat ---------- */
+export function fillCard(slot, m) {
+  slot.classList.add('cl-card'); slot.dataset.call = m.call_id;
+  const d = CARDS.get(m.call_id);
+  if (!d) { slot.replaceChildren(mk('div', 'cl-load', '📹 Videoanruf')); want(m.call_id); return; }
+  drawCard(slot, d);
+}
+function redrawCards(id) {
+  const d = CARDS.get(id); if (!d) return;
+  document.querySelectorAll(`.cl-card[data-call="${id}"]`).forEach(s => drawCard(s, d));
+}
+function drawCard(slot, d) {
+  const c = d.call, mine = c.started_by === me(), my = d.parts.get(me());
+  const live = liveCall(d), joined = joinedOf(d), inIt = K.id === c.id;
+  let title, sub = '', cls = '', action = null;
+  if (live) {
+    title = 'Videoanruf läuft';
+    sub = c.answered_at ? `${joined.length} dabei` : 'Klingelt…';
+    if (inIt) action = ['Zum Anruf', () => showUi()];
+    else if (joined.length >= MAX) { sub = `Voll (${MAX} von ${MAX})`; action = null; }
+    else action = ['Beitreten', () => join(c.id, c.room_id)];
+    cls = 'live';
+  } else {
+    const dur = c.answered_at && c.ended_at ? fmtDur(new Date(c.ended_at) - new Date(c.answered_at)) : '';
+    const wasIn = !!my?.joined_at;
+    if (mine && !c.answered_at) { title = 'Videoanruf'; sub = isDm(c.room_id) ? 'Nicht angenommen' : 'Niemand ist beigetreten'; }
+    else if (!wasIn && my?.state === 'declined') { title = 'Abgelehnter Videoanruf'; cls = 'miss'; }
+    else if (!wasIn && !mine) { title = 'Verpasster Videoanruf'; cls = 'miss'; sub = dur ? 'Dauer ' + dur : ''; }
+    else { title = 'Videoanruf'; sub = dur ? 'Dauer ' + dur : 'Beendet'; }
+    if (!C.isBanned()) action = [isDm(c.room_id) ? 'Zurückrufen' : 'Neu anrufen', () => start(c.room_id)];
+  }
+  const ic = mk('div', 'cl-ic ' + cls); ic.append(C.ico(cls === 'miss' ? 'videooff' : 'video'));
+  const txt = mk('div', 'cl-txt'); txt.append(mk('b', null, title));
+  if (sub) txt.append(mk('small', null, sub));
+  const row = mk('div', 'cl-row'); row.append(ic, txt);
+  slot.replaceChildren(row);
+  if (live && joined.length) {
+    const av = mk('div', 'cl-avs');
+    joined.slice(0, MAX).forEach(u => av.append(C.avatar(C.users.get(u), 'sm')));
+    slot.append(av);
+  }
+  if (action && !(C.isBanned() && live)) {
+    const b = mk('button', 'cl-btn' + (live ? ' go' : ''), action[0]); b.type = 'button';
+    b.onclick = ev => { ev.stopPropagation(); action[1](); };
+    slot.append(b);
+  }
+}
+
+/* ---------- Leiste „Anruf läuft“ über dem Chat ---------- */
+export async function refreshBar(rid) {
+  drawBar(rid);
+  const { data } = await C.sb.from('calls').select('id').eq('room_id', rid).eq('status', 'active');
+  if (data?.length) await fetchCalls(data.map(x => x.id));
+  if (C.activeRoom() === rid) drawBar(rid);
+}
+function drawBar(rid) {
+  const bar = document.getElementById('callbar'); if (!bar) return;
+  const d = [...CARDS.values()].find(x => x.call.room_id === rid && liveCall(x));
+  if (!d || rid !== C.activeRoom()) { bar.classList.add('hidden'); bar.replaceChildren(); return; }
+  const n = joinedOf(d).length, inIt = K.id === d.call.id, full = !inIt && n >= MAX;
+  bar.replaceChildren();
+  const dot = mk('span', 'cb-dot'); bar.append(C.ico('video'), dot);
+  bar.append(mk('span', 'grow', inIt ? 'Du bist im Videoanruf' : `Videoanruf läuft · ${n} dabei`));
+  const go = (label, txt, fn) => { const b = btn('cb-go', label, null, fn); b.textContent = txt; bar.append(b); };
+  if (inIt) go('Zum Anruf', 'Öffnen', () => showUi());
+  else if (full) bar.append(mk('span', 'cb-full', 'Voll'));
+  else if (!C.isBanned()) go('Videoanruf beitreten', 'Beitreten', () => join(d.call.id, rid));
+  bar.classList.remove('hidden');
+}
+
+/* ---------- Echtzeit-Ereignisse ---------- */
+function onCallRow(row) {
+  if (!row) return;
+  const d = CARDS.get(row.id);
+  if (d) d.call = { ...d.call, ...row }; else CARDS.set(row.id, { call: row, parts: new Map() });
+  if (row.status === 'ended') {
+    if (R.id === row.id) stopRing(true);
+    if (K.id === row.id) endLocal(endReason(row.id));
+  }
+  redrawCards(row.id);
+  if (C.activeRoom() === row.room_id) drawBar(row.room_id);
+  if (!d) want(row.id);
+}
+function endReason(id) {
+  const d = CARDS.get(id);
+  if (d && isDm(d.call.room_id)) {
+    const other = [...d.parts.values()].find(p => p.user_id !== me());
+    if (other?.state === 'declined') return `${C.users.get(other.user_id)?.username || 'Die andere Person'} hat abgelehnt`;
+  }
+  return 'Anruf beendet';
+}
+function onPart(row, type) {
+  if (!row?.call_id) return;
+  let d = CARDS.get(row.call_id);
+  if (!d) { want(row.call_id); }
+  else if (type === 'DELETE') d.parts.delete(row.user_id);
+  else d.parts.set(row.user_id, { ...(d.parts.get(row.user_id) || {}), ...row });
+  if (row.user_id === me()) {
+    if (type === 'INSERT' && row.state === 'invited') maybeRing(row.call_id);
+    else if (R.id === row.call_id && row.state !== 'invited') stopRing(false);   // anderes Gerät hat angenommen/abgelehnt
+    if (K.id === row.call_id && row.state !== 'joined' && K.phase === 'in') endLocal('Anruf beendet');
+  } else if (K.id === row.call_id) {
+    if (row.state === 'left') { dropPeer(row.user_id); render(); }
+    else if (row.state === 'declined' && isDm(K.room)) endLocal(`${C.users.get(row.user_id)?.username || 'Die andere Person'} hat abgelehnt`);
+    else if (row.state === 'joined') render();
+  }
+  if (d) { redrawCards(row.call_id); if (C.activeRoom() === d.call.room_id) drawBar(d.call.room_id); }
+}
+
+/* ---------- Eingehender Anruf: Klingeln ---------- */
+export async function checkIncoming() {
+  if (!C?.me || R.id || K.id) return;
+  const { data: ps, error } = await C.sb.from('call_participants').select('call_id,state').eq('user_id', me()).eq('state', 'invited');
+  if (error || !ps?.length) return;
+  for (const p of ps) { if (await maybeRing(p.call_id)) break; }
+}
+async function maybeRing(callId) {
+  if (R.id || C.isBanned()) return false;
+  if (K.id) { if (K.id !== callId) C.toast('Ein weiterer Anruf kommt rein'); return false; }
+  const { data: c } = await C.sb.from('calls').select('*').eq('id', callId).maybeSingle();
+  if (!c || c.status !== 'active' || c.started_by === me()) return false;
+  const age = Date.now() - new Date(c.created_at).getTime();
+  if (age > RING_MS) return false;
+  if (!room(c.room_id)) await C.reloadRooms?.();
+  if (!room(c.room_id)) return false;
+  if (c.started_by && !C.users.has(c.started_by)) await C.userOf(c.started_by).catch(() => {});
+  if (R.id || K.id) return false;
+  R.id = c.id; R.room = c.room_id; R.from = c.started_by;
+  CARDS.set(c.id, { call: c, parts: CARDS.get(c.id)?.parts || new Map() });
+  R.timer = setTimeout(() => { if (R.id === c.id) stopRing(true); }, RING_MS - age);
+  drawRing();
+  ringTone(true);
+  return true;
+}
+function stopRing(missed) {
+  const was = R.id, rid = R.room;
+  clearTimeout(R.timer); R.id = null; R.room = null; R.from = null;
+  ringTone(false);
+  if (ui?.classList.contains('ring')) closeUi();
+  if (missed && was) C.toast('Verpasster Videoanruf');
+  if (was && rid === C.activeRoom()) drawBar(rid);
+}
+function ringTone(on) {
+  clearInterval(R.osc); R.osc = 0;
+  try { navigator.vibrate?.(on ? [400, 200, 400] : 0); } catch {}
+  if (!on) { try { R.audio?.close(); } catch {} R.audio = null; return; }
+  try {
+    const ac = R.audio = new (window.AudioContext || window.webkitAudioContext)();
+    const ring = () => {
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      [0, 0.45].forEach(t0 => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = t0 ? 660 : 880; o.connect(g); g.connect(ac.destination);
+        const t = ac.currentTime + t0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.03); g.gain.linearRampToValueAtTime(0, t + 0.38);
+        o.start(t); o.stop(t + 0.4);
+      });
+      try { navigator.vibrate?.([400, 200, 400]); } catch {}
+    };
+    ring(); R.osc = setInterval(ring, 2500);
+  } catch {}
+}
+async function accept() {
+  const id = R.id, rid = R.room; if (!id) return;
+  clearTimeout(R.timer); R.id = null; ringTone(false);
+  await join(id, rid);
+}
+async function decline() {
+  const id = R.id; if (!id) return;
+  stopRing(false);
+  const { error } = await C.sb.rpc('call_decline', { p_call: id });
+  if (error) fail(error);
+}
+
+/* ---------- Anruf starten / beitreten ---------- */
+export async function start(roomId) {
+  if (!supported()) return C.toast('Dein Browser kann keine Videoanrufe');
+  if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
+  if (K.id || K.phase !== 'idle') { if (K.room === roomId) showUi(); else C.toast('Du bist schon in einem Anruf'); return; }
+  if (R.id) stopRing(false);
+  K.phase = 'starting'; K.room = roomId; K.outgoing = true;
+  openUi(); render();
+  const media = getCam();          // Kamera-Abfrage sofort (noch im Tipp), parallel zum Anlegen des Anrufs
+  const { data: id, error } = await C.sb.rpc('call_start', { p_room: roomId });
+  await media;
+  if (error || !id) { cleanup(); return fail(error, 'Anruf konnte nicht gestartet werden'); }
+  if (K.phase !== 'starting') { C.sb.rpc('call_leave', { p_call: id }); return; }   // inzwischen abgebrochen
+  await enter(id, roomId);
+}
+export async function join(callId, roomId) {
+  if (!supported()) return C.toast('Dein Browser kann keine Videoanrufe');
+  if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
+  if (K.id === callId) return showUi();
+  if (K.id || K.phase !== 'idle') return C.toast('Du bist schon in einem Anruf');
+  if (R.id && R.id !== callId) stopRing(false); else if (R.id) { clearTimeout(R.timer); R.id = null; ringTone(false); }
+  K.phase = 'joining'; K.room = roomId; K.outgoing = false;
+  openUi(); render();
+  await getCam();
+  if (K.phase !== 'joining') return;
+  await enter(callId, roomId);
+}
+async function enter(callId, roomId) {
+  K.id = callId; K.room = roomId; K.phase = 'joining'; render();
+  const [ice, res] = await Promise.all([iceServers(), C.sb.rpc('call_join', { p_call: callId })]);
+  if (K.id !== callId) return;
+  if (res.error) { cleanup(); return fail(res.error, 'Beitreten fehlgeschlagen'); }
+  if (res.data == null) { cleanup(); C.toast('Der Anruf ist schon vorbei'); want(callId); return; }
+  K.ice = ice; K.phase = 'in'; K.since = Date.now(); K.seen = new Set(); K.lastSig = 0;
+  const others = Array.isArray(res.data) ? res.data : String(res.data).replace(/[{}]/g, '').split(',').filter(Boolean);
+  await Promise.all(others.filter(u => !C.users.has(u)).map(u => C.userOf(u).catch(() => {})));
+  clearInterval(K.hb); K.hb = setInterval(beat, 10000);
+  clearInterval(K.tick); K.tick = setInterval(tickUi, 1000);
+  holdScreen(true);
+  // Niemand nimmt ab: nach 60 s auflegen
+  clearTimeout(K.waitT);
+  if (!others.length) K.waitT = setTimeout(() => { if (K.id === callId && !K.peers.size) { hangup(); C.toast(isDm(roomId) ? 'Keine Antwort' : 'Niemand ist beigetreten'); } }, RING_MS);
+  for (const u of others) offerTo(u);
+  want(callId);
+  render();
+  drawBar(roomId);
+}
+async function beat() {
+  if (!K.id || K.phase !== 'in') return;
+  const id = K.id;
+  const { data, error } = await C.sb.rpc('call_heartbeat', { p_call: id });
+  if (K.id !== id) return;
+  if (!error && data === false) endLocal(C.isBanned() ? 'Dein Konto ist gesperrt' : 'Anruf beendet');
+}
+export function hangup() {
+  const id = K.id;
+  if (id) C.sb.rpc('call_leave', { p_call: id }).then(({ error }) => { if (error) console.warn('call_leave', error.message); });
+  cleanup();
+  if (id) want(id);
+}
+function endLocal(msg) { if (!K.id && K.phase === 'idle') return; const id = K.id; cleanup(); if (msg) C.toast(msg); if (id) want(id); }
+function cleanup() {
+  clearInterval(K.hb); clearInterval(K.tick); clearTimeout(K.waitT);
+  K.peers.forEach(p => closePeer(p)); K.peers.clear();
+  [K.cam, K.mic].forEach(t => { try { t?.stop(); } catch {} });
+  const rid = K.room;
+  Object.assign(K, { id: null, room: null, phase: 'idle', cam: null, mic: null, camOn: true, micOn: false, ice: null, outgoing: false, chain: Promise.resolve() });
+  holdScreen(false);
+  closeUi();
+  if (rid && rid === C.activeRoom()) drawBar(rid);
+}
+addEventListener('pagehide', () => { if (K.id) try { C.sb.rpc('call_leave', { p_call: K.id }); } catch {} });
+
+/* ---------- Kamera und Mikrofon ---------- */
+async function getCam() {
+  if (K.cam && K.cam.readyState === 'live') return K.cam;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: K.facing, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } } });
+    if (K.phase === 'idle') { s.getTracks().forEach(t => t.stop()); return null; }
+    K.cam = s.getVideoTracks()[0]; K.camOn = true;
+    K.cam.onended = () => { if (K.phase !== 'idle' && !document.hidden && K.camOn) restartCam(); };
+    navigator.mediaDevices.enumerateDevices?.().then(ds => { K.canFlip = ds.filter(d => d.kind === 'videoinput').length > 1; render(); }).catch(() => {});
+  } catch (e) {
+    K.cam = null; K.camOn = false;
+    C.toast(e?.name === 'NotAllowedError' ? 'Kamera nicht erlaubt: Du bist ohne Bild dabei' : 'Keine Kamera gefunden: Du bist ohne Bild dabei');
+  }
+  render();
+  return K.cam;
+}
+async function setVideo(track) {
+  await Promise.all([...K.peers.values()].map(p => p.vs?.replaceTrack(track).catch(() => {})));
+}
+async function toggleCam() {
+  if (K.camOn) {
+    K.camOn = false; const t = K.cam; K.cam = null;
+    await setVideo(null); try { t?.stop(); } catch {}
+  } else {
+    K.camOn = true; render();
+    const t = await getCam();
+    if (!t) { K.camOn = false; render(); return; }
+    await setVideo(t);
+  }
+  sendState(); render();
+}
+async function restartCam() {
+  const old = K.cam; K.cam = null; try { old?.stop(); } catch {}
+  const t = await getCam(); if (t) await setVideo(t); render();
+}
+async function flipCam() {
+  K.facing = K.facing === 'user' ? 'environment' : 'user';
+  if (!K.camOn) return render();
+  await restartCam();   // erst die alte Kamera aus (iPhone kann nicht zwei gleichzeitig)
+}
+async function toggleMic() {
+  if (!K.mic || K.mic.readyState === 'ended') {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (K.phase === 'idle') { s.getTracks().forEach(t => t.stop()); return; }
+      K.mic = s.getAudioTracks()[0]; K.micOn = true;
+      await Promise.all([...K.peers.values()].map(p => p.as?.replaceTrack(K.mic).catch(() => {})));
+    } catch (e) { C.toast(e?.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt' : 'Kein Mikrofon gefunden'); return; }
+  } else { K.micOn = !K.micOn; K.mic.enabled = K.micOn; }
+  sendState(); render();
+}
+// Bildschirm anlassen (Handy sperrt sonst und die Kamera geht aus)
+async function holdScreen(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !K.wake) { K.wake = await navigator.wakeLock.request('screen'); K.wake.addEventListener?.('release', () => { K.wake = null; }); }
+    if (!on && K.wake) { await K.wake.release(); K.wake = null; }
+  } catch { K.wake = null; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && K.phase === 'in') { holdScreen(true); wake(); } });
+
+/* ---------- Verbindungen (eine pro andere Person) ---------- */
+function newPeer(uid, offerer) {
+  const old = K.peers.get(uid); if (old) closePeer(old);
+  const pc = new RTCPeerConnection({ iceServers: K.ice || DEFAULT_ICE });
+  const p = { uid, pc, offerer, stream: new MediaStream(), pend: [], iceOut: [], iceT: 0, vs: null, as: null, st: { cam: true, mic: false }, restarted: false, video: null, audio: null };
+  pc.onicecandidate = e => {
+    if (!e.candidate) return;
+    p.iceOut.push(e.candidate.toJSON ? e.candidate.toJSON() : e.candidate);
+    clearTimeout(p.iceT); p.iceT = setTimeout(() => flushIce(p), 150);
+  };
+  pc.ontrack = e => {
+    if (!p.stream.getTracks().includes(e.track)) p.stream.addTrack(e.track);
+    e.track.onmute = () => render(); e.track.onunmute = () => render();
+    render();
+  };
+  pc.onconnectionstatechange = () => {
+    const s = pc.connectionState;
+    if (s === 'connected') { clearTimeout(K.waitT); tuneBitrate(); sendStateTo(uid); }
+    if (s === 'failed' && p.offerer && !p.restarted && K.peers.get(uid) === p) { p.restarted = true; restartIce(p); }
+    render();
+  };
+  K.peers.set(uid, p);
+  render();
+  return p;
+}
+function closePeer(p) { clearTimeout(p.iceT); try { p.pc.close(); } catch {} }
+function dropPeer(uid) { const p = K.peers.get(uid); if (p) { closePeer(p); K.peers.delete(uid); tuneBitrate(); } }
+async function send(to, kind, payload) {
+  if (!K.id) return;
+  const { error } = await C.sb.rpc('call_signal', { p_call: K.id, p_to: to, p_kind: kind, p_payload: payload });
+  if (error && C.isBanError(error)) { C.setBanned(true); endLocal('Dein Konto ist gesperrt'); }
+  else if (error) console.warn('call_signal', kind, error.message);
+}
+function flushIce(p) { if (!p.iceOut.length) return; const c = p.iceOut; p.iceOut = []; send(p.uid, 'ice', { c }); }
+async function offerTo(uid) {
+  const p = newPeer(uid, true);
+  const tv = p.pc.addTransceiver(K.cam || 'video', { direction: 'sendrecv' });
+  const ta = p.pc.addTransceiver(K.mic && K.micOn ? K.mic : 'audio', { direction: 'sendrecv' });
+  p.vs = tv.sender; p.as = ta.sender;
+  if (!K.cam) p.vs.replaceTrack(null).catch(() => {});
+  const o = await p.pc.createOffer();
+  await p.pc.setLocalDescription(o);
+  await send(uid, 'offer', { type: o.type, sdp: o.sdp });
+}
+async function restartIce(p) {
+  try {
+    const o = await p.pc.createOffer({ iceRestart: true });
+    await p.pc.setLocalDescription(o);
+    await send(p.uid, 'offer', { type: o.type, sdp: o.sdp, restart: true });
+  } catch (e) { console.warn('ice restart', e); }
+}
+function onSignal(row) {
+  if (!row || row.to_user !== me() || !K.id || row.call_id !== K.id || K.phase !== 'in') return;
+  if (K.seen.has(row.id)) return;
+  K.seen.add(row.id); K.lastSig = Math.max(K.lastSig, Number(row.id) || 0);
+  K.chain = K.chain.then(() => handle(row)).catch(e => console.warn('Signal', row.kind, e));
+}
+async function catchUpSignals() {
+  if (!K.id || K.phase !== 'in') return;
+  const id = K.id;
+  const { data } = await C.sb.from('call_signals').select('*').eq('call_id', id).eq('to_user', me()).gt('id', K.lastSig).order('id', { ascending: true });
+  if (K.id === id) (data || []).forEach(onSignal);
+}
+async function handle(row) {
+  const from = row.from_user, pl = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload || {};
+  if (!C.users.has(from)) await C.userOf(from).catch(() => {});
+  let p = K.peers.get(from);
+  if (row.kind === 'offer') {
+    if (!p || !pl.restart) p = newPeer(from, false);
+    await p.pc.setRemoteDescription({ type: 'offer', sdp: pl.sdp });
+    if (!pl.restart) {
+      for (const t of p.pc.getTransceivers()) {
+        const kind = t.receiver.track?.kind;
+        t.direction = 'sendrecv';
+        if (kind === 'video') { p.vs = t.sender; await t.sender.replaceTrack(K.cam || null); }
+        else if (kind === 'audio') { p.as = t.sender; await t.sender.replaceTrack(K.mic && K.micOn ? K.mic : null); }
+      }
+    }
+    const a = await p.pc.createAnswer();
+    await p.pc.setLocalDescription(a);
+    await send(from, 'answer', { type: a.type, sdp: a.sdp });
+    await addPending(p);
+  } else if (row.kind === 'answer') {
+    if (!p || p.pc.signalingState !== 'have-local-offer') return;
+    await p.pc.setRemoteDescription({ type: 'answer', sdp: pl.sdp });
+    await addPending(p);
+  } else if (row.kind === 'ice') {
+    const list = Array.isArray(pl.c) ? pl.c : [];
+    if (!p) return;
+    if (!p.pc.remoteDescription) { p.pend.push(...list); return; }
+    for (const c of list) await p.pc.addIceCandidate(c).catch(() => {});
+  } else if (row.kind === 'state') {
+    if (!p) return;
+    p.st = { cam: pl.cam !== false, mic: !!pl.mic };
+    render();
+  }
+}
+async function addPending(p) { const l = p.pend; p.pend = []; for (const c of l) await p.pc.addIceCandidate(c).catch(() => {}); }
+function sendStateTo(uid) { send(uid, 'state', { cam: K.camOn && !!K.cam, mic: K.micOn }); }
+function sendState() { K.peers.forEach((p, uid) => { if (p.pc.connectionState === 'connected') sendStateTo(uid); }); }
+// Bei mehreren Personen schickt jedes Gerät mehrere Bilder: dann etwas weniger Datenrate pro Bild
+function tuneBitrate() {
+  const n = K.peers.size, max = n <= 1 ? 900000 : n === 2 ? 500000 : 350000;
+  K.peers.forEach(p => {
+    try {
+      const s = p.vs; if (!s?.getParameters) return;
+      const prm = s.getParameters(); if (!prm.encodings?.length) return;
+      prm.encodings[0].maxBitrate = max; s.setParameters(prm).catch(() => {});
+    } catch {}
+  });
+}
+
+/* ---------- Oberfläche ---------- */
+function openUi() {
+  if (!ui) {
+    ui = mk('div', 'callv'); ui.id = 'callv';
+    ui.setAttribute('role', 'dialog'); ui.setAttribute('aria-modal', 'true'); ui.setAttribute('aria-label', 'Videoanruf');
+    document.body.append(ui);
+  }
+  ui.className = 'callv'; ui.classList.remove('hidden', 'mini');
+  document.body.classList.add('in-call');
+}
+function closeUi() {
+  if (!ui) return;
+  ui.querySelectorAll('video').forEach(v => { v.srcObject = null; });
+  ui.remove(); ui = null; document.body.classList.remove('in-call');
+}
+export function showUi() { if (K.phase !== 'idle') { openUi(); render(); } }
+function minimize() {
+  // Anruf läuft weiter, die Leiste über dem Chat führt zurück
+  if (!ui) return; ui.classList.add('hidden'); document.body.classList.remove('in-call');
+  if (K.room && C.activeRoom() !== K.room) C.openRoom(K.room); else drawBar(K.room);
+}
+
+function drawRing() {
+  openUi(); ui.classList.add('ring');
+  const r = room(R.room), from = C.users.get(R.from);
+  const box = mk('div', 'cv-ring');
+  const av = r?.kind === 'group' ? C.roomAvatar(r, 'xl') : C.avatar(from, 'xl');
+  const pulse = mk('div', 'cv-pulse'); pulse.append(av);
+  box.append(pulse, mk('h2', 'cv-name', callTitle(R.room, R.from)));
+  box.append(mk('p', 'cv-what', r?.kind === 'group' ? `${from?.username || 'Jemand'} startet einen Videoanruf` : 'Videoanruf…'));
+  box.append(mk('p', 'cv-note', 'Du startest mit Kamera und ohne Ton. Dein Mikrofon kannst du im Anruf einschalten.'));
+  const acts = mk('div', 'cv-ring-acts');
+  const no = mk('div', 'cv-act'); no.append(btn('cv-b red big', 'Ablehnen', 'hangup', decline), mk('span', null, 'Ablehnen'));
+  const yes = mk('div', 'cv-act'); yes.append(btn('cv-b green big', 'Annehmen', 'video', accept), mk('span', null, 'Annehmen'));
+  acts.append(no, yes);
+  box.append(acts);
+  ui.replaceChildren(box);
+  setTimeout(() => yes.querySelector('button')?.focus(), 50);
+}
+
+function tickUi() {
+  const t = ui?.querySelector('.cv-time'); if (!t) return;
+  t.textContent = K.peers.size ? fmtDur(Date.now() - K.since) : statusText();
+}
+function statusText() {
+  if (K.phase === 'starting') return 'Anruf wird gestartet…';
+  if (K.phase === 'joining') return 'Verbinde…';
+  if (!K.peers.size) return isDm(K.room) ? 'Klingelt…' : 'Warte auf andere…';
+  return '';
+}
+function videoEl(stream, mine) {
+  const v = mk('video', mine ? 'cv-v me' + (K.facing === 'user' ? ' mirror' : '') : 'cv-v');
+  v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.muted = !!mine;
+  v.srcObject = stream;
+  const go = () => v.play().catch(() => { if (!v.muted) { v.muted = true; v.play().catch(() => {}); C.toast('Tippe auf das Bild, um den Ton zu hören'); v.onclick = () => { v.muted = false; v.play().catch(() => {}); }; } });
+  go();
+  return v;
+}
+function tileFor(p) {
+  const u = C.users.get(p.uid);
+  const t = mk('div', 'cv-tile'); t.dataset.uid = p.uid;
+  const vt = p.stream.getVideoTracks()[0];
+  const hasVideo = vt && vt.readyState === 'live' && !vt.muted && p.st.cam;
+  const st = p.pc.connectionState;
+  if (!p.video) p.video = videoEl(p.stream, false);
+  else if (p.video.srcObject !== p.stream) p.video.srcObject = p.stream;
+  t.append(p.video);
+  if (!hasVideo) { const ph = mk('div', 'cv-ph'); ph.append(C.avatar(u, 'xl')); if (!p.st.cam && st === 'connected') ph.append(mk('small', null, 'Kamera aus')); t.append(ph); }
+  const lab = mk('div', 'cv-lab');
+  if (!p.st.mic) { const mi = C.ico('micoff'); mi.setAttribute('aria-label', 'Ton aus'); lab.append(mi); }
+  lab.append(mk('span', null, u?.username || '…'));
+  t.append(lab);
+  if (st !== 'connected') t.append(mk('div', 'cv-conn', st === 'failed' ? 'Verbindung fehlgeschlagen' : st === 'disconnected' ? 'Verbindung unterbrochen…' : 'Verbinde…'));
+  return t;
+}
+let selfVideo = null;
+function render() {
+  if (!ui || ui.classList.contains('ring') || K.phase === 'idle') return;
+  const n = K.peers.size;
+  ui.classList.toggle('alone', !n);
+  const top = mk('header', 'cv-top');
+  top.append(btn('cv-min', 'Verkleinern (Anruf läuft weiter)', 'chevd', minimize));
+  const tt = mk('div', 'cv-tt'); tt.append(mk('b', null, callTitle(K.room, room(K.room)?.kind === 'dm' ? (C.rooms().get(K.room)?.members || []).find(x => x !== me()) : null)), mk('span', 'cv-time', n ? fmtDur(Date.now() - K.since) : statusText()));
+  top.append(tt, mk('span', 'cv-count', n ? `${n + 1}/${MAX}` : ''));
+  const grid = mk('div', 'cv-grid'); grid.dataset.n = String(Math.max(1, n));
+  if (n) K.peers.forEach(p => grid.append(tileFor(p)));
+  else {
+    const w = mk('div', 'cv-wait'); const r = room(K.room);
+    const other = r?.kind === 'dm' ? C.users.get(r.members.find(x => x !== me())) : null;
+    w.append(r?.kind === 'group' ? C.roomAvatar(r, 'xl') : C.avatar(other, 'xl'), mk('p', null, statusText()));
+    grid.append(w);
+  }
+  // eigenes Bild: groß, solange niemand da ist, sonst klein in der Ecke
+  const self = mk('div', 'cv-self' + (K.camOn && K.cam ? '' : ' off'));
+  if (K.cam && K.camOn) {
+    if (!selfVideo || selfVideo.srcObject?.getVideoTracks()[0] !== K.cam) selfVideo = videoEl(new MediaStream([K.cam]), true);
+    selfVideo.classList.toggle('mirror', K.facing === 'user');
+    self.append(selfVideo);
+  } else { selfVideo = null; const ph = mk('div', 'cv-ph'); ph.append(C.avatar(C.users.get(me()), n ? 'sm' : 'xl')); self.append(ph); }
+  const bar = mk('footer', 'cv-bar');
+  const cam = btn('cv-b' + (K.camOn ? '' : ' off'), K.camOn ? 'Kamera ausschalten' : 'Kamera einschalten', K.camOn ? 'video' : 'videooff', toggleCam);
+  cam.setAttribute('aria-pressed', String(!K.camOn));
+  const mic = btn('cv-b' + (K.micOn ? '' : ' off'), K.micOn ? 'Mikrofon ausschalten' : 'Mikrofon einschalten', K.micOn ? 'mic' : 'micoff', toggleMic);
+  mic.setAttribute('aria-pressed', String(!K.micOn));
+  bar.append(cam, mic);
+  if (K.canFlip) bar.append(btn('cv-b', 'Kamera wechseln', 'flip', flipCam));
+  bar.append(btn('cv-b red', 'Auflegen', 'hangup', hangup));
+  const kids = [grid, self, top, bar];
+  if (isIOS() && !n) kids.push(mk('p', 'cv-hint', 'iPhone/iPad: Lass die App offen und den Bildschirm an, sonst stoppt die Kamera.'));
+  else if (!K.micOn && n && !ui.dataset.micHint) { ui.dataset.micHint = '1'; kids.push(mk('p', 'cv-hint fade', 'Ton ist aus. Tippe auf das Mikrofon, um ihn einzuschalten.')); }
+  ui.replaceChildren(...kids);
+  // aus dem Dokument genommene Videos halten an: wieder starten
+  ui.querySelectorAll('video').forEach(v => { if (v.paused) v.play().catch(() => {}); });
+}

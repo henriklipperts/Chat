@@ -79,6 +79,11 @@ const ICONS = {
   play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor"/>',
   star: '<polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/>',
   more: '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
+  video: '<rect x="2" y="6" width="14" height="12" rx="3"/><polygon points="16 10.5 22 7 22 17 16 13.5"/>',
+  videooff: '<path d="M16 16v1a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h1m5 0h2a3 3 0 0 1 3 3v3.5l6-3.5v10"/><line x1="2" y1="2" x2="22" y2="22"/>',
+  micoff: '<line x1="2" y1="2" x2="22" y2="22"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+  flip: '<path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2l.8.8"/><polyline points="15.2 10 15.2 12.4 12.8 12.4"/><path d="M15 14.5a3 3 0 0 1-5.2 2l-.8-.8"/><polyline points="8.8 18 8.8 15.6 11.2 15.6"/>',
+  hangup: '<path d="M3.6 14.4c4.6-4.3 12.2-4.3 16.8 0 .6.6.6 1.5 0 2.1l-1.7 1.6c-.5.5-1.3.5-1.9.1l-2-1.4c-.4-.3-.6-.7-.6-1.2v-1.8c-2-.6-4.4-.6-6.4 0v1.8c0 .5-.2.9-.6 1.2l-2 1.4c-.6.4-1.4.4-1.9-.1l-1.7-1.6c-.6-.6-.6-1.5 0-2.1z" fill="currentColor" stroke="none"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
@@ -503,6 +508,7 @@ async function startApp(user) {
   await loadRooms();
   subscribe();
   renderRooms();
+  callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {});
   const code = pendingJoin();
   if (code) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -650,6 +656,27 @@ const TABS = {
 const TABS_HIDE = {
   vid: () => videosP?.then(m => m.hide()).catch(() => {}),
 };
+/* ---------- Videoanrufe (calls.js, nach dem Start geladen, damit eingehende Anrufe klingeln) ---------- */
+let callsP = null;
+function callsModule() {
+  callsP ||= import('./calls.js').then(mod => {
+    mod.init({
+      get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, userOf, roomTitle,
+      rooms: () => S.rooms, activeRoom: () => (S.tab === 'chats' ? S.active : null), isBanned: () => S.banned, isBanError, setBanned,
+      openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); },
+    });
+    return mod;
+  }).catch(e => { callsP = null; throw e; });
+  return callsP;
+}
+function callSlot(m) {
+  const slot = mk('div', 'cl-card');
+  slot.append(mk('div', 'cl-load', m.body || '📹 Videoanruf'));
+  callsModule().then(mod => mod.fillCard(slot, m)).catch(() => {});
+  return slot;
+}
+$('#btn-call').onclick = () => { if (S.active) callsModule().then(m => m.start(S.active)).catch(e => toast('Anrufe konnten nicht geladen werden: ' + (e.message || e))); };
+
 /* ---------- Spiele (games.js, erst bei Bedarf geladen: Tab, Spiel-Karte im Chat oder Spiel-Knopf) ---------- */
 let gamesP = null;
 function gamesModule() {
@@ -756,6 +783,8 @@ async function openRoom(id) {
   document.body.classList.add('in-chat');
   if (mobileMq.matches) { if (history.state?.chat) history.replaceState({ chat: id }, ''); else history.pushState({ chat: id }, ''); }
   renderHeader();
+  $('#callbar').classList.add('hidden');
+  if (callsP) callsP.then(m => m.refreshBar(id)).catch(() => {});
   SC.hasMore = true; SC.loadingOld = false; SC.newCount = 0; SC.atBottom = true; updDown();
   $('#msgs').replaceChildren(mk('div', 'day', 'Lade…'));
   const { data } = await S.sb.from('messages').select(MSEL).eq('room_id', id).order('created_at', { ascending: false }).limit(PAGE);
@@ -1141,8 +1170,9 @@ function msgEl(m, first, last) {
   } else if (m.media_type === 'audio' && m.media_path) {
     b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(soundChip(m));
-  const poll = !m.game_id && isPollText(m) ? pollCard(m) : null;
+  const poll = !m.game_id && !m.call_id && isPollText(m) ? pollCard(m) : null;
   if (m.game_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
+  else if (m.call_id) { b.classList.add('gm-bub', 'cl-bub'); b.append(callSlot(m)); }
   else if (poll) b.append(poll);
   else if (m.body && m.media_type !== 'sound') {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
@@ -1188,8 +1218,8 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-    if (!S.banned && !m.game_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
-    if (mine && m.body && !poll && !m.game_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (!S.banned && !m.game_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
+    if (mine && m.body && !poll && !m.game_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
       ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }
@@ -1909,11 +1939,13 @@ function wake() {
   try { if (S.sb.realtime && S.sb.realtime.isConnected && !S.sb.realtime.isConnected()) S.sb.realtime.connect(); } catch {}
   if (RT.db && RT.db.state && RT.db.state !== 'joined' && RT.db.state !== 'joining') { RT.down = true; subDb(); }
   catchUp();
+  if (callsP) callsP.then(m => m.wake()).catch(() => {});
 }
 document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
   if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); return; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
+  if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
   if (RT.hiddenAt && Date.now() - RT.hiddenAt > 10000) wake();
 });
 addEventListener('online', wake);

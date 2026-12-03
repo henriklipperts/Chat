@@ -1,0 +1,124 @@
+/* ============================================================
+   Videoanrufe (calls.js): Karte im Chat, Leiste „Anruf läuft“, Klingeln, Anrufbildschirm
+   Klingeln folgt Hell/Dunkel, der Anrufbildschirm selbst ist immer dunkel (Videos wirken so am besten).
+   ============================================================ */
+
+/* ---------- Knopf im Chatkopf: schmale Handys ---------- */
+body.banned #btn-call{display:none}
+@media (max-width:420px){
+  .chat-head{gap:4px}
+  .chat-head .icon{width:38px;height:38px}
+}
+
+/* ---------- Karte im Chat ---------- */
+.m .bub.cl-bub{padding:10px 12px 6px}
+.cl-card{display:flex;flex-direction:column;gap:10px;width:min(260px,calc(100vw - 110px));cursor:default}
+.cl-load{color:var(--mut);font-size:14px;padding:4px 0}
+.cl-row{display:flex;align-items:center;gap:12px}
+.cl-ic{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(var(--accent-rgb)/.12);color:var(--accent-ink)}
+.cl-ic .ico{width:22px;height:22px}
+.cl-ic.live{background:var(--ok);color:#fff;animation:cl-pulse 1.6s ease-in-out infinite}
+.cl-ic.miss{background:rgba(214,47,63,.12);color:var(--danger)}
+@keyframes cl-pulse{0%,100%{box-shadow:0 0 0 0 rgba(22,122,65,.45)}50%{box-shadow:0 0 0 7px rgba(22,122,65,0)}}
+.cl-txt{display:flex;flex-direction:column;min-width:0}
+.cl-txt b{font-weight:600;font-size:15px;line-height:1.25}
+.cl-txt small{color:var(--mut);font-size:13px;margin-top:1px}
+.cl-avs{display:flex;padding-left:4px}
+.cl-avs .avatar{width:28px;height:28px;font-size:12px;margin-left:-6px;border:2px solid var(--card)}
+.cl-btn{min-height:40px;border-radius:var(--r-s);background:var(--card2);color:var(--accent-ink);font-weight:600;font-size:15px;transition:filter var(--ease)}
+.cl-btn:hover{filter:brightness(.97)}
+.cl-btn.go{background:var(--ok);color:#fff}
+html[data-theme=dark] .cl-btn.go,html[data-theme=dark] .cl-ic.live{background:#1F9D55}
+@media (prefers-reduced-motion:reduce){.cl-ic.live{animation:none}}
+
+/* ---------- Leiste „Anruf läuft“ über dem Chat ---------- */
+.callbar{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 10px 6px 16px;background:rgba(22,122,65,.10);border-bottom:1px solid rgba(22,122,65,.28);color:var(--ok);font-size:14px;font-weight:600}
+.callbar > .ico{width:20px;height:20px;flex:none}
+.callbar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:500}
+.cb-dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;animation:cl-blink 1.4s ease-in-out infinite}
+@keyframes cl-blink{50%{opacity:.25}}
+.cb-go{min-height:36px;padding:0 16px;border-radius:18px;background:var(--ok);color:#fff;font-weight:600;font-size:14px;flex:none}
+html[data-theme=dark] .cb-go{background:#1F9D55}
+.cb-full{color:var(--mut);font-weight:500;flex:none;padding-right:6px}
+
+/* ---------- Vollbild (Klingeln und Anruf) ---------- */
+.callv{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#0B0B10;color:#F4F4F8;
+  height:var(--app-h);padding:var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);overflow:hidden;overscroll-behavior:none;font-family:var(--font)}
+body.in-call #app{visibility:hidden}
+.callv .ico{width:24px;height:24px}
+
+/* Klingeln (folgt dem Farbschema) */
+.callv.ring{background:radial-gradient(120% 80% at 50% 0%,rgba(var(--accent-rgb)/.28),transparent 70%),var(--bg);color:var(--ink);align-items:center;justify-content:center}
+.cv-ring{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:24px;width:100%;max-width:440px}
+.cv-pulse{border-radius:50%;padding:10px;margin-bottom:14px;animation:cv-ring 1.8s ease-out infinite}
+.cv-pulse .avatar.grp{border-radius:32%}
+@keyframes cv-ring{0%{box-shadow:0 0 0 0 rgba(var(--accent-rgb)/.45)}100%{box-shadow:0 0 0 34px rgba(var(--accent-rgb)/0)}}
+.cv-name{margin:0;font:800 28px/1.15 var(--display);letter-spacing:-.02em;word-break:break-word}
+.cv-what{margin:0;color:var(--mut);font-size:17px}
+.cv-note{margin:18px 0 0;color:var(--mut);font-size:14px;line-height:1.45;max-width:320px}
+.cv-ring-acts{display:flex;justify-content:center;gap:72px;margin-top:44px}
+.cv-act{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+
+/* Runde Knöpfe */
+.cv-b{width:56px;height:56px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;background:rgba(255,255,255,.16);color:#fff;
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);transition:background var(--ease),transform var(--ease)}
+.cv-b:hover{background:rgba(255,255,255,.26)}
+.cv-b:active{transform:scale(.94)}
+.cv-b.off{background:#F4F4F8;color:#15151A}
+.cv-b.red{background:#E5484D;color:#fff}
+.cv-b.red:hover{background:#D13A40}
+.cv-b.green{background:#30A46C;color:#fff}
+.cv-b.green:hover{background:#278A5B}
+.cv-b.big{width:72px;height:72px}
+.cv-b.big .ico{width:30px;height:30px}
+.callv :focus-visible{outline:3px solid #fff;outline-offset:3px}
+.callv.ring :focus-visible{outline-color:var(--accent-ink)}
+
+/* Anruf */
+.cv-top{position:absolute;left:0;right:0;top:0;z-index:3;display:flex;align-items:center;gap:8px;padding:calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 22px calc(8px + var(--safe-l));
+  background:linear-gradient(rgba(0,0,0,.55),transparent)}
+.cv-min{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.cv-min:hover{background:rgba(255,255,255,.14)}
+.cv-tt{flex:1;min-width:0;display:flex;flex-direction:column}
+.cv-tt b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv-time{font-size:13px;color:rgba(255,255,255,.75);font-variant-numeric:tabular-nums}
+.cv-count{font-size:13px;color:rgba(255,255,255,.75);flex:none}
+.cv-grid{flex:1;min-height:0;display:grid;gap:4px;padding:0;grid-template-columns:1fr;grid-auto-rows:1fr}
+.cv-grid:not([data-n="1"]){padding:calc(64px + var(--safe-t)) calc(6px + var(--safe-r)) calc(100px + var(--safe-b)) calc(6px + var(--safe-l));gap:6px}
+.cv-grid[data-n="2"]{grid-template-rows:1fr 1fr}
+.cv-grid[data-n="3"],.cv-grid[data-n="4"]{grid-template-columns:1fr 1fr}
+.cv-grid[data-n="3"] .cv-tile:first-child{grid-column:1 / -1}
+@media (orientation:landscape) and (min-width:600px){
+  .cv-grid[data-n="2"]{grid-template-rows:1fr;grid-template-columns:1fr 1fr}
+  .cv-grid[data-n="3"]{grid-template-columns:1fr 1fr 1fr}
+  .cv-grid[data-n="3"] .cv-tile:first-child{grid-column:auto}
+}
+.cv-tile{position:relative;min-height:0;min-width:0;background:#1B1B23;overflow:hidden}
+.cv-grid[data-n="1"] .cv-tile{border-radius:0}
+.cv-grid:not([data-n="1"]) .cv-tile{border-radius:14px}
+.cv-v{width:100%;height:100%;object-fit:cover;display:block;background:#000}
+.cv-v.mirror{transform:scaleX(-1)}
+.cv-ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#1B1B23;color:rgba(255,255,255,.7);font-size:14px}
+.cv-lab{position:absolute;left:10px;bottom:10px;z-index:1;display:flex;align-items:center;gap:6px;max-width:calc(100% - 20px);padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.5);font-size:13px;font-weight:600}
+.cv-lab .ico{width:15px;height:15px;color:#FF8A8F;flex:none}
+.cv-lab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv-grid[data-n="1"] .cv-lab{bottom:calc(112px + var(--safe-b))}
+.cv-conn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);font-size:14px;white-space:nowrap}
+.cv-wait{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;position:relative;z-index:2;font-size:17px;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+.cv-wait p{margin:0}
+
+/* eigenes Bild */
+.cv-self{position:absolute;z-index:2;right:calc(12px + var(--safe-r));bottom:calc(104px + var(--safe-b));width:104px;height:148px;border-radius:14px;overflow:hidden;background:#1B1B23;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+@media (min-width:700px){.cv-self{width:160px;height:120px}}
+@media (orientation:landscape){.cv-self{width:148px;height:104px}}
+.cv-self .cv-ph{gap:0}
+.callv.alone .cv-self{inset:0;width:auto;height:auto;border-radius:0;box-shadow:none;z-index:0}
+.callv.alone .cv-grid{position:relative;z-index:1;background:linear-gradient(transparent 30%,rgba(0,0,0,.35))}
+.callv.alone .cv-self.off .cv-ph .avatar{display:none}
+
+/* Knopfleiste */
+.cv-bar{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;gap:18px;padding:28px 12px calc(20px + var(--safe-b));background:linear-gradient(transparent,rgba(0,0,0,.6))}
+.cv-hint{position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(96px + var(--safe-b));width:max-content;max-width:calc(100% - 32px);margin:0;padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);font-size:13px;line-height:1.4;text-align:center}
+.cv-hint.fade{animation:cv-fade 7s forwards}
+@keyframes cv-fade{0%,80%{opacity:1}100%{opacity:0;visibility:hidden}}
+@media (max-width:360px){.cv-bar{gap:12px}.cv-b{width:52px;height:52px}}
