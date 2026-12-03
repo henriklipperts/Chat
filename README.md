@@ -256,7 +256,7 @@ Tests: `tests/sql/40-game-tests.sql` (läuft mit `tests/sql/run.sh`, inkl. Schum
 ### Schach
 
 - **Im Chat:** Über ＋ → *Spiel* → *Schach*. Wer startet, spielt Weiß und beginnt (Privatchat sofort, Gruppe per *Mitspielen*).
-  Eigene Figur antippen, dann eines der markierten Zielfelder. Wer Schwarz spielt, sieht das Brett gedreht. Erreicht ein Bauer
+  Eigene Figur antippen, dann eines der markierten Zielfelder (Rochade: König, dann Zielfeld oder eigenen Turm). Wer Schwarz spielt, sieht das Brett gedreht. Erreicht ein Bauer
   die letzte Reihe, wählt man Dame, Turm, Läufer oder Springer. Die Karte zeigt den letzten Zug, *Großes Brett* öffnet die
   Partie groß mit Zugliste (deutsche Notation) und geschlagenen Figuren. *Remis anbieten* kann der Gegner annehmen oder
   ablehnen; mit dem nächsten Zug verfällt das Angebot. *Aufgeben* und *Revanche* (Farben getauscht) wie bei den anderen Spielen.
@@ -274,8 +274,9 @@ das Ende der Partie. Brett in `games.board`: 64 Felder von a8 bis h1, Figuren 1�
 Dateien: `chess-rules.js` (Regeln, Notation, Computer), `chess-ui.js` (Brett, Karte, Computer-Partie), `chess-ai-worker.js`,
 `chess-pieces.js` (Figuren „cburnett“ von Colin M.L. Burnett, Lizenz GPLv2+ / CC BY-SA 3.0, über lichess.org).
 
-Tests: `tests/sql/45-chess-tests.sql` und `tests/sql/chess-random.mjs` (40 Zufallspartien, Datenbank und chess-rules.js
-müssen genau übereinstimmen; beides in `tests/sql/run.sh`), `node tests/unit/chess-rules.test.mjs` (Perft-Zählungen,
+Tests: `tests/sql/45-chess-tests.sql`, `tests/sql/chess-random.mjs` (40 Zufallspartien) und `tests/sql/chess-legal-compare.mjs`
+(legale Züge in rund 4000 Stellungen, viele mit König im Schach am Brettrand); Datenbank und chess-rules.js müssen genau
+übereinstimmen, alles in `tests/sql/run.sh`, `node tests/unit/chess-rules.test.mjs` (Perft-Zählungen,
 Sonderregeln, Computer) und `node tests/smoke/chess.mjs [--shots ordner]`.
 
 ### Schachuhr und Elo

@@ -26,3 +26,4 @@ $P -d chat_test -f tests/sql/45-chess-tests.sql
 $P -d chat_test -f tests/sql/46-chess-clock-tests.sql
 $P -d chat_test -f tests/sql/47-call-tests.sql
 node tests/sql/chess-random.mjs 40 | $P -d chat_test
+node tests/sql/chess-legal-compare.mjs 120 | $P -d chat_test
