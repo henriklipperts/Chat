@@ -88,10 +88,11 @@ alter table public.video_saves enable row level security;
 alter table public.video_comments enable row level security;
 alter table public.video_reports enable row level security;
 
--- Nur das Nötige erlauben (Supabase gibt neuen Tabellen standardmäßig alle Rechte)
-revoke all on public.videos, public.video_likes, public.video_saves, public.video_comments, public.video_reports from anon;
-revoke update, truncate, references, trigger on public.videos, public.video_likes, public.video_saves, public.video_comments, public.video_reports from authenticated;
-revoke select, delete on public.video_reports from authenticated;
+-- Rechte ausdrücklich vergeben: Neuere Supabase-Projekte geben neuen Tabellen keine Rechte mehr automatisch
+-- (sonst Fehler "permission denied for table videos"). Nur das Nötige, den Rest regelt RLS.
+revoke all on public.videos, public.video_likes, public.video_saves, public.video_comments, public.video_reports from anon, authenticated;
+grant select, insert, delete on public.videos, public.video_likes, public.video_saves, public.video_comments to authenticated;
+grant insert on public.video_reports to authenticated;
 
 -- ---------- Row Level Security ----------
 drop policy if exists videos_select on public.videos;

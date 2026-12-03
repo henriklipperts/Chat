@@ -3,6 +3,14 @@
 \pset pager off
 set client_min_messages = notice;
 
+-- Rechte dürfen nicht von Supabase-Standardrechten abhängen: alles entziehen, Migration erneut einspielen
+revoke all on public.videos, public.video_likes, public.video_saves, public.video_comments, public.video_reports from anon, authenticated;
+\i migration-9.sql
+select test.ok(has_table_privilege('authenticated', 'public.videos', 'INSERT') and has_table_privilege('authenticated', 'public.video_comments', 'INSERT')
+  and has_table_privilege('authenticated', 'public.video_likes', 'DELETE') and has_table_privilege('authenticated', 'public.video_reports', 'INSERT')
+  and not has_table_privilege('authenticated', 'public.video_reports', 'SELECT') and not has_table_privilege('authenticated', 'public.videos', 'UPDATE')
+  and not has_table_privilege('anon', 'public.videos', 'SELECT'), 'Rechte ausdrücklich vergeben (ohne Supabase-Standardrechte)');
+
 -- ---------- Testdaten (als postgres) ----------
 insert into auth.users (id, email, raw_user_meta_data) values
   ('b1000000-0000-0000-0000-000000000001', 'vera@test', '{"username":"vera"}'),
