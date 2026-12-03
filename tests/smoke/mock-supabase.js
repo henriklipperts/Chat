@@ -88,6 +88,7 @@ export function createClient() {
       getSession: async () => ({ data: { session: M().me ? { user: { id: M().me } } : null } }),
       onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
       signOut: async () => ({}),
+      signUp: async o => { log('signUp', o); return { data: { session: null, user: null }, error: null }; },
     },
     from: t => new Q(t),
     rpc: async (name, args) => {

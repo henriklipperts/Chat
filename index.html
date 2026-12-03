@@ -2,6 +2,10 @@
 <html lang="de" data-theme="light" data-accent="violet">
 <head>
 <meta charset="utf-8">
+<!-- Sicherheit: Content-Security-Policy. Erlaubt nur eigene Skripte, supabase-js von jsDelivr und Verbindungen zu Supabase.
+     Bilder dürfen von https-Seiten kommen (Link-Vorschau). frame-ancestors/HSTS gehen per Meta-Tag nicht (GitHub Pages setzt keine eigenen Header). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.supabase.co; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Chat</title>
 <meta name="color-scheme" content="light dark">
@@ -13,11 +17,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Chat">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<!-- Theme und Akzentfarbe vor dem ersten Zeichnen setzen (kein Aufblitzen). Gleiche Logik wie applyAppearance() in app.js. -->
-<script>try{var d=document.documentElement,t=localStorage.getItem('theme')||'system';d.dataset.theme=(t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';d.dataset.accent=localStorage.getItem('accent')||'violet'}catch(e){}</script>
+<!-- Theme und Akzentfarbe vor dem ersten Zeichnen setzen (kein Aufblitzen) -->
+<script src="theme-init.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="extras.css">
 <link rel="stylesheet" href="calls.css">
+<link rel="stylesheet" href="legal.css">
 </head>
 <body>
 

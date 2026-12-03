@@ -2,6 +2,7 @@
 // und Sounds als Chat-Nachricht. Wird von app.js erst geladen, wenn es gebraucht wird (Tab oder Sound-Knopf im Chat).
 // Die Regeln (wer darf was, Größe, Formate) erzwingt die Datenbank (migration-8.sql), hier nur die Oberfläche.
 
+import { openReport } from './legal.js';
 let C = null;   // Hilfen aus app.js (siehe soundsModule() dort)
 const T = { list: [], favs: new Set(), filter: 'all', q: '', loaded: false, loading: null, err: null, live: null, built: false };
 
@@ -450,6 +451,10 @@ function openDetails(s) {
     const drawFav = () => { fb.replaceChildren(ico('star'), mk('span', null, T.favs.has(s.id) ? 'Favorit ✓' : 'Zu Favoriten')); fb.classList.toggle('on', T.favs.has(s.id)); };
     fb.onclick = async () => { await toggleFav(s); drawFav(); };
     drawFav(); row.append(pb, fb); box.append(row);
+    if (s.created_by && s.created_by !== C.me.id) {
+      const rb = mk('button', 'ghost danger'); rb.type = 'button'; rb.append(ico('flag'), mk('span', null, 'Melden'));
+      rb.onclick = () => openReport('sound', s.id, `${s.emoji || '🔊'} ${s.name}`); row.append(rb);
+    }
     C.plPaint(true);
     if (!canEdit(s)) { box.append(mk('p', 'hint', 'Nur wer den Sound erstellt hat, kann ihn umbenennen oder löschen.')); return; }
     const form = mk('div'); box.append(form);

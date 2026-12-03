@@ -10,11 +10,11 @@ const PAGE = 50;
 const STORAGE_WARN = 800 * 1024 ** 2;   // Warnung ab 800 MB (Gratis-Plan: 1 GB Speicher)
 const BUCKETS = { 'chat-media': 'Medien', avatars: 'Bilder', sounds: 'Sounds', videos: 'Videos' };
 
-const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['videos', 'Videos'], ['log', 'Protokoll']];
+const TABS = [['overview', 'Übersicht'], ['reports', 'Meldungen'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['videos', 'Videos'], ['log', 'Protokoll']];
 const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
   unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
-  set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', delete_group: 'Gruppe gelöscht',
+  set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', resolve_report: 'Meldung erledigt', delete_reported: 'Gemeldetes gelöscht', delete_group: 'Gruppe gelöscht',
 };
 
 /* ---------- Hilfen ---------- */
@@ -134,7 +134,7 @@ function selectTab(k) {
   A.tabBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   A.body.replaceChildren(); A.body.scrollTop = 0;
   const wrap = C.mk('div', 'adm-wrap'); A.body.append(wrap); A.wrap = wrap;
-  ({ overview: tabOverview, groups: tabGroups, dms: tabDms, users: tabUsers, videos: tabVideos, log: tabLog })[k](wrap);
+  ({ overview: tabOverview, reports: tabReports, groups: tabGroups, dms: tabDms, users: tabUsers, videos: tabVideos, log: tabLog })[k](wrap);
 }
 
 /* ---------- Übersicht ---------- */
@@ -441,6 +441,59 @@ async function openUser(id) {
   });
 }
 function afterUserChange() { if (A?.tab === 'users' && !A.group) A.lists.users?.reload(); }
+
+/* ---------- Meldungen (Nachrichten, Sounds, Nutzer, Videos, Kommentare) ---------- */
+const RKIND = { message: 'Nachricht', sound: 'Sound', user: 'Person', video: 'Video', comment: 'Video-Kommentar' };
+function tabReports(wrap) {
+  A.sub.textContent = 'Gemeldete Inhalte. Aus Privatchats nur die gemeldete Nachricht';
+  let open = true;
+  const seg = C.mk('div', 'tabs adm-seg');
+  const opts = [[true, 'Offen'], [false, 'Erledigt']];
+  const bs = opts.map(([k, t]) => { const b = btn(k === open ? 'on' : '', t, () => { open = k; bs.forEach((x, i) => x.classList.toggle('on', opts[i][0] === k)); A.lists.reports.reload(); }); seg.append(b); return b; });
+  A.lists.reports = listTab(wrap, {
+    extra: seg, empty: open ? 'Keine offenen Meldungen. 🎉' : 'Noch nichts erledigt.',
+    load: async (_, off) => {
+      try { return await rpc('admin_list_reports', { p_open: open, p_limit: PAGE, p_offset: off }); }
+      catch (e) { if (/PGRST202|Funktion fehlt|could not find/i.test(e.message)) throw new Error('migration-18.sql fehlt noch (siehe README, Abschnitt „Rechtliches und Sicherheit“).'); throw e; }
+    },
+    item: r => {
+      const li = C.mk('div', 'li adm-li adm-rep');
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, RKIND[r.kind] || r.kind);
+      if (r.kind === 'message') nm.append(C.mk('span', 'adm-pill', r.room_kind === 'dm' ? 'Privatchat' : (r.room_name || 'Gruppe')));
+      if (Number(r.open_same) > 1) nm.append(C.mk('span', 'adm-pill bad', `${num(r.open_same)}× gemeldet`));
+      if (!r.still_there) nm.append(C.mk('span', 'adm-pill', 'schon gelöscht'));
+      t.append(nm);
+      if (r.snapshot) t.append(C.mk('span', 'stat adm-wrap-text adm-snap', r.kind === 'user' ? '@' + r.snapshot : r.snapshot));
+      else if (r.media_type) t.append(C.mk('span', 'stat', { image: '📷 Foto', audio: '🎤 Sprachnachricht', sound: '🔊 Sound' }[r.media_type] || r.media_type));
+      t.append(C.mk('span', 'stat', `${r.kind === 'user' ? 'Person' : 'Von'}: ${r.target_name || 'gelöschtes Konto'} · Grund: ${r.reason || '–'}`));
+      t.append(C.mk('span', 'stat', `gemeldet von ${r.reporter || 'gelöschtem Konto'} · ${fmtRel(r.created_at)}${r.resolved_at ? ' · erledigt ' + fmtRel(r.resolved_at) + (r.action === 'delete' ? ' (gelöscht)' : '') : ''}`));
+      li.append(t);
+      if (!r.resolved_at) {
+        const acts = C.mk('div', 'adm-ract');
+        if (r.src === 'v') {
+          acts.append(btn('ghost sm', 'Im Reiter Videos', () => selectTab('videos')));
+        } else {
+          if ((r.kind === 'message' || r.kind === 'sound') && r.still_there) acts.append(btn('ghost sm danger', 'Löschen', () => confirmSheet({
+            title: r.kind === 'message' ? 'Gemeldete Nachricht löschen?' : 'Gemeldeten Sound löschen?',
+            text: 'Wird für alle gelöscht und die Meldung als erledigt markiert. Steht im Protokoll.', ok: 'Löschen',
+            onOk: async () => {
+              const res = await rpc('admin_resolve_report', { p_id: r.id, p_delete: true });
+              if (res?.path) C.sb.storage.from(r.kind === 'sound' ? 'sounds' : 'chat-media').remove([res.path]).catch(() => {});
+              C.toast('Gelöscht'); A.lists.reports.reload();
+            },
+          })));
+          if (r.target_user) acts.append(btn('ghost sm', 'Person', () => openUser(r.target_user)));
+          acts.append(btn('ghost sm', 'Erledigt', async () => {
+            try { await rpc('admin_resolve_report', { p_id: r.id, p_delete: false }); C.toast('Als erledigt markiert'); A.lists.reports.reload(); }
+            catch (e) { C.toast(errText(e)); }
+          }));
+        }
+        li.append(acts);
+      }
+      return li;
+    },
+  });
+}
 
 function tabLog(wrap) {
   A.sub.textContent = 'Alle Moderationsaktionen, neueste zuerst';

@@ -5,6 +5,7 @@ import { linkSegments, previewUrl } from './links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
+import { initLegal, openLegal, legalFromHash, legalLinks, consentFields, signupMeta, checkConsent, openReport, downloadMyData, openDelete, placeholdersOpen } from './legal.js';
 
 const $ = s => document.querySelector(s);
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -84,6 +85,7 @@ const ICONS = {
   micoff: '<line x1="2" y1="2" x2="22" y2="22"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
   flip: '<path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2l.8.8"/><polyline points="15.2 10 15.2 12.4 12.8 12.4"/><path d="M15 14.5a3 3 0 0 1-5.2 2l-.8-.8"/><polyline points="8.8 18 8.8 15.6 11.2 15.6"/>',
   hangup: '<path d="M3.6 14.4c4.6-4.3 12.2-4.3 16.8 0 .6.6.6 1.5 0 2.1l-1.7 1.6c-.5.5-1.3.5-1.9.1l-2-1.4c-.4-.3-.6-.7-.6-1.2v-1.8c-2-.6-4.4-.6-6.4 0v1.8c0 .5-.2.9-.6 1.2l-2 1.4c-.6.4-1.4.4-1.9-.1l-1.7-1.6c-.6-.6-.6-1.5 0-2.1z" fill="currentColor" stroke="none"/>',
+  flag: '<path d="M4 22V4"/><path d="M4 4h12l-2 4 2 4H4"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
@@ -113,6 +115,12 @@ const CTX = {
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
+initLegal({
+  get sb() { return S.sb; }, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
+  profile: () => S.profile, isSiteAdmin: () => S.siteAdmin,
+  signOut: async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); location.reload(); },
+  afterDelete: async () => { try { await pushUnsubscribe(false); } catch {} try { await S.sb.auth.signOut(); } catch {} lsSet('tab', 'chats'); setTimeout(() => location.reload(), 900); },
+});
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
 function show(id) { for (const x of ['#setup', '#auth', '#app']) $(x).classList.toggle('hidden', x !== id); }
 function hue(u) { return (u && u.color != null) ? u.color : 40; }
@@ -424,7 +432,7 @@ function openVideoFromHash() {
   setTab('vid');
   videosModule().then(mod => mod.openVideo(videoCtx(), $('#vid'), m[1])).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
 }
-addEventListener('hashchange', () => { if (S.me) { openRoomFromHash(); openVideoFromHash(); } });
+addEventListener('hashchange', () => { if (legalFromHash()) return; if (S.me) { openRoomFromHash(); openVideoFromHash(); } });
 
 /* ---------- Push-Nachrichten (Web Push) ---------- */
 const pushConfigured = !!VAPID_PUBLIC_KEY && !VAPID_PUBLIC_KEY.includes('DEIN');
@@ -462,16 +470,21 @@ async function init() {
   S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const { data: { session } } = await S.sb.auth.getSession();
   S.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') location.reload(); });
+  legalFromHash();
   if (session) await startApp(session.user);
   else { show('#auth'); if (pendingJoin()) { $('#a-msg').className = 'msg-line ok'; $('#a-msg').textContent = 'Du wurdest in eine Gruppe eingeladen. Melde dich an oder registriere dich.'; } }
 }
 
 /* ---------- Auth ---------- */
 let mode = 'login';
+// Registrierung: Alter und Zustimmung (legal.js); unten im Login-Fenster die Links zu den Rechtstexten
+const CONSENT = consentFields(); CONSENT.el.classList.add('hidden'); $('#a-go').before(CONSENT.el);
+$('#auth .panel').append(legalLinks());
 document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => {
   mode = b.dataset.m;
   document.querySelectorAll('#auth-tabs button').forEach(x => x.classList.toggle('on', x === b));
   $('#lbl-user').classList.toggle('hidden', mode !== 'signup');
+  CONSENT.el.classList.toggle('hidden', mode !== 'signup');
   $('#a-go').textContent = mode === 'signup' ? 'Konto erstellen' : 'Anmelden';
   $('#a-pass').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
   $('#a-msg').textContent = '';
@@ -484,12 +497,13 @@ $('#auth-form').addEventListener('submit', async e => {
   try {
     if (mode === 'signup') {
       if (!/^[A-Za-z0-9_.-]{3,20}$/.test(user)) throw new Error('Benutzername: 3–20 Zeichen (Buchstaben, Zahlen, _ . -)');
+      const consent = CONSENT.read();
       const { data: free } = await S.sb.rpc('username_free', { p: user });
       if (free === false) throw new Error('Dieser Benutzername ist schon vergeben.');
-      const { data, error } = await S.sb.auth.signUp({ email, password: pass, options: { data: { username: user } } });
+      const { data, error } = await S.sb.auth.signUp({ email, password: pass, options: { data: { username: user, ...signupMeta(consent) } } });
       if (error) throw error;
       if (!data.session) { msg.className = 'msg-line ok'; msg.textContent = 'Fast geschafft: Bestätige deine E-Mail und melde dich dann an.'; return; }
-      await startApp(data.user);
+      await startApp(data.user, consent);
     } else {
       const { data, error } = await S.sb.auth.signInWithPassword({ email, password: pass });
       if (error) throw error;
@@ -502,11 +516,13 @@ $('#auth-form').addEventListener('submit', async e => {
 });
 
 /* ---------- App laden ---------- */
-async function startApp(user) {
+async function startApp(user, consent) {
   S.me = user;
   const { data: p } = await S.sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
   if (!p) { toast('Profil wird angelegt… bitte kurz neu laden.'); show('#auth'); return; }
   S.profile = p; S.users.set(p.id, p);
+  // Nutzungsbedingungen/Datenschutz: ohne aktuelle Zustimmung erst der Dialog (fehlt migration-18.sql, geht es einfach weiter)
+  await checkConsent(consent);
   show('#app');
   renderMe();
   setBanned(!!p.banned_at);
@@ -1229,6 +1245,7 @@ function msgEl(m, first, last) {
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
     if (!S.banned && !m.game_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
     if (mine && m.body && !poll && !m.game_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (!mine && !m.game_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
       ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }
@@ -2271,7 +2288,8 @@ async function openProfile(id) {
         b.disabled = false; if (error) return toast(error.message);
         closeModal(); await loadRooms(); renderRooms(); openRoom(data);
       };
-      w.append(b);
+      const rp = mk('button', 'ghost danger lg-rep', 'Person melden'); rp.type = 'button'; rp.onclick = () => openReport('user', id, u.username);
+      w.append(b, rp);
     }
   });
 }
@@ -2495,6 +2513,17 @@ $('#btn-set').onclick = () => openModal(box => {
     try { await pushSubscribe(); toast('Push-Nachrichten sind aktiv'); }
     catch (err) { toast('Push konnte nicht eingerichtet werden: ' + (err.message || err)); }
   }, !hasN), hasN ? 'Auch bei geschlossener App' : 'Nicht verfügbar. Installiere die App über Teilen → Zum Home-Bildschirm.');
+
+  const gl = group('Rechtliches und Daten');
+  [['agb', 'Nutzungsbedingungen'], ['datenschutz', 'Datenschutzerklärung'], ['impressum', 'Impressum'], ['jugendschutz', 'Jugendschutz und Hilfe']].forEach(([k, t]) => {
+    const lr = row(gl, t, ico('chev'), null, 'clk'); lr.setAttribute('role', 'button'); lr.tabIndex = 0;
+    lr.onclick = () => openLegal(k); lr.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openLegal(k); } };
+  });
+  const dlb = mk('button', 'ghost', 'Herunterladen'); dlb.type = 'button'; dlb.onclick = downloadMyData;
+  row(gl, 'Meine Daten', dlb, 'Alles, was zu deinem Konto gespeichert ist (JSON-Datei)');
+  const delb = mk('button', 'ghost danger', 'Löschen'); delb.type = 'button'; delb.onclick = () => S.siteAdmin ? toast('Site-Admins können ihr Konto nicht selbst löschen.') : openDelete();
+  row(gl, 'Konto löschen', delb, 'Konto und alle deine Inhalte endgültig');
+  if (S.siteAdmin && placeholdersOpen()) box.append(mk('p', 'hint bad', 'Admin-Hinweis: Im Impressum fehlen noch Name, Anschrift oder E-Mail (config.js → BETREIBER).'));
 
   const g4 = group('Konto');
   const dice = mk('button', 'ghost', 'Neu würfeln'); dice.type = 'button';

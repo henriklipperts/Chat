@@ -14,3 +14,16 @@ export const VAPID_PUBLIC_KEY = 'BMseoIQFWTLBolnOEnB36GP2jz0vPdMKZ5NyUlLsmK7iaYn
 //   { urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }
 export const ICE_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 export const TURN_FUNCTION = 'turn-credentials';   // '' = Edge Function nicht benutzen
+
+// ---------- Betreiber (Impressum, Datenschutz, Nutzungsbedingungen) ----------
+// BITTE AUSFÜLLEN: Die Platzhalter in eckigen Klammern erscheinen sonst rot markiert in den Rechtstexten der App.
+// Ladungsfähige Anschrift (kein Postfach). Die E-Mail muss erreichbar sein, Anfragen innerhalb eines Monats beantworten.
+export const BETREIBER = {
+  name: '[VORNAME NACHNAME]',
+  strasse: '[STRASSE HAUSNUMMER]',
+  ort: '[PLZ ORT]',
+  email: '[E-MAIL]',
+  telefon: '',                                  // freiwillig, leer lassen = wird nicht angezeigt
+  bundesland: '[BUNDESLAND]',                   // für die zuständige Datenschutz-Aufsichtsbehörde
+  supabaseRegion: '[REGION, z. B. EU (Frankfurt)]',   // Supabase Dashboard → Project Settings → General → Region
+};
