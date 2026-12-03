@@ -29,7 +29,7 @@ export function boardEl(b, o = {}) {
     let cls = 'cs-sq ' + ((r + c) & 1 ? 'd' : 'l');
     if (o.last && (o.last.from === sq || o.last.to === sq)) cls += ' last';
     if (o.sel === sq) cls += ' sel';
-    if (o.check === sq) cls += ' chk';
+    if (o.check === sq) cls += ' cs-chk';   // nicht „chk“: so heißt in style.css schon die Checkbox-Zeile (min-height 44px, margin) und das Brett verrutschte
     if (o.targets?.has(sq)) cls += o.targets.get(sq) ? ' tgt cap' : ' tgt';
     if (o.mini) { const s = mk('span', cls); if (v) s.append(pieceEl(v)); el.append(s); continue; }
     const cell = mk('button', cls); cell.type = 'button';
@@ -48,13 +48,16 @@ export function miniBoard() { return boardEl(START, { mini: true }); }
 // Brett mit Auswahl: erst eigene Figur antippen, dann Zielfeld. Bauer auf der letzten Reihe: Figur wählen.
 // key: Spiel-id (Auswahl bleibt beim Neuzeichnen erhalten). opts: { pos, flip, me (Farbe 1/2), enabled, last, onMove(from, to, promo) }
 const SEL = new Map();
+const PRM = new Map();   // Spiel-id → offene Umwandlungs-Auswahl { from, to }
 function interactiveBoard(key, opts) {
   const wrap = mk('div', 'cs-wrap');
   const pos = opts.pos, moves = opts.enabled ? legal(clonePos(pos)) : [];
   const check = inCheck(pos) ? kingSq(pos.b, pos.turn) : -1;
   if (!opts.enabled) SEL.delete(key);
   const draw = () => {
-    const sel = SEL.get(key) ?? -1;
+    let sel = SEL.get(key) ?? -1;
+    // Auswahl von vorher, aber die Figur steht dort nicht mehr (z. B. inzwischen geschlagen): vergessen
+    if (sel >= 0 && colorOf(pos.b[sel]) !== opts.me) { SEL.delete(key); sel = -1; }
     const targets = new Map();
     if (sel >= 0) for (const m of moves) if (mFrom(m) === sel) targets.set(mTo(m), !!pos.b[mTo(m)] || (typeOf(pos.b[sel]) === 1 && mTo(m) === pos.ep));
     const bd = boardEl(pos.b, { flip: opts.flip, sel, last: opts.last, check, targets, onSquare: opts.enabled ? tap : null });
@@ -67,25 +70,34 @@ function interactiveBoard(key, opts) {
       if (needsPromo(pos, sel, sq)) return promo(sel, sq);
       SEL.delete(key); opts.onMove(sel, sq, null); return;
     }
+    // Rochade auch mit „König, dann eigener Turm“ (viele tippen den Turm statt des Zielfelds an)
+    if (sel >= 0 && typeOf(pos.b[sel]) === 6 && typeOf(pos.b[sq]) === 4 && colorOf(pos.b[sq]) === opts.me && (sq >> 3) === (sel >> 3)) {
+      const to = sq > sel ? sel + 2 : sel - 2;
+      if (moves.some(m => mFrom(m) === sel && mTo(m) === to)) { SEL.delete(key); opts.onMove(sel, to, null); return; }
+    }
     if (colorOf(pos.b[sq]) === opts.me && sq !== sel) SEL.set(key, sq);
     else SEL.delete(key);
     draw();
   };
   const promo = (from, to) => {
+    PRM.set(key, { from, to });
     const box = mk('div', 'cs-promo'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Umwandeln in');
     box.append(mk('b', null, 'Umwandeln in'));
     const row = mk('div', 'cs-prow');
     [['q', 5], ['r', 4], ['b', 3], ['n', 2]].forEach(([ch, t]) => {
-      const b = H.btn('cs-pbtn', null, () => { SEL.delete(key); box.remove(); opts.onMove(from, to, ch); });
+      const b = H.btn('cs-pbtn', null, () => { SEL.delete(key); PRM.delete(key); box.remove(); opts.onMove(from, to, ch); });
       b.append(pieceEl(t + (opts.me === 1 ? 0 : 6)), mk('small', null, NAMES[t]));
       b.setAttribute('aria-label', NAMES[t]);
       row.append(b);
     });
-    box.append(row, H.btn('ghost', 'Abbrechen', () => { box.remove(); SEL.delete(key); draw(); }));
+    box.append(row, H.btn('ghost', 'Abbrechen', () => { box.remove(); SEL.delete(key); PRM.delete(key); draw(); }));
     wrap.append(box);
     box.querySelector('button')?.focus();
   };
   draw();
+  // Umwandlungs-Auswahl war offen und die Karte wurde neu gezeichnet (z. B. Remis-Angebot kam an): wieder öffnen
+  const pr = PRM.get(key);
+  if (pr) { if (opts.enabled && moves.some(m => mFrom(m) === pr.from && mTo(m) === pr.to)) promo(pr.from, pr.to); else PRM.delete(key); }
   return wrap;
 }
 
@@ -347,7 +359,8 @@ function think(history, level) {
 export const validAi = x => x && x.kind === 'chess' && Array.isArray(x.history);
 export function newAi(level, prev) {
   const humanFirst = prev && prev.kind === 'chess' ? !prev.humanFirst : true;
-  return { kind: 'chess', level, humanFirst, history: [], status: 'active', reason: null };
+  // gid: Kennung der Partie, damit ein Zug, den der Computer noch für eine alte Partie gerechnet hat, nicht in der neuen landet
+  return { kind: 'chess', level, humanFirst, history: [], status: 'active', reason: null, gid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
 }
 function aiResult(st) {
   const r = replay(st.history);
@@ -442,12 +455,12 @@ async function computer(opts) {
   if (thinking) return;
   const st = opts.load(); if (!validAi(st) || st.status !== 'active') return;
   thinking = true;
-  const t0 = Date.now(), len = st.history.length;
+  const t0 = Date.now(), len = st.history.length, gid = st.gid;
   const mv = await think(st.history.slice(), st.level);
   await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - t0))));
   thinking = false;
   const cur = opts.load();
-  if (!validAi(cur) || cur.status !== 'active' || cur.history.length !== len) return opts.redraw();
+  if (!validAi(cur) || cur.status !== 'active' || cur.gid !== gid || cur.history.length !== len) return opts.redraw();
   if (mv) { cur.history.push(mv); finish(cur, opts); opts.save(cur); }
   opts.redraw();
 }

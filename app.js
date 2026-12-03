@@ -685,6 +685,7 @@ function gamesModule() {
       get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
       isBanned: () => S.banned, isBanError, setBanned, rooms: () => S.rooms, roomTitle, activeRoom: () => S.active,
       addIncoming, userSearch, openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); }, jumpToGame,
+      keepView,
     });
     return mod;
   }).catch(e => { gamesP = null; throw e; });

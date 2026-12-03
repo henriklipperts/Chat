@@ -101,7 +101,7 @@ export function boardEl(spec, board, opts = {}) {
 export function fillCard(slot, m) {
   slot.classList.add('gm-card'); slot.dataset.game = m.game_id;
   const g = G.get(m.game_id);
-  if (g) drawCard(slot, g);
+  if (g) paint(slot, g);
   else { slot.replaceChildren(mk('div', 'gm-load', m.body || 'Spiel wird geladen…')); queueFetch(m.game_id); }
   slot.addEventListener('click', ev => ev.stopPropagation());
 }
@@ -116,9 +116,15 @@ function queueFetch(id) {
     ids.forEach(redraw);
   }, 30);
 }
+// Karte zeichnen. Im Chat über keepView aus app.js: Wird die Karte höher oder niedriger (Brett lädt, Remis-Angebot,
+// Ergebnis), bleibt man unten bzw. die sichtbare Nachricht bleibt an ihrem Platz (Safari kennt kein overflow-anchor).
+function paint(slot, g) {
+  if (C.keepView && slot.closest('#msgs') && document.body.dataset.tab === 'chats') C.keepView(() => drawCard(slot, g));
+  else drawCard(slot, g);
+}
 function redraw(id) {
   const g = G.get(id); if (!g) return;
-  document.querySelectorAll(`.gm-card[data-game="${id}"]`).forEach(s => drawCard(s, g));
+  document.querySelectorAll(`.gm-card[data-game="${id}"]`).forEach(s => paint(s, g));
   if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine();
 }
 function statusText(g) {
@@ -141,9 +147,9 @@ function playerPill(spec, g, pc) {
   return p;
 }
 function drawCard(slot, g) {
-  if (g.kind === 'chess') { ensureUsers(g, () => drawCard(slot, G.get(g.id) || g)); return CS.drawChessCard(slot, g, slot.classList.contains('big')); }
+  if (g.kind === 'chess') { ensureUsers(g, () => paint(slot, G.get(g.id) || g)); return CS.drawChessCard(slot, g, slot.classList.contains('big')); }
   const spec = SPECS[g.kind]; if (!spec) { slot.replaceChildren(mk('div', 'gm-load', 'Unbekanntes Spiel')); return; }
-  ensureUsers(g, () => drawCard(slot, G.get(g.id) || g));
+  ensureUsers(g, () => paint(slot, G.get(g.id) || g));
   const mine = pieceOf(g) > 0, my = isMyTurn(g) && !busy.has(g.id) && !C.isBanned();
   const head = mk('div', 'gm-head');
   head.append(mk('span', 'gm-t', spec.title), mk('span', 'gm-st' + (isMyTurn(g) ? ' turn' : g.status === 'won' && g.winner === C.me.id ? ' good' : ''), statusText(g)));
@@ -184,8 +190,8 @@ async function move(id, mv) {
   if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
   const { data, error } = await C.sb.rpc('game_move', { p_game: id, p_cell: mv });
   busy.delete(id);
-  if (error) { G.set(id, g); fail(error); reloadGame(id); }
-  else apply(data, true);
+  if (error) { late.delete(id); G.set(id, g); fail(error); reloadGame(id); }
+  else { apply(data, true); flushLate(id); }
   redraw(id);
 }
 // Schachzug: sofort zeigen, Server prüft (chess_move) und bestätigt oder lehnt ab
@@ -203,8 +209,8 @@ async function chessMove(id, from, to, promo) {
   if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
   const { data, error } = await C.sb.rpc('chess_move', { p_game: id, p_from: from, p_to: to, p_promo: promo || null });
   busy.delete(id);
-  if (error) { G.set(id, g); fail(error); reloadGame(id); }
-  else apply(data, true);
+  if (error) { late.delete(id); G.set(id, g); fail(error); reloadGame(id); }
+  else { apply(data, true); flushLate(id); }
   redraw(id);
 }
 async function chessDraw(id, action) {
@@ -271,12 +277,19 @@ async function afterCreate(gid) {
   if (g) G.set(gid, norm(g));
   if (m) { C.addIncoming(m, true); C.jumpToGame(gid); }
 }
+// Echtzeit-Zeilen, die ankamen, während der eigene Zug noch unterwegs war
+const late = new Map();
+function flushLate(id) {
+  const row = late.get(id); late.delete(id);
+  if (row && apply(row, false)) eloFromRow(G.get(id));
+}
 // Neue Zeile übernehmen, wenn sie nicht älter ist als die bekannte
 function apply(row, own) {
   row = norm(row); if (!row?.id) return;
   CS.noteServerTime(row.updated_at);
   const cur = G.get(row.id);
-  if (cur && !own && busy.has(row.id)) return null;   // eigener Zug unterwegs: Antwort des Servers abwarten
+  // eigener Zug unterwegs: Antwort des Servers abwarten, die Zeile aber merken (kann schon der Antwortzug des Gegners sein)
+  if (cur && !own && busy.has(row.id)) { late.set(row.id, row); return null; }
   if (cur && cur.updated_at && row.updated_at && new Date(row.updated_at) < new Date(cur.updated_at)) return null;
   G.set(row.id, row);
   if (own) eloFromRow(row);

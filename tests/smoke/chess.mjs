@@ -19,7 +19,7 @@ const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) f
 
 const ALICE = '10000000-0000-0000-0000-000000000001', BOB = '20000000-0000-0000-0000-000000000002', CARL = '30000000-0000-0000-0000-000000000003';
 const STD = '00000000-0000-0000-0000-000000000001', D = 'd0000000-0000-0000-0000-00000000000d';
-const G4 = 'cc000000-0000-0000-0000-000000000004', G5 = 'cc000000-0000-0000-0000-000000000005', G6 = 'cc000000-0000-0000-0000-000000000006';
+const G4 = 'cc000000-0000-0000-0000-000000000004', G5 = 'cc000000-0000-0000-0000-000000000005', G6 = 'cc000000-0000-0000-0000-000000000006', G7 = 'cc000000-0000-0000-0000-000000000007', G8 = 'cc000000-0000-0000-0000-000000000008';
 // Spielzeile aus einer Zugliste (wie sie die Datenbank speichert)
 function row(id, x, o, moves, extra = {}) {
   const r = replay(moves), p = r.pos;
@@ -37,6 +37,10 @@ const GAMES = [
   row(G5, ALICE, BOB, ['a2a4', 'b7b5', 'a4b5', 'a7a6', 'b5a6', 'c8b7', 'a6a7', 'g8f6'], { message_id: 32, draw_offer: 2 }),
   // fertig: alice hat bob mit dem Schäfermatt besiegt
   row(G6, ALICE, BOB, ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], { message_id: 30, status: 'won', winner: ALICE, reason: 'checkmate', finished_at: new Date(Date.now() - 5e6).toISOString() }),
+  // alice (Weiß): König am Rand (h3) steht im Schach (Springer f4)
+  // alice (Weiß) darf kurz rochieren
+  row(G8, ALICE, BOB, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6'], { message_id: 28 }),
+  row(G7, ALICE, BOB, 'f2f3 b8a6 e1f2 f7f6 b2b3 a6b4 b1a3 a7a6 a1b1 f6f5 e2e3 b4d3 f2g3 g8f6 b1a1 d3e5 a1b1 f6h5 g3h3 e5g4 b1a1 e7e5 f1c4 e5e4 c2c3 d8g5 c4d3 a6a5 d1e2 h5f4'.split(' '), { message_id: 29 }),
 ];
 
 function setup(sc) {
@@ -57,6 +61,8 @@ function setup(sc) {
   const games = JSON.parse(JSON.stringify(sc.games));
   const messages = [
     { id: 10, room_id: STD, user_id: BOB, body: 'Wer spielt Schach?', created_at: iso(6e6), ...M0, game_id: null },
+    { id: 28, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9.8e6), ...M0, game_id: games[3].id },
+    { id: 29, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9.5e6), ...M0, game_id: games[4].id },
     { id: 30, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9e6), ...M0, game_id: games[2].id },
     { id: 32, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(5e6), ...M0, game_id: games[1].id },
     { id: 31, room_id: D, user_id: BOB, body: '🎮 Schach', created_at: iso(4e6), ...M0, game_id: games[0].id },
@@ -194,6 +200,10 @@ const browser = await chromium.launch();
   ok(await c5.locator('.cs-sq.tgt.cap').count() === 1, 'Bauer a7: nur Schlagen auf b8 möglich');
   await cell(c5, 'b8').click();
   ok(await c5.locator('.cs-promo').count() === 1, 'Umwandlung: Auswahl erscheint');
+  // Karte wird währenddessen neu gezeichnet (Echtzeit-Ereignis): Auswahl bleibt offen
+  await page.evaluate(async id => { const g = window.__MOCK.db.games.find(x => x.id === id); g.updated_at = new Date().toISOString(); (await import('./games.js')).onGameChange({ new: JSON.parse(JSON.stringify(g)) }); }, G5);
+  await page.waitForTimeout(100);
+  ok(await c5.locator('.cs-promo').count() === 1, 'Umwandlungs-Auswahl bleibt nach Neuzeichnen offen');
   await shot(page, 'ipad-quer-hell-umwandlung');
   await c5.locator('.cs-promo').getByRole('button', { name: 'Springer' }).click();
   await page.waitForTimeout(200);
@@ -207,10 +217,16 @@ const browser = await chromium.launch();
   ok((await c5.locator('.gm-st').innerText()).includes('Remis vereinbart'), 'Remis angenommen');
   ok(await c5.getByRole('button', { name: 'Revanche' }).count() === 1, 'nach Remis: Revanche');
 
+  // Rochade: König antippen, dann den eigenen Turm
+  const c8 = page.locator(`.gm-card[data-game="${G8}"]`);
+  await cell(c8, 'e1').click(); await cell(c8, 'h1').click(); await page.waitForTimeout(200);
+  const rc = await lastRpc(page, 'chess_move');
+  ok(rc && rc.p_from === sq('e1') && rc.p_to === sq('g1') && (await game(page, G8)).board[sq('f1')] === 4, 'Rochade mit König → Turm angetippt');
+
   // Matt + großes Brett
   const c6 = page.locator(`.gm-card[data-game="${G6}"]`);
   ok((await c6.locator('.gm-st').innerText()).includes('Schachmatt! Du hast gewonnen'), 'Schachmatt angezeigt');
-  ok(await c6.locator('.cs-sq.chk').count() === 1, 'matter König rot markiert');
+  ok(await c6.locator('.cs-sq.cs-chk').count() === 1, 'matter König rot markiert');
   await c6.getByRole('button', { name: 'Großes Brett' }).click();
   await page.waitForSelector('#box .gm-card.cs.big .cs-board');
   ok((await page.locator('#box .cs-moves').innerText()).includes('Dxf7#'), 'großes Brett mit Zugliste (deutsche Notation)');
@@ -220,6 +236,69 @@ const browser = await chromium.launch();
   const re = await page.evaluate(id => window.__MOCK.db.games.find(g => g.rematch_of === id), G6);
   ok(re && re.kind === 'chess' && re.player_x === BOB && await page.locator(`.gm-card[data-game="${re.id}"]`).count() === 1, 'Revanche: neues Schachspiel, bob hat Weiß');
   ok(await page.locator('#modal').isHidden(), 'Fenster nach Revanche zu');
+  await ctx.close();
+}
+
+// 1b) König am Rand im Schach: Brett bleibt ein sauberes 8×8-Gitter (früher verrutschte die Reihe des Königs,
+//     weil die Klasse „chk“ auch die Checkbox-Zeile aus style.css traf: min-height 44px und margin)
+for (const [nm, vp, mob] of [['Handy', { width: 390, height: 844 }, true], ['iPad', { width: 1180, height: 820 }, false]]) {
+  const { page, ctx } = await newPage(browser, {}, vp, 'light', { touch: mob, mobile: mob });
+  if (mob) await page.locator('.ri').filter({ hasText: 'bob' }).click(); else await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c7 = page.locator(`.gm-card[data-game="${G7}"]`);
+  await c7.locator('.cs-board').waitFor();
+  await c7.scrollIntoViewIfNeeded();
+  const grid = () => c7.locator('.cs-board').evaluate(b => {
+    const br = b.getBoundingClientRect(), cs = [...b.children].map(x => x.getBoundingClientRect());
+    const w = br.width / 8;
+    return cs.every((r, i) => Math.abs(r.width - w) < 1.5 && Math.abs(r.height - w) < 1.5 && Math.abs(r.top - br.top - Math.floor(i / 8) * w) < 1.5 && Math.abs(r.left - br.left - (i % 8) * w) < 1.5)
+      && Math.abs(br.width - br.height) < 1.5;
+  });
+  ok((await c7.locator('.gm-st').innerText()).includes('Schach! Du bist dran') && (await c7.locator('.cs-sq.cs-chk').getAttribute('aria-label')).startsWith('h3'), `${nm}: König auf h3 im Schach markiert`);
+  ok(await grid(), `${nm}: Brett mit König am Rand im Schach bleibt ein gleichmäßiges Gitter`);
+  await cell(c7, 'h3').click();
+  ok(await c7.locator('.cs-sq.sel.cs-chk').count() === 1 && await c7.locator('.cs-sq.tgt').count() === 1, `${nm}: König im Schach wählbar, ein Fluchtfeld (g3)`);
+  ok(await grid(), `${nm}: auch mit gewähltem König gleichmäßiges Gitter`);
+  if (mob) await shot(page, 'handy-hell-koenig-rand-schach');
+  await cell(c7, 'g3').click(); await page.waitForTimeout(200);
+  ok((await lastRpc(page, 'chess_move'))?.p_to === sq('g3') && await c7.locator('.cs-sq.cs-chk').count() === 0, `${nm}: König zieht aus dem Schach, Markierung weg`);
+  await ctx.close();
+}
+
+// 1c) Schnelle Antwort des Gegners kommt per Echtzeit an, während der eigene Zug noch zum Server unterwegs ist
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c4 = page.locator(`.gm-card[data-game="${G4}"]`);
+  await c4.locator('.cs-board').waitFor();
+  // Server antwortet langsam; währenddessen zieht bob schon (Echtzeit)
+  await page.evaluate(() => { const f = window.__MOCK.rpc.chess_move; window.__MOCK.rpc.chess_move = async a => { const r = await f(a); await new Promise(x => setTimeout(x, 400)); return r; }; });
+  await cell(c4, 'e7').click(); await cell(c4, 'e5').click();
+  await page.waitForTimeout(100);
+  await opponentMoves(page, G4, 'g1f3');
+  await page.waitForTimeout(600);
+  ok((await c4.locator('.gm-st').innerText()).includes('Du bist dran') && (await c4.locator('.cs-info').innerText()).includes('Sf3'), 'Antwortzug während des eigenen Zugs geht nicht verloren');
+  await ctx.close();
+}
+
+// 1d) Scrollen im Chat (Handy, ohne overflow-anchor wie Safari): nach dem Öffnen unten, Karte wächst unten → bleibt unten,
+//     Karte weiter oben wächst → sichtbare Nachricht bleibt stehen
+{
+  const { page, ctx } = await newPage(browser, {}, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
+  await page.addStyleTag({ content: '#msgs, #msgs *{overflow-anchor:none !important}' });
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  await page.waitForTimeout(800);
+  const dist = () => page.evaluate(() => { const b = document.querySelector('#msgs'); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight); });
+  const offer = (id, pc) => page.evaluate(async ([id, pc]) => { const g = window.__MOCK.db.games.find(x => x.id === id); g.draw_offer = pc; g.updated_at = new Date().toISOString(); (await import('./games.js')).onGameChange({ new: JSON.parse(JSON.stringify(g)) }); }, [id, pc]);
+  ok(await dist() < 5, 'Chat mit Schach-Karten öffnet ganz unten (Karten laden nach)');
+  await offer(G4, 1); await page.waitForTimeout(300);
+  ok(await dist() < 5, 'Remis-Angebot in der untersten Karte: Ansicht bleibt unten');
+  // so scrollen, dass G7 ganz oberhalb liegt (G6 ist die oberste sichtbare Nachricht) und G5 sichtbar ist
+  await page.evaluate(id => { const b = document.querySelector('#msgs'), c = b.querySelector(`.gm-card[data-game="${id}"]`).closest('.m');
+    b.scrollTop += c.getBoundingClientRect().top - b.getBoundingClientRect().top + 20; b.dispatchEvent(new Event('scroll')); }, G6);
+  await page.waitForTimeout(300);
+  const c5 = page.locator(`.gm-card[data-game="${G5}"]`), y0 = (await c5.boundingBox()).y;
+  await offer(G7, 2); await page.waitForTimeout(300);
+  ok(Math.abs((await c5.boundingBox()).y - y0) < 2, 'Karte weiter oben wird höher: sichtbare Karte springt nicht');
   await ctx.close();
 }
 
@@ -276,6 +355,14 @@ const browser = await chromium.launch();
   await W.getByRole('button', { name: 'Nochmal' }).click();
   await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 1, null, { timeout: 8000 });
   ok((await W.locator('.gm-aitop').innerText()).includes('Schwarz') && await W.locator('.cs-sq').first().getAttribute('aria-label') === 'h1, weißer Turm', 'zweite Partie: ich spiele Schwarz, Brett gedreht, Computer hat begonnen');
+  // Stufe wechseln, während der Computer noch rechnet: sein Zug darf nicht in der neuen Partie landen
+  await W.locator('.chip', { hasText: 'Mittel' }).click();          // ich Weiß, ich bin dran
+  await W.locator('.chip', { hasText: 'Schwer' }).click();          // ich Schwarz, Computer rechnet (schwer: ~2,5 s)
+  ok((await W.locator('.gm-big-st').innerText()).includes('Computer denkt'), 'Computer rechnet den ersten Zug');
+  await W.locator('.chip', { hasText: 'Leicht' }).click();          // neue Partie: ich Weiß
+  await page.waitForTimeout(3500);
+  const cur = await page.evaluate(() => JSON.parse(localStorage.getItem('games_ai_cur')));
+  ok(cur.humanFirst && cur.history.length === 0 && (await W.locator('.gm-big-st').innerText()).includes('Du bist dran'), 'alter Computerzug landet nicht in der neuen Partie');
   await ctx.close();
 }
 
