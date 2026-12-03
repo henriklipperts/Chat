@@ -202,7 +202,7 @@ werden erst geladen, wenn der Tab zum ersten Mal geöffnet wird. Videos sehen nu
 |---|---|---|
 | Länge | 30 Sekunden | App und Datenbank |
 | Dateigröße | 15 MB | Bucket und Datenbank |
-| Videos pro Person | 3 | Datenbank |
+| Videos pro Person | 5 | Datenbank |
 | alle Videos zusammen | 500 MB | Datenbank |
 
 Vor dem Hochladen verkleinert die App das Video im Browser auf höchstens 720 p (kurze Seite) und etwa 1,2 Mbit/s

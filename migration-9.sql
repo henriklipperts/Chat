@@ -8,7 +8,7 @@
 --
 -- Grenzen wegen des Gratis-Plans (1 GB Speicher, begrenzter Datenverkehr):
 --   * höchstens 30 Sekunden und 15 MB pro Video (die App verkleinert vorher auf 720p)
---   * höchstens 3 Videos pro Person
+--   * höchstens 5 Videos pro Person
 --   * alle Videos zusammen höchstens 500 MB (Platz für Chat-Bilder und Sounds bleibt frei)
 -- Sichtbar nur für angemeldete Nutzer. Der Bucket "videos" ist privat (signierte URLs).
 -- Gesperrte Nutzer können nichts hochladen, liken, kommentieren oder melden.
@@ -20,7 +20,7 @@ returns jsonb language sql immutable set search_path = public as $$
   select jsonb_build_object(
     'max_seconds', 30,
     'max_bytes', 15 * 1024 * 1024,
-    'max_per_user', 3,
+    'max_per_user', 5,
     'max_total_bytes', 500 * 1024 * 1024,
     'max_description', 150,
     'max_comment', 500
@@ -130,7 +130,7 @@ create policy video_reports_insert on public.video_reports for insert to authent
 
 -- ---------- Prüfungen beim Schreiben ----------
 -- Neues Video: Datei muss schon im Bucket liegen (im eigenen Ordner), Größe kommt aus dem Speicher,
--- nicht vom Client. Höchstens 3 Videos pro Person und 500 MB insgesamt.
+-- nicht vom Client. Höchstens 5 Videos pro Person und 500 MB insgesamt.
 create or replace function public.videos_before_insert()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare lim jsonb := public.video_limits(); sz bigint; n int; total bigint;
@@ -149,7 +149,7 @@ begin
   if coalesce(sz, 0) > (lim->>'max_bytes')::bigint then raise exception 'Video: höchstens 15 MB'; end if;
   new.size_bytes := coalesce(sz, 0);
   select count(*) into n from public.videos where user_id = new.user_id;
-  if n >= (lim->>'max_per_user')::int then raise exception 'Du hast schon 3 Videos. Lösche eins, um ein neues hochzuladen.'; end if;
+  if n >= (lim->>'max_per_user')::int then raise exception 'Du hast schon % Videos. Lösche eins, um ein neues hochzuladen.', n; end if;
   select coalesce(sum(size_bytes), 0) into total from public.videos;
   if total + new.size_bytes > (lim->>'max_total_bytes')::bigint then raise exception 'Der Speicher für Videos ist voll'; end if;
   new.created_at := now();
@@ -211,7 +211,7 @@ values ('videos', 'videos', false, 15728640, array['video/mp4', 'video/webm', 'v
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 -- Hochladen erlaubt? Eigener Ordner, nicht gesperrt, unter den Grenzen. Halbe Uploads zählen mit,
--- deshalb höchstens 8 Dateien im eigenen Ordner (3 Videos + 3 Vorschaubilder + Reserve).
+-- deshalb höchstens 2 × max_per_user + 2 Dateien im eigenen Ordner (Videos + Vorschaubilder + Reserve).
 create or replace function public.video_upload_allowed(p_name text)
 returns boolean language plpgsql security definer stable set search_path = public as $$
 declare lim jsonb := public.video_limits(); f text[]; uid uuid := auth.uid();
@@ -221,7 +221,7 @@ begin
   if coalesce(array_length(f, 1), 0) <> 1 or f[1] <> uid::text then return false; end if;
   if p_name !~* '/[0-9a-z-]{1,64}\.(mp4|webm|mov|jpg)$' then return false; end if;
   if (select count(*) from public.videos where user_id = uid) >= (lim->>'max_per_user')::int then return false; end if;
-  if (select count(*) from storage.objects where bucket_id = 'videos' and name like uid::text || '/%') >= 8 then return false; end if;
+  if (select count(*) from storage.objects where bucket_id = 'videos' and name like uid::text || '/%') >= 2 * (lim->>'max_per_user')::int + 2 then return false; end if;
   if (select coalesce(sum((metadata->>'size')::bigint), 0) from storage.objects where bucket_id = 'videos')
      > (lim->>'max_total_bytes')::bigint - (lim->>'max_bytes')::bigint then return false; end if;
   return true;
@@ -240,7 +240,7 @@ create policy videos_obj_delete on storage.objects for delete to authenticated
 
 -- ---------- Feed ----------
 -- Alle Videos mit Zählern und eigenem Like/Speichern-Status. Die App mischt selbst (ungesehene zuerst).
--- Bei 15 bis 20 Nutzern mit je höchstens 3 Videos reicht eine Abfrage ohne Seiten.
+-- Bei 15 bis 20 Nutzern mit je höchstens 5 Videos reicht eine Abfrage ohne Seiten.
 create or replace function public.video_feed(p_id uuid default null)
 returns table (id uuid, user_id uuid, path text, poster_path text, description text, duration real,
                width int, height int, created_at timestamptz, like_count bigint, comment_count bigint, liked boolean, saved boolean, saved_at timestamptz)

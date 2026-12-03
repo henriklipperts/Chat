@@ -23,6 +23,8 @@ insert into storage.objects (bucket_id, name, metadata) values
   ('videos', 'b1000000-0000-0000-0000-000000000001/v2.mp4', '{"size":4000000}'),
   ('videos', 'b1000000-0000-0000-0000-000000000001/v3.mp4', '{"size":4000000}'),
   ('videos', 'b1000000-0000-0000-0000-000000000001/v4.mp4', '{"size":4000000}'),
+  ('videos', 'b1000000-0000-0000-0000-000000000001/v5.mp4', '{"size":4000000}'),
+  ('videos', 'b1000000-0000-0000-0000-000000000001/v6.mp4', '{"size":4000000}'),
   ('videos', 'b1000000-0000-0000-0000-000000000001/big.mp4', '{"size":20000000}'),
   ('videos', 'b2000000-0000-0000-0000-000000000002/u1.mp4', '{"size":3000000}');
 
@@ -56,8 +58,11 @@ select test.fails($q$insert into public.videos (path, duration) values ('b100000
 select test.fails($q$insert into public.videos (path, duration, description) values ('b1000000-0000-0000-0000-000000000001/v2.mp4', 10, repeat('x', 151))$q$, '150 Zeichen', 'Beschreibung höchstens 150 Zeichen');
 insert into public.videos (id, path, duration) values ('a2000000-0000-0000-0000-000000000002', 'b1000000-0000-0000-0000-000000000001/v2.mp4', 8);
 insert into public.videos (id, path, duration) values ('a3000000-0000-0000-0000-000000000003', 'b1000000-0000-0000-0000-000000000001/v3.mp4', 8);
-select test.fails($q$insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v4.mp4', 8)$q$, 'schon 3 Videos', 'höchstens 3 Videos pro Person');
-select test.ok(not public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v5.mp4'), 'vera: nach 3 Videos kein weiterer Upload');
+insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v4.mp4', 8);
+select test.ok(public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v7.mp4'), 'vera: mit 4 Videos noch Upload erlaubt');
+insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v5.mp4', 8);
+select test.fails($q$insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v6.mp4', 8)$q$, 'schon 5 Videos', 'höchstens 5 Videos pro Person');
+select test.ok(not public.video_upload_allowed('b1000000-0000-0000-0000-000000000001/v7.mp4'), 'vera: nach 5 Videos kein weiterer Upload');
 select test.fails($q$update public.videos set description = 'neu'$q$, 'permission denied', 'Videos nicht änderbar');
 reset role;
 
@@ -81,7 +86,7 @@ select test.fails('select * from public.video_reports', 'permission denied', 'Me
 do $$ declare f record; begin
   select * into f from public.video_feed() where id = 'a1000000-0000-0000-0000-000000000001';
   perform test.ok(f.like_count = 1 and f.comment_count = 3 and f.liked and f.saved, 'Feed: Zähler und eigener Status');
-  perform test.ok((select count(*) from public.video_feed()) = 4, 'Feed: alle 4 Videos');
+  perform test.ok((select count(*) from public.video_feed()) = 6, 'Feed: alle 6 Videos');
 end $$;
 select test.fails('select public.admin_video_stats()', 'Nicht erlaubt', 'udo: admin_video_stats');
 select test.fails($q$select public.admin_delete_video('a1000000-0000-0000-0000-000000000001')$q$, 'Nicht erlaubt', 'udo: admin_delete_video');
@@ -112,15 +117,15 @@ select test.ok(not public.video_upload_allowed('b3000000-0000-0000-0000-00000000
 select test.fails($q$insert into public.video_likes (video_id) values ('a2000000-0000-0000-0000-000000000002')$q$, 'gesperrt', 'gesperrt: kein Like');
 select test.fails($q$insert into public.video_comments (video_id, body) values ('a2000000-0000-0000-0000-000000000002', 'x')$q$, 'gesperrt', 'gesperrt: kein Kommentar');
 select test.fails($q$insert into public.video_reports (video_id) values ('a2000000-0000-0000-0000-000000000002')$q$, 'gesperrt', 'gesperrt: keine Meldung');
-select test.ok((select count(*) from public.video_feed()) = 4, 'gesperrt: darf weiter schauen');
+select test.ok((select count(*) from public.video_feed()) = 6, 'gesperrt: darf weiter schauen');
 reset role;
 
 -- ---------- Site-Admin ----------
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', false);
 do $$ declare s jsonb := public.admin_video_stats(); r jsonb; begin
-  perform test.ok((s->>'videos')::int = 4 and (s->>'open_reports')::int = 1, 'admin: Video-Statistik');
-  perform test.ok((s->>'video_bytes')::bigint = 40030000 + 3000000 - 3000000, 'admin: Speicher der Videos');
+  perform test.ok((s->>'videos')::int = 6 and (s->>'open_reports')::int = 1, 'admin: Video-Statistik');
+  perform test.ok((s->>'video_bytes')::bigint = 48030000, 'admin: Speicher der Videos');
   r := public.admin_list_videos(true, 50, 0);
   perform test.ok((r->>'total')::int = 1 and r->'items'->0->>'id' = 'a2000000-0000-0000-0000-000000000002', 'admin: gemeldete Videos');
   perform test.ok(jsonb_array_length(public.admin_get_video_reports('a2000000-0000-0000-0000-000000000002')) = 1, 'admin: Meldungen lesen');
@@ -136,12 +141,12 @@ select public.admin_delete_video_comment(9100);
 reset role;
 select test.ok((select count(*) from public.admin_audit_log where action in ('delete_video', 'delete_video_comment', 'resolve_video_reports')) = 3, 'admin: Protokoll');
 
--- vera: nach dem Löschen wieder Platz für ein drittes Video
+-- vera: nach dem Löschen wieder Platz für ein fünftes Video
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'b1000000-0000-0000-0000-000000000001', false);
-insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v4.mp4', 8);
-select test.ok(test.del($q$delete from public.videos where path like '%/v4.mp4'$q$) = 1, 'vera: eigenes Video löschen');
-select test.ok(test.del($q$delete from storage.objects where bucket_id = 'videos' and name = 'b1000000-0000-0000-0000-000000000001/v4.mp4'$q$) = 1, 'vera: eigene Datei löschen');
+insert into public.videos (path, duration) values ('b1000000-0000-0000-0000-000000000001/v6.mp4', 8);
+select test.ok(test.del($q$delete from public.videos where path like '%/v6.mp4'$q$) = 1, 'vera: eigenes Video löschen');
+select test.ok(test.del($q$delete from storage.objects where bucket_id = 'videos' and name = 'b1000000-0000-0000-0000-000000000001/v6.mp4'$q$) = 1, 'vera: eigene Datei löschen');
 reset role;
 
 -- Gesamtgrenze 500 MB

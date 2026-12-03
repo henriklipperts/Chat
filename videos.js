@@ -9,7 +9,7 @@ let C = null;      // Kontext aus app.js
 let V = null;      // Zustand des Tabs
 let pendingId = null;   // Video aus einem geteilten Link (#video=<id>)
 
-const LIM = { sec: 30, bytes: 15 * 1024 * 1024, perUser: 3, desc: 150, comment: 500 };
+const LIM = { sec: 30, bytes: 15 * 1024 * 1024, perUser: 5, desc: 150, comment: 500 };
 const SMALL_ENOUGH = 4 * 1024 * 1024;     // kleine MP4 werden nicht neu kodiert
 const MEDIA_CACHE = 'vid-media-v1', MEDIA_MAX = 40;
 const POSTER_CACHE = 'vid-poster-v1', POSTER_MAX = 150;
