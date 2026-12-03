@@ -48,6 +48,7 @@ create function supabase_functions.http_request() returns trigger language plpgs
 
 -- Wie Supabase: neue Tabellen und Funktionen in public bekommen automatisch Rechte für anon/authenticated/service_role
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+-- Funktionen bekommen hier bewusst KEIN automatisches Recht für authenticated: im echten Projekt fehlte es
+-- (migration-18 hat das übersehen und damit alle Chats unsichtbar gemacht). So fallen fehlende GRANTs in den Tests auf.
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;

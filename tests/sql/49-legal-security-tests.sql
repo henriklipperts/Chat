@@ -185,3 +185,24 @@ select set_config('request.jwt.claim.sub', '18000000-0000-0000-0000-000000000002
 select public.delete_my_account('lg_sam');
 reset role;
 select test.ok(not exists (select 1 from public.sounds where id = '18500000-0000-0000-0000-000000000001'), 'eigene Sounds gelöscht');
+
+-- ---------- Regression: Nach migration-18 müssen Mitglieder ihre Gruppen, Mitglieder und Nachrichten noch sehen ----------
+insert into auth.users (id, email, raw_user_meta_data) values ('18000000-0000-0000-0000-0000000000f1', 'rf@legal', '{"username":"lg_vis"}');
+insert into public.rooms (id, name, kind, is_public, created_by) values
+  ('18f00000-0000-0000-0000-0000000000f1', 'Sichtbar', 'group', false, '18000000-0000-0000-0000-0000000000f1');
+insert into public.room_members (room_id, user_id, role) values ('18f00000-0000-0000-0000-0000000000f1', '18000000-0000-0000-0000-0000000000f1', 'admin');
+insert into public.messages (room_id, user_id, body) values ('18f00000-0000-0000-0000-0000000000f1', '18000000-0000-0000-0000-0000000000f1', 'sichtbar?');
+do $$
+declare r int; m int; n int;
+begin
+  perform set_config('request.jwt.claim.sub', '18000000-0000-0000-0000-0000000000f1', true);
+  set local role authenticated;
+  select count(*) into r from public.rooms where id = '18f00000-0000-0000-0000-0000000000f1';
+  select count(*) into m from public.room_members where room_id = '18f00000-0000-0000-0000-0000000000f1';
+  select count(*) into n from public.messages where room_id = '18f00000-0000-0000-0000-0000000000f1';
+  reset role;
+  if r <> 1 or m <> 1 or n <> 1 then
+    raise exception 'Mitglied sieht eigene Gruppe nicht mehr (rooms %, members %, messages %)', r, m, n;
+  end if;
+  raise notice 'ok: Mitglied sieht Gruppe, Mitglieder und Nachrichten';
+end $$;

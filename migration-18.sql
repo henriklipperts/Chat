@@ -39,6 +39,24 @@ revoke all on public.room_invites from authenticated;
 --     (Die Funktionen aus supabase.sql waren für anon aufrufbar. Sie prüften zwar auth.uid(), aber das ist unnötig offen.)
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.username_free(text) to anon, authenticated;
+-- Die ältesten Funktionen (supabase.sql, migration-2 bis -6) hatten für angemeldete Nutzer nur das PUBLIC-Recht.
+-- is_member() steckt in den Zugriffsregeln für Gruppen, Mitglieder und Nachrichten: ohne dieses Recht ist alles leer.
+-- (Gleiche Liste wie migration-18-fix.sql)
+do $fix$
+declare f text;
+begin
+  foreach f in array array[
+    'public.is_member(uuid)', 'public.is_room_admin(uuid)', 'public.is_group_avatar_admin(text)',
+    'public.create_group(text, boolean, text[])', 'public.start_dm(text)', 'public.join_room(uuid)',
+    'public.add_member(uuid, text)', 'public.remove_member(uuid, uuid)', 'public.pin_message(bigint, boolean)',
+    'public.get_invite_code(uuid)', 'public.reset_invite_code(uuid)', 'public.join_by_code(text)',
+    'public.set_member_role(uuid, uuid, text)'
+  ] loop
+    if to_regprocedure(f) is not null then
+      execute format('grant execute on function %s to authenticated', f);
+    end if;
+  end loop;
+end $fix$;
 
 -- 1e) Nachrichten: Zeitstempel setzt der Server (vorher konnte man Nachrichten in die Zukunft datieren, die dann
 --     dauerhaft unten standen) und eine Spam-Bremse: höchstens 60 Nachrichten pro Minute und Person.
