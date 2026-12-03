@@ -133,6 +133,7 @@ async function newPage(browser, sc, vp = { width: 1180, height: 820 }, scheme = 
   await page.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) }));
   await page.route(ORIGIN + '/**', r => {
     let p = new URL(r.request().url()).pathname; if (p === '/') p = '/index.html';
+    if (p === '/vendor/supabase.js') return r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) });
     try { r.fulfill({ contentType: TYPES[extname(p)] || 'application/octet-stream', body: readFileSync(join(ROOT, p)) }); } catch { r.fulfill({ status: 404, body: '' }); }
   });
   await page.addInitScript(setup, { ...sc, games: GAMES, ids: [ALICE, BOB, CARL, STD, D] });

@@ -126,6 +126,7 @@ async function newPage(sc, vp, scheme = 'light', opts = {}) {
   await page.route('https://cdn.jsdelivr.net/**', r => r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) }));
   await page.route(ORIGIN + '/**', r => {
     let p = new URL(r.request().url()).pathname; if (p === '/') p = '/index.html';
+    if (p === '/vendor/supabase.js') return r.fulfill({ contentType: 'text/javascript', body: readFileSync(join(ROOT, 'tests/smoke/mock-supabase.js')) });
     if (p.startsWith('/__media/')) {
       media.push(p.slice(9));
       if (p.endsWith('.jpg')) { const n = Number((p.match(/v(\d)\.jpg/) || [])[1] || 1); return r.fulfill({ contentType: 'image/svg+xml', body: POSTER_SVG([260, 20, 140, 200][n - 1] || 90) }); }

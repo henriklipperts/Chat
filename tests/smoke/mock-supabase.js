@@ -2,6 +2,7 @@
 const M = () => window.__MOCK;
 const log = (...a) => (window.__calls ||= []).push(a);
 const clone = x => JSON.parse(JSON.stringify(x));
+const wait = () => (M()?.latency ? new Promise(r => setTimeout(r, M().latency)) : Promise.resolve());
 // Kurzer Ton als WAV-Data-URL (für Sound-Dateien im Bucket "sounds"), damit Abspielen im Test wirklich klappt
 const WAV_URL = (() => {
   const rate = 8000, n = rate * 0.8, b = new Uint8Array(44 + n * 2), dv = new DataView(b.buffer);
@@ -33,7 +34,8 @@ class Q {
   insert(row) { this.op = 'insert'; this.row = row; return this; }
   update(v) { this.op = 'update'; this.val = v; return this; }
   delete() { this.op = 'delete'; return this; }
-  then(res, rej) { return Promise.resolve().then(() => this.run()).then(res, rej); }
+  // M().latency (ms): simulierte Netzlaufzeit je Anfrage (Leistungsmessung tests/perf/perf.mjs), sonst sofort
+  then(res, rej) { return wait().then(() => this.run()).then(res, rej); }
   run() {
     const db = M().db; const rows = db[this.t] ||= [];
     log('from', this.t, this.op, this.sel);
@@ -93,6 +95,7 @@ export function createClient() {
     from: t => new Q(t),
     rpc: async (name, args) => {
       log('rpc', name, args);
+      await wait();
       const h = M().rpc[name];
       if (!h) return { data: null, error: { message: 'Funktion fehlt: ' + name, code: 'PGRST202' } };
       try { return { data: await h(args || {}), error: null }; } catch (e) { return { data: null, error: { message: e.message } }; }
@@ -100,7 +103,7 @@ export function createClient() {
     storage: {
       from: b => ({
         getPublicUrl: p => ({ data: { publicUrl: 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#7a9"/></svg>`) } }),
-        createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s, ps); return { data: ps.map(p => ({ path: p, signedUrl: b === 'sounds' || /\.(m4a|webm|wav)$/.test(p) ? WAV_URL : (M().images?.[p] || svgUrl(p)), error: null })), error: null }; },
+        createSignedUrls: async (ps, s) => { log('signMany', b, ps.length, s, ps); await wait(); return { data: ps.map(p => ({ path: p, signedUrl: b === 'sounds' || /\.(m4a|webm|wav)$/.test(p) ? WAV_URL : (M().images?.[p] || svgUrl(p)), error: null })), error: null }; },
         createSignedUrl: async (p, s) => { log('sign', b, p, s); if (M().sign) { const u = M().sign(b, p); if (u) return { data: { signedUrl: u }, error: null }; } if (b === 'sounds' || /\.(m4a|webm|wav)$/.test(p)) return { data: { signedUrl: WAV_URL }, error: null }; return { data: { signedUrl: M().images?.[p] || svgUrl(p) }, error: null }; },
         upload: async (p, blob, o) => {
           log('upload', b, p, blob?.size, o?.contentType);

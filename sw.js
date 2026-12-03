@@ -1,21 +1,48 @@
-// Service Worker: macht die Seite installierbar und lädt schneller. Netz zuerst, Cache als Rückfall.
-const V = 'chat-v25';
-const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './games.js', './game-rules.js', './chess-ui.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
+// Service Worker: macht die Seite installierbar und lädt schneller.
+// - App-Dateien: Netz zuerst (immer aktuell), bei langsamem oder fehlendem Netz nach 3 s der gespeicherte Stand.
+// - Fotos aus Chats (signierte Links von Supabase): einmal geladen, kommen sie danach vom Gerät. Der Schlüssel ist der
+//   Dateipfad ohne das wechselnde Token, Fotos ändern sich unter ihrem Pfad nie. Spart Ladezeit und Datenvolumen
+//   (Supabase-Freikontingent). Höchstens 400 Fotos, die ältesten fliegen raus. Abmelden löscht diesen Speicher (app.js).
+const V = 'chat-v26';
+const IMG = 'img-v1';
+const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './games.js', './game-rules.js', './chess-ui.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && !k.startsWith('vid-')).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== IMG && !k.startsWith('vid-')).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+const isChatPhoto = (req, u) => req.method === 'GET' && req.destination === 'image' && u.hostname.endsWith('.supabase.co') && u.pathname.startsWith('/storage/v1/object/sign/chat-media/');
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
+  if (isChatPhoto(e.request, u)) { e.respondWith(photo(e.request, u)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then(r => {
-    const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); return r;
-  }).catch(() => caches.match(e.request)));
+  e.respondWith(netFirst(e.request));
 });
-
+function netFirst(req) {
+  const net = fetch(req).then(r => {
+    if (r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(req, cp)); }
+    return r;
+  });
+  // langsames Netz: nach 3 s den gespeicherten Stand nehmen (falls vorhanden), das Netz aktualisiert im Hintergrund
+  const slow = new Promise(res => setTimeout(res, 3000)).then(() => caches.match(req)).then(hit => hit || net);
+  return Promise.race([net.catch(() => caches.match(req).then(hit => hit || Promise.reject(new Error('offline')))), slow]);
+}
+let puts = 0;
+async function photo(req, u) {
+  const key = u.origin + u.pathname, c = await caches.open(IMG);
+  const hit = await c.match(key);
+  if (hit) return hit;
+  let r;
+  try { r = await fetch(req.url, { mode: 'cors', credentials: 'omit' }); }
+  catch { return fetch(req); }   // ohne CORS-Freigabe: normal laden, nur nicht speichern
+  if (r.ok && r.type === 'cors') {
+    await c.put(key, r.clone());
+    if (++puts % 20 === 0) c.keys().then(ks => Promise.all(ks.slice(0, Math.max(0, ks.length - 400)).map(k => c.delete(k))));
+  }
+  return r;
+}
 // Web Push: Der Server (Edge Function send-push) schickt { title, body, tag, url }.
 // iOS verlangt, dass jede Push-Nachricht eine sichtbare Benachrichtigung zeigt.
 self.addEventListener('push', e => {

@@ -2,9 +2,9 @@
 <html lang="de" data-theme="light" data-accent="violet">
 <head>
 <meta charset="utf-8">
-<!-- Sicherheit: Content-Security-Policy. Erlaubt nur eigene Skripte, supabase-js von jsDelivr und Verbindungen zu Supabase.
+<!-- Sicherheit: Content-Security-Policy. Erlaubt nur eigene Skripte (supabase-js liegt in vendor/) und Verbindungen zu Supabase.
      Bilder dürfen von https-Seiten kommen (Link-Vorschau). frame-ancestors/HSTS gehen per Meta-Tag nicht (GitHub Pages setzt keine eigenen Header). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.supabase.co; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.supabase.co; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Chat</title>
@@ -19,6 +19,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <!-- Theme und Akzentfarbe vor dem ersten Zeichnen setzen (kein Aufblitzen) -->
 <script src="theme-init.js"></script>
+<!-- Schneller Start: alle Module, die app.js sofort braucht, gleichzeitig laden statt nacheinander (erst app.js, dann seine Importe) -->
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="vendor/supabase.js">
+<link rel="modulepreload" href="config.js">
+<link rel="modulepreload" href="emoji.js">
+<link rel="modulepreload" href="links.js">
+<link rel="modulepreload" href="polls.js">
+<link rel="modulepreload" href="extras.js">
+<link rel="modulepreload" href="voice.js">
+<link rel="modulepreload" href="legal.js">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="extras.css">
 <link rel="stylesheet" href="calls.css">

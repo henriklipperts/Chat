@@ -1,4 +1,4 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
@@ -119,7 +119,7 @@ initLegal({
   get sb() { return S.sb; }, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
   profile: () => S.profile, isSiteAdmin: () => S.siteAdmin,
   signOut: async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); location.reload(); },
-  afterDelete: async () => { try { await pushUnsubscribe(false); } catch {} try { await S.sb.auth.signOut(); } catch {} lsSet('tab', 'chats'); setTimeout(() => location.reload(), 900); },
+  afterDelete: async () => { dropListCache(); try { await pushUnsubscribe(false); } catch {} try { await S.sb.auth.signOut(); } catch {} lsSet('tab', 'chats'); setTimeout(() => location.reload(), 900); },
 });
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
 function show(id) { for (const x of ['#setup', '#auth', '#app']) $(x).classList.toggle('hidden', x !== id); }
@@ -299,7 +299,22 @@ async function compress(file, max, q, square) {
 }
 
 /* ---------- Medien-URLs (privater Speicher) ---------- */
-const urlCache = new Map();
+// Signierte Links gelten eine Stunde. Sie werden auf dem Gerät gemerkt: Nach dem Neuladen bekommt dasselbe Foto denselben
+// Link, kommt also aus dem Zwischenspeicher (Browser/Service Worker), statt neu signiert und neu heruntergeladen zu werden.
+const UC_KEY = 'signed-urls-v1';
+const urlCache = (() => {
+  const m = new Map();
+  try { const now = Date.now(); Object.entries(JSON.parse(lsGet(UC_KEY, '{}')) || {}).forEach(([k, v]) => { if (v && v.exp > now + 60e3 && typeof v.url === 'string') m.set(k, v); }); } catch {}
+  return m;
+})();
+let ucT = 0;
+function writeUrls() {
+  clearTimeout(ucT); ucT = 0;
+  const now = Date.now(), keep = [...urlCache].filter(([k, v]) => k.startsWith('chat-media:') && v.exp > now + 60e3).slice(-400);
+  try { lsSet(UC_KEY, JSON.stringify(Object.fromEntries(keep))); } catch {}
+}
+function saveUrls() { clearTimeout(ucT); ucT = setTimeout(writeUrls, 1000); }
+addEventListener('pagehide', () => { if (ucT) writeUrls(); });
 // Alle Anfragen aus einem Durchlauf (z. B. Chat öffnen) werden gesammelt und mit EINER Anfrage je Bucket signiert
 const urlWait = new Map(); let urlBatch = null;
 function mediaUrl(path, bucket = 'chat-media') {
@@ -323,6 +338,7 @@ function flushUrls() {
       if (hit) urlCache.set(k, { url: hit.signedUrl, exp: Date.now() + 3300e3 });
       urlWait.delete(k); res(hit ? hit.signedUrl : null);
     });
+    saveUrls();
   });
 }
 // Sofort verfügbare (zwischengespeicherte) URL. iOS spielt Ton nur ab, wenn play() direkt im Tipp passiert, also ohne Warten auf das Netz.
@@ -469,7 +485,7 @@ async function pushUnsubscribe(keepBrowserSub) {
 async function init() {
   S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const { data: { session } } = await S.sb.auth.getSession();
-  S.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') location.reload(); });
+  S.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') { dropListCache(); location.reload(); } });
   legalFromHash();
   if (session) await startApp(session.user);
   else { show('#auth'); if (pendingJoin()) { $('#a-msg').className = 'msg-line ok'; $('#a-msg').textContent = 'Du wurdest in eine Gruppe eingeladen. Melde dich an oder registriere dich.'; } }
@@ -518,21 +534,29 @@ $('#auth-form').addEventListener('submit', async e => {
 /* ---------- App laden ---------- */
 async function startApp(user, consent) {
   S.me = user;
-  const { data: p } = await S.sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  // Schneller Start: Profil, Chatliste, Zustimmung und Admin-Status gleichzeitig laden (vorher nacheinander).
+  // Wer schon einmal angemeldet war, sieht die Chatliste vom letzten Mal sofort; sie wird dann aufgefrischt.
+  const cached = !consent && readListCache(user.id);
+  if (cached) { show('#app'); renderMe(); setBanned(!!S.profile.banned_at); setTab(lsGet('tab', 'chats'), false); renderRoomsNow(); }
+  const profP = S.sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  S.profileP = profP.then(({ data }) => { if (data) { S.profile = data; S.users.set(data.id, data); } return data; });
+  const roomsP = loadRooms();
+  const consentP = checkConsent(consent);
+  checkSiteAdmin();
+  const p = await S.profileP;
   if (!p) { toast('Profil wird angelegt… bitte kurz neu laden.'); show('#auth'); return; }
-  S.profile = p; S.users.set(p.id, p);
   // Nutzungsbedingungen/Datenschutz: ohne aktuelle Zustimmung erst der Dialog (fehlt migration-18.sql, geht es einfach weiter)
-  await checkConsent(consent);
-  show('#app');
+  await consentP;
+  if (!cached) show('#app');
   renderMe();
   setBanned(!!p.banned_at);
-  checkSiteAdmin();
-  setTab(lsGet('tab', 'chats'), false);
+  if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
-  await loadRooms();
+  await roomsP;
   subscribe();
-  renderRooms();
-  callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {});
+  renderRoomsNow();
+  // Anrufe (calls.js) erst laden, wenn die Chatliste steht und der Browser kurz Luft hat
+  idle(() => callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {}));
   const code = pendingJoin();
   if (code) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -550,6 +574,13 @@ let _loadSeq = 0;
 // fehlten kurz alle Chats (Liste blinkte, Live-Nachrichten in der Zeit gingen verloren).
 async function loadRooms() {
   const seq = ++_loadSeq;
+  if (S.mig19 !== false) {
+    const { data, error } = await S.sb.rpc('my_chat_list');
+    if (seq !== _loadSeq) return;
+    if (!error && data && Array.isArray(data.rooms)) return applyChatList(data, seq);
+    if (error?.code === 'PGRST202' || error?.code === '42883') S.mig19 = false;   // migration-19.sql noch nicht ausgeführt
+    else if (error) return;
+  }
   const { data: mem, error } = await S.sb.from('room_members').select('last_read, rooms(*)').eq('user_id', S.me.id);
   if (error || seq !== _loadSeq) return;
   const rooms = new Map(), reads = new Map();
@@ -578,6 +609,8 @@ async function loadRooms() {
     });
     rooms.forEach((r, id) => { const pv = S.preview.get(id); if (pv && tsOf(pv) > tsOf({ created_at: r.lastTs })) r.lastTs = pv.created_at; });
     // ungelesene Erwähnungen unter den letzten Nachrichten (für das @ in der Chatliste)
+    if (!S.profile && S.profileP) await S.profileP;
+    if (seq !== _loadSeq) return;
     S.mentions.clear();
     (last || []).forEach(m => { const r = rooms.get(m.room_id); if (r?.kind === 'group' && m.user_id !== S.me.id && new Date(m.created_at) > new Date(r.last_read) && mentionsMe(m.body, S.profile?.username)) S.mentions.add(m.room_id); });
   }
@@ -587,7 +620,77 @@ async function loadRooms() {
   await loadUnread(ids);
   if (seq !== _loadSeq) return;
   updateTitle();
+  saveListCache();
 }
+// Chatliste aus my_chat_list() (migration-19.sql): alles in einer Antwort
+async function applyChatList(data, seq) {
+  (data.profiles || []).forEach(p => { if (p?.id) S.users.set(p.id, p); });
+  const rooms = new Map(), reads = new Map(), unread = new Map(), ment = new Set();
+  data.rooms.forEach(x => {
+    const r = x.room; if (!r?.id) return;
+    const room = { ...r, last_read: x.last_read, role: x.role, members: [], roles: new Map(), lastTs: r.created_at };
+    const rd = new Map();
+    (x.members || []).forEach(m => { if (!room.members.includes(m.user_id)) room.members.push(m.user_id); room.roles.set(m.user_id, m.role); rd.set(m.user_id, m.last_read); });
+    reads.set(r.id, rd);
+    rooms.set(r.id, room);
+    unread.set(r.id, Number(x.unread) || 0);
+    if (x.last) { const pv = S.preview.get(r.id); if (!pv || tsOf(x.last) >= tsOf(pv) || !pv.id) S.preview.set(r.id, x.last); }
+    const pv = S.preview.get(r.id); if (pv && tsOf(pv) > tsOf({ created_at: room.lastTs })) room.lastTs = pv.created_at;
+    if (Array.isArray(x.ment) && x.ment.length) ment.add(r.id);
+  });
+  // Erwähnungen prüft die App selbst (gleiche Regel wie im Chat); dafür braucht es den eigenen Benutzernamen
+  if (ment.size && !S.profile && S.profileP) await S.profileP;
+  if (seq !== _loadSeq) return;
+  S.mentions.clear();
+  data.rooms.forEach(x => { if (ment.has(x.room?.id) && x.ment.some(b => mentionsMe(b, S.profile?.username))) S.mentions.add(x.room.id); });
+  S.rooms = rooms; S.reads = reads;
+  RD.forEach((ts, id) => { const r = rooms.get(id); if (r) { r.last_read = ts; if (!reads.has(id)) reads.set(id, new Map()); reads.get(id).set(S.me.id, ts); } });
+  S.unread.clear(); unread.forEach((n, id) => S.unread.set(id, n));
+  RD.forEach((ts, id) => S.unread.set(id, 0));
+  if (S.active && !document.hidden) S.unread.set(S.active, 0);
+  updateTitle();
+  saveListCache();
+}
+/* Chatliste vom letzten Mal (nur auf diesem Gerät, nur für dieses Konto; beim Abmelden gelöscht) */
+const LC_KEY = 'chatlist-v1';
+function readListCache(uid) {
+  try {
+    const c = JSON.parse(lsGet(LC_KEY, 'null'));
+    if (!c || c.uid !== uid || !c.profile || !Array.isArray(c.rooms) || Date.now() - c.at > 14 * 864e5) return false;
+    S.profile = c.profile;
+    (c.users || []).forEach(u => S.users.set(u.id, u));
+    c.rooms.forEach(r => {
+      S.rooms.set(r.id, { ...r, roles: new Map(r.roles || []) });
+      S.reads.set(r.id, new Map(r.reads || []));
+      delete S.rooms.get(r.id).reads;
+      if (r.pv) S.preview.set(r.id, r.pv);
+      delete S.rooms.get(r.id).pv;
+      S.unread.set(r.id, r.unread || 0);
+    });
+    (c.mentions || []).forEach(id => S.mentions.add(id));
+    updateTitle();
+    return true;
+  } catch { return false; }
+}
+function saveListCache() {
+  if (!S.me || !S.profile) return;
+  try {
+    const ids = new Set([S.me.id]); S.rooms.forEach(r => r.members.forEach(u => ids.add(u)));
+    lsSet(LC_KEY, JSON.stringify({
+      uid: S.me.id, at: Date.now(), profile: S.profile, mentions: [...S.mentions],
+      users: [...ids].map(id => S.users.get(id)).filter(Boolean),
+      rooms: [...S.rooms.values()].map(r => ({ ...r, roles: [...r.roles], reads: [...(S.reads.get(r.id) || [])], pv: S.preview.get(r.id) || null, unread: S.unread.get(r.id) || 0 })),
+    }));
+  } catch {}
+}
+// Abmelden/Konto löschen: gemerkte Chatliste, Links und zwischengespeicherte Fotos dieses Geräts entfernen
+function dropListCache() {
+  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); } catch {}
+  try { window.caches?.keys().then(ks => ks.filter(k => k.startsWith('img-')).forEach(k => caches.delete(k))); } catch {}
+}
+addEventListener('pagehide', saveListCache);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveListCache(); });
+const idle = fn => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 200));
 // Ungelesen-Zähler: eine Abfrage (migration-8.sql), sonst wie früher eine pro Chat
 async function loadUnread(ids) {
   if (S.mig12 !== false) {
@@ -756,7 +859,14 @@ async function sendSound(snd) {
 $('#btn-snd').onclick = () => { closePops(); soundsModule().then(m => m.openChatPicker()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))); };
 
 /* ---------- Raumliste ---------- */
+// Die Chatliste wird höchstens einmal pro Bild gezeichnet (viele Live-Nachrichten, Online-Status …)
+let roomsRaf = 0, roomsT = 0;
 function renderRooms() {
+  if (roomsRaf) return;
+  roomsRaf = requestAnimationFrame(renderRoomsNow); roomsT = setTimeout(renderRoomsNow, 150);
+}
+function renderRoomsNow() {
+  cancelAnimationFrame(roomsRaf); clearTimeout(roomsT); roomsRaf = 0;
   const box = $('#roomlist'); box.replaceChildren();
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
@@ -970,7 +1080,13 @@ function keepView(fn) {
   if (bottom) pinBottom(); else restoreAnchor(a);
 }
 // Etwas ist nachträglich gewachsen (Bild geladen, Link-Vorschau, Tastatur): Ansicht korrigieren
-function settle() { if (stuck()) pinBottom(); else restoreAnchor(SC.anchor); }
+function settle() {
+  // Hat die Person gerade weggescrollt und das Scroll-Ereignis ist noch nicht verarbeitet (ein Bild lädt genau dann fertig),
+  // nicht zurück nach unten ziehen
+  const b = $('#msgs');
+  if (SC.atBottom && Date.now() >= stickUntil && distBottom() > 60 && Math.abs(b.scrollTop - (SC.progTop ?? b.scrollTop)) > 40) { SC.atBottom = false; SC.anchor = anchorOf(); }
+  if (stuck()) pinBottom(); else restoreAnchor(SC.anchor);
+}
 
 // Knopf „nach unten“ mit Zahl der neuen Nachrichten
 function updDown(d = distBottom()) {
@@ -1010,6 +1126,7 @@ function carryOver(o, n) {
   if (oi.length === ni.length) oi.forEach((im, k) => { if (im.complete && im.naturalWidth && im.dataset.p && im.dataset.p === ni[k].dataset.p) { im.onclick = ni[k].onclick; ni[k].replaceWith(im); } });
 }
 function renderMsgs(forceBottom) {
+  dropAppends();
   const b = $('#msgs');
   if (forceBottom) { stickUntil = Date.now() + 3000; SC.atBottom = true; }
   const bottom = stuck(), a = bottom ? null : anchorOf();
@@ -1037,7 +1154,36 @@ function patchMsg(m, oldId = m.id) {
   keepView(() => old.replaceWith(el));
   if (RX.id && sameId(RX.id, m.id)) renderRxPop();
 }
+// Live-Nachrichten anderer werden pro Bild gesammelt und auf einmal eingefügt: Bei vielen Nachrichten kurz hintereinander
+// misst der Browser das Layout so nur einmal statt einmal je Nachricht (vorher ruckelte es ab ~20 Nachrichten pro Sekunde).
+const AQ = { list: [], raf: 0, t: 0 };
+function queueAppend(m) {
+  AQ.list.push(m);
+  if (!AQ.raf) { AQ.raf = requestAnimationFrame(flushAppends); AQ.t = setTimeout(flushAppends, 100); }   // (versteckter Tab: kein Bild, daher auch Zeitgeber)
+}
+function dropAppends() { cancelAnimationFrame(AQ.raf); clearTimeout(AQ.t); AQ.raf = 0; AQ.list = []; }
+function flushAppends() {
+  cancelAnimationFrame(AQ.raf); clearTimeout(AQ.t); AQ.raf = 0;
+  const list = AQ.list.filter(m => S.msgs.includes(m)); AQ.list = [];
+  if (!list.length) return;
+  const b = $('#msgs'), bottom = stuck();
+  keepView(() => {
+    b.querySelector('.empty-note')?.remove();
+    const f = document.createDocumentFragment(), first = S.msgs.indexOf(list[0]);
+    // die bisher letzte Nachricht der Gruppe verliert den Avatar und bekommt die Gruppen-Ecken
+    const prev = S.msgs[first - 1], pe = prev && !isFirst(list[0], prev) ? msgNode(prev.id) : null;
+    if (pe) { const ne = msgEl(prev, isFirst(prev, S.msgs[first - 2]), false); carryOver(pe, ne); if (pe.classList.contains('sel')) ne.classList.add('sel'); pe.replaceWith(ne); }
+    for (let i = first; i < S.msgs.length; i++) {
+      const m = S.msgs[i]; if (msgNode(m.id)) continue;
+      dayBreak(f, m, S.msgs[i - 1]); f.append(msgEl(m, isFirst(m, S.msgs[i - 1]), isLast(m, S.msgs[i + 1])));
+    }
+    b.append(f);
+  });
+  if (bottom) toBottom(); else { SC.newCount += list.length; updDown(); }
+}
 function appendMsg(m, mine) {
+  if (!mine) return queueAppend(m);
+  if (AQ.list.length) flushAppends();   // Reihenfolge bleibt erhalten
   const b = $('#msgs'), bottom = mine || stuck();
   const i = S.msgs.indexOf(m), prev = S.msgs[i - 1], first = isFirst(m, prev);
   keepView(() => {
@@ -1079,11 +1225,32 @@ function loadOlder() {
     if (sids.length) await loadSoundInfos(sids).catch(() => {});
     if (S.active !== rid) return false;
     SC.hasMore = (data || []).length >= PAGE;
-    S.msgs = [...rows, ...S.msgs];
-    renderMsgs();
+    prependMsgs(rows);
     return rows.length > 0;
   })().finally(() => { SC.loadingOld = null; });
   return SC.loadingOld;
+}
+// Ältere Nachrichten oben einfügen, ohne die ganze Liste neu zu bauen (vorher: alle Nachrichten neu gezeichnet)
+function prependMsgs(rows) {
+  const b = $('#msgs'), oldFirst = S.msgs[0], oldNode = oldFirst && msgNode(oldFirst.id);
+  S.msgs = [...rows, ...S.msgs];
+  if (!rows.length && SC.hasMore) return;
+  if (!oldNode || AQ.list.length) return renderMsgs();
+  keepView(() => {
+    // oben: Hinweis „werden geladen“ und der Tagestrenner vor der bisher ersten Nachricht kommen neu
+    let k = b.firstElementChild;
+    while (k && k !== oldNode) { const nx = k.nextElementSibling; if (k.classList.contains('day')) k.remove(); k = nx; }
+    const f = document.createDocumentFragment();
+    if (SC.hasMore) f.append(mk('div', 'day more', 'Ältere Nachrichten werden geladen…'));
+    rows.forEach((m, i) => { dayBreak(f, m, rows[i - 1]); f.append(msgEl(m, isFirst(m, rows[i - 1]), isLast(m, S.msgs[i + 1]))); });
+    const last = rows[rows.length - 1];
+    dayBreak(f, oldFirst, last);
+    const ne = msgEl(oldFirst, isFirst(oldFirst, last), isLast(oldFirst, S.msgs[rows.length + 1]));
+    carryOver(oldNode, ne); if (oldNode.classList.contains('sel')) ne.classList.add('sel');
+    oldNode.replaceWith(ne);
+    b.prepend(f);
+  });
+  if (RX.id) renderRxPop();
 }
 // Kurzer Chat füllt den Bildschirm nicht: gleich ältere nachladen, sonst gäbe es nichts zum Hochscrollen
 function fillUp() {

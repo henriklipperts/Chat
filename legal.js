@@ -101,7 +101,6 @@ const PAGES = {
       'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
-      'jsDelivr (Content-Delivery-Netz) liefert eine Programmbibliothek (supabase-js) aus und erhält dabei die IP-Adresse.',
       'Videoanrufe: Cloudflare und Google stellen Server bereit, über die Geräte ihre öffentliche Adresse ermitteln (STUN). Klappt keine direkte Verbindung, leitet Cloudflare das verschlüsselte Bild und den Ton weiter (TURN), ohne es lesen zu können.',
       'Push-Nachrichten laufen über den Push-Dienst deines Geräteherstellers (Apple, Google oder Mozilla). Er sieht dabei Absender-Name und Vorschau der Nachricht.',
       'Behörden nur, wenn eine gesetzliche Pflicht besteht.',
