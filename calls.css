@@ -88,11 +88,18 @@ body.in-call #app{visibility:hidden}
 .cv-grid[data-n="2"]{grid-template-rows:1fr 1fr}
 .cv-grid[data-n="3"],.cv-grid[data-n="4"]{grid-template-columns:1fr 1fr}
 .cv-grid[data-n="3"] .cv-tile:first-child{grid-column:1 / -1}
+/* 5 bis 7 andere (Höchstzahl über 4, migration-17.sql) */
+.cv-grid[data-n="5"],.cv-grid[data-n="6"],.cv-grid[data-n="7"]{grid-template-columns:1fr 1fr}
+.cv-grid[data-n="5"] .cv-tile:first-child,.cv-grid[data-n="7"] .cv-tile:first-child{grid-column:1 / -1}
 @media (orientation:landscape) and (min-width:600px){
   .cv-grid[data-n="2"]{grid-template-rows:1fr;grid-template-columns:1fr 1fr}
   .cv-grid[data-n="3"]{grid-template-columns:1fr 1fr 1fr}
   .cv-grid[data-n="3"] .cv-tile:first-child{grid-column:auto}
+  .cv-grid[data-n="5"],.cv-grid[data-n="6"]{grid-template-columns:1fr 1fr 1fr}
+  .cv-grid[data-n="7"]{grid-template-columns:1fr 1fr 1fr 1fr}
+  .cv-grid[data-n="5"] .cv-tile:first-child,.cv-grid[data-n="7"] .cv-tile:first-child{grid-column:auto}
 }
+@media (min-width:700px){.adm-callrow select{min-width:150px}}
 .cv-tile{position:relative;min-height:0;min-width:0;background:#1B1B23;overflow:hidden}
 .cv-grid[data-n="1"] .cv-tile{border-radius:0}
 .cv-grid:not([data-n="1"]) .cv-tile{border-radius:14px}
@@ -122,3 +129,9 @@ body.in-call #app{visibility:hidden}
 .cv-hint.fade{animation:cv-fade 7s forwards}
 @keyframes cv-fade{0%,80%{opacity:1}100%{opacity:0;visibility:hidden}}
 @media (max-width:360px){.cv-bar{gap:12px}.cv-b{width:52px;height:52px}}
+
+/* Admin-Bereich: Einstellung Videoanrufe */
+.adm-callrow{display:flex;align-items:center;gap:12px;font-size:15px}
+.adm-callrow select{min-height:40px;padding:0 10px;border-radius:var(--r-s);border:1px solid var(--line2);background:var(--card2);color:var(--ink);font:inherit}
+.adm-call .adm-note{margin:10px 0 2px;font-size:14px;line-height:1.45}
+.adm-call{margin-top:10px}

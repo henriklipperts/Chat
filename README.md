@@ -311,8 +311,13 @@ Speicher und Datenverkehr im Gratisplan werden dadurch praktisch nicht belastet.
   Verbindungsaufbau). Die anderen sehen ein durchgestrichenes Mikrofon, solange der Ton aus ist.
 - **Im Anruf:** Kamera an/aus, Mikrofon an/aus, Kamera wechseln (vorne/hinten, wenn das Gerät zwei hat), Auflegen, Verkleinern
   (Anruf läuft weiter, die grüne Leiste über dem Chat führt zurück).
-- **Gruppen:** höchstens 4 Personen gleichzeitig (jedes Gerät schickt sein Bild an alle anderen). Wer später kommt, tritt über
-  die Leiste „Videoanruf läuft · Beitreten“ oder die Karte im Chat bei. Ist der Anruf voll, steht dort „Voll“.
+- **Gruppen:** standardmäßig höchstens 4 Personen gleichzeitig, einstellbar von 2 bis 8 (siehe unten). Wer später kommt, tritt
+  über die Leiste „Videoanruf läuft · Beitreten“ oder die Karte im Chat bei. Ist der Anruf voll, steht dort „Voll“.
+- **Mehr als 4 Personen:** Admin-Bereich → Übersicht → „Videoanrufe“ (braucht `migration-17.sql`), oder per SQL
+  `update public.call_settings set max_people = 6;`. Jedes Gerät schickt sein Bild an alle anderen, bei 8 Personen also 7 Videos
+  gleichzeitig. Die App senkt die Qualität automatisch (ab 3 anderen weniger Datenrate, ab 4 anderen halbe Auflösung und
+  15 Bilder/s, ab 6 anderen 12 Bilder/s). Erfahrungswert: bis 4 flüssig, 5–6 auf neueren Handys mit gutem WLAN meist gut,
+  7–8 ruckelt auf älteren Handys und im Mobilfunk oft, der Akku wird warm. Ab 5 Personen zeigt der Anruf einen Hinweis.
 - **Im Chat:** jeder Anruf ist eine Karte: „Videoanruf läuft“, „Verpasster Videoanruf“, „Nicht angenommen“ oder die Dauer,
   mit „Zurückrufen“.
 - **Regeln (Datenbank):** Nur Mitglieder sehen Anrufe, können anrufen, beitreten und Verbindungsdaten schicken. Gesperrte Konten
@@ -337,7 +342,7 @@ Speicher und Datenverkehr im Gratisplan werden dadurch praktisch nicht belastet.
    Die App holt sich die Zugangsdaten dann selbst. Ist die Funktion nicht eingerichtet, benutzt sie nur STUN aus `config.js`
    (`ICE_SERVERS`, `TURN_FUNCTION`). Andere TURN-Anbieter mit festen Zugangsdaten kann man direkt in `ICE_SERVERS` eintragen.
 
-Tests: `tests/sql/47-call-tests.sql` (in `run.sh`) und `node tests/smoke/calls.mjs` (echte Verbindungen zwischen zwei und drei
+Tests: `tests/sql/47-call-tests.sql` und `48-call-settings-tests.sql` (in `run.sh`) und `node tests/smoke/calls.mjs` (echte Verbindungen zwischen zwei und drei
 Browser-Seiten mit Test-Kamera).
 
 ## Umfragen, Sprachnachrichten, Medien, Erwähnungen

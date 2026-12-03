@@ -123,7 +123,8 @@ function setup(sc) {
     profiles.push({ id: '50000000-0000-0000-0000-000000000005', username: 'emil', color: 200, status: null, avatar_path: null, created_at: iso(5e9), banned_at: null });
     messages.push({ id: 11, room_id: STD, user_id: BOB, body: '📹 Videoanruf', created_at: iso(120e3), ...M0, call_id: FULL });
   }
-  const db = { profiles, rooms, room_members: [mem(STD, ALICE), mem(STD, BOB), mem(STD, CARL), mem(STD, DORA), mem(D, ALICE), mem(D, BOB)], messages, reactions: [], room_pins: [], calls, call_participants, call_signals: [] };
+  const call_settings = sc.maxPeople ? [{ id: true, max_people: sc.maxPeople }] : [];
+  const db = { call_settings, profiles, rooms, room_members: [mem(STD, ALICE), mem(STD, BOB), mem(STD, CARL), mem(STD, DORA), mem(D, ALICE), mem(D, BOB)], messages, reactions: [], room_pins: [], calls, call_participants, call_signals: [] };
   try { localStorage.removeItem('tab'); } catch {}
   const fwd = name => args => window.__callrpc(name, args);
   window.__MOCK = {
@@ -285,6 +286,17 @@ for (const scheme of ['light', 'dark']) {
   ok(await page.locator('.cl-card').getByRole('button', { name: 'Beitreten' }).count() === 0, `${s}: voller Anruf: kein „Beitreten“`);
   ok((await page.locator('#callbar').innerText()).includes('Voll'), `${s}: Leiste zeigt „Voll“`);
   await shot(page, `handy-${s}-voll`);
+  await ctx.close();
+}
+// 5) Höchstzahl auf 6 gestellt (migration-17.sql): derselbe Anruf mit 4 Personen ist nicht mehr voll; Qualität sinkt mit der Zahl
+{
+  reset();
+  const { page, ctx } = await newPage(browser, ALICE, { history: true, maxPeople: 6 }, { width: 390, height: 844 }, 'light', { mobile: true });
+  await openChat(page, 'Klasse 8b');
+  await page.waitForFunction(() => document.querySelector('.cl-card')?.textContent.includes('4 dabei'));
+  ok(await page.locator('.cl-card').getByRole('button', { name: 'Beitreten' }).count() === 1, 'Höchstzahl 6: Anruf mit 4 Personen hat „Beitreten“');
+  const q = await page.evaluate(async () => { const m = await import('./calls.js'); return [1, 2, 3, 4, 5, 7].map(n => m.qualityFor(n)); });
+  ok(q.every((x, i) => i === 0 || x.maxBitrate <= q[i - 1].maxBitrate) && q[3].scale === 2 && q[5].maxBitrate <= 150000, 'Bildqualität sinkt mit der Zahl der Personen');
   await ctx.close();
 }
 {

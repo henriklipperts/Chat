@@ -10,7 +10,7 @@ import * as CFG from './config.js';
 
 let C = null;                           // Hilfen aus app.js
 const CARDS = new Map();                // Anruf-id → { call, parts: Map(user → Zeile) }
-const MAX = 4;                          // wie call_max() in migration-16.sql
+let MAX = 4;                            // Höchstzahl pro Anruf: call_settings (migration-17.sql), sonst 4 wie in migration-16.sql
 const RING_MS = 60000;                  // so lange klingelt es (der Server beendet unbeantwortete Anrufe nach 90 s)
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
@@ -26,7 +26,13 @@ const K = {
 const R = { id: null, room: null, from: null, timer: 0, audio: null, osc: 0 };
 let ch = null, chN = 0, ui = null, iceCache = null, iceFail = false;
 
-export function init(ctx) { C = ctx; }
+export function init(ctx) { C = ctx; loadMax(); }
+async function loadMax() {
+  try {
+    const { data, error } = await C.sb.from('call_settings').select('max_people').maybeSingle();
+    if (!error && data?.max_people >= 2) MAX = Number(data.max_people);
+  } catch {}
+}
 
 /* ---------- Hilfen ---------- */
 const mk = (...a) => C.mk(...a);
@@ -326,6 +332,7 @@ export async function join(callId, roomId) {
 }
 async function enter(callId, roomId) {
   K.id = callId; K.room = roomId; K.phase = 'joining'; render();
+  loadMax();
   const [ice, res] = await Promise.all([iceServers(), C.sb.rpc('call_join', { p_call: callId })]);
   if (K.id !== callId) return;
   if (res.error) { cleanup(); return fail(res.error, 'Beitreten fehlgeschlagen'); }
@@ -530,14 +537,23 @@ async function handle(row) {
 async function addPending(p) { const l = p.pend; p.pend = []; for (const c of l) await p.pc.addIceCandidate(c).catch(() => {}); }
 function sendStateTo(uid) { send(uid, 'state', { cam: K.camOn && !!K.cam, mic: K.micOn }); }
 function sendState() { K.peers.forEach((p, uid) => { if (p.pc.connectionState === 'connected') sendStateTo(uid); }); }
-// Bei mehreren Personen schickt jedes Gerät mehrere Bilder: dann etwas weniger Datenrate pro Bild
+// Bei mehreren Personen schickt jedes Gerät mehrere Bilder: dann weniger Datenrate, ab 4 Gegenstellen auch
+// halbe Auflösung und weniger Bilder pro Sekunde (spart Upload, Rechenleistung und Akku)
+export function qualityFor(n) {
+  if (n <= 1) return { maxBitrate: 900000, scale: 1, fps: 30 };
+  if (n === 2) return { maxBitrate: 500000, scale: 1, fps: 24 };
+  if (n === 3) return { maxBitrate: 350000, scale: 1, fps: 20 };
+  if (n <= 5) return { maxBitrate: 220000, scale: 2, fps: 15 };
+  return { maxBitrate: 150000, scale: 2, fps: 12 };
+}
 function tuneBitrate() {
-  const n = K.peers.size, max = n <= 1 ? 900000 : n === 2 ? 500000 : 350000;
+  const q = qualityFor(K.peers.size);
   K.peers.forEach(p => {
     try {
       const s = p.vs; if (!s?.getParameters) return;
       const prm = s.getParameters(); if (!prm.encodings?.length) return;
-      prm.encodings[0].maxBitrate = max; s.setParameters(prm).catch(() => {});
+      Object.assign(prm.encodings[0], { maxBitrate: q.maxBitrate, scaleResolutionDownBy: q.scale, maxFramerate: q.fps });
+      s.setParameters(prm).catch(() => {});
     } catch {}
   });
 }
@@ -651,6 +667,7 @@ function render() {
   bar.append(btn('cv-b red', 'Auflegen', 'hangup', hangup));
   const kids = [grid, self, top, bar];
   if (isIOS() && !n) kids.push(mk('p', 'cv-hint', 'iPhone/iPad: Lass die App offen und den Bildschirm an, sonst stoppt die Kamera.'));
+  else if (n >= 4 && !ui.dataset.bigHint) { ui.dataset.bigHint = '1'; kids.push(mk('p', 'cv-hint fade', `${n + 1} Personen: Jedes Gerät schickt sein Bild an alle. Die Bildqualität wird gesenkt; auf älteren Handys kann es ruckeln.`)); }
   else if (!K.micOn && n && !ui.dataset.micHint) { ui.dataset.micHint = '1'; kids.push(mk('p', 'cv-hint fade', 'Ton ist aus. Tippe auf das Mikrofon, um ihn einzuschalten.')); }
   ui.replaceChildren(...kids);
   // aus dem Dokument genommene Videos halten an: wieder starten

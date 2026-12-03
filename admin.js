@@ -14,7 +14,7 @@ const TABS = [['overview', 'Übersicht'], ['groups', 'Gruppen'], ['dms', 'Privat
 const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
   unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
-  delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', delete_group: 'Gruppe gelöscht',
+  set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', delete_group: 'Gruppe gelöscht',
 };
 
 /* ---------- Hilfen ---------- */
@@ -204,7 +204,37 @@ function drawOverview(wrap, s) {
     li.append(t, chev()); li.onclick = () => openGroup(g.id); top.append(li);
   });
   const two = C.mk('div', 'adm-two'); two.append(top, mix); wrap.append(two);
+  wrap.append(callCard());
   const b = wrap.closest('.adm-body'); if (b) b.scrollTop = y;
+}
+// Videoanrufe: Höchstzahl der Personen pro Anruf (migration-17.sql)
+function callCard() {
+  const card = C.mk('div', 'adm-card adm-call');
+  card.append(C.mk('h4', null, 'Videoanrufe'));
+  const row = C.mk('label', 'adm-callrow');
+  row.append(C.mk('span', 'grow', 'Höchstens Personen pro Anruf'));
+  const sel = C.mk('select'); sel.disabled = true; sel.setAttribute('aria-label', 'Höchstens Personen pro Anruf');
+  for (let n = 2; n <= 8; n++) { const o = C.mk('option', null, String(n) + (n === 4 ? ' (Standard)' : '')); o.value = String(n); sel.append(o); }
+  row.append(sel);
+  const note = C.mk('p', 'adm-note');
+  const hint = n => {
+    note.classList.toggle('bad', n >= 6);
+    note.textContent = n <= 4 ? 'Läuft auch auf älteren Handys flüssig.'
+      : n === 5 ? 'Jedes Gerät schickt sein Bild an alle anderen. Bei 5 Personen klappt das auf neueren Handys mit gutem WLAN meist noch gut; die Bildqualität wird automatisch gesenkt.'
+      : `Bei ${n} Personen schickt jedes Handy ${n - 1} Videos gleichzeitig. Auf älteren Handys, im Mobilfunk und in schwachem WLAN ruckelt es dann oft, und der Akku wird schnell warm. Die Bildqualität wird automatisch stark gesenkt.`;
+  };
+  card.append(row, note);
+  C.sb.from('call_settings').select('max_people').maybeSingle().then(({ data, error }) => {
+    if (error) { note.classList.add('bad'); note.textContent = 'Noch nicht eingerichtet: migration-17.sql im SQL Editor ausführen.'; return; }
+    sel.value = String(data?.max_people || 4); sel.disabled = false; hint(Number(sel.value));
+  });
+  sel.onchange = async () => {
+    const n = Number(sel.value); sel.disabled = true;
+    try { await rpc('admin_set_call_max', { p_max: n }); hint(n); C.toast(`Videoanrufe: jetzt bis zu ${n} Personen`); }
+    catch (e) { C.toast(errText(e)); }
+    finally { sel.disabled = false; }
+  };
+  return card;
 }
 function chev() { const s = C.ico('chev'); s.classList.add('adm-chev'); return s; }
 
@@ -427,6 +457,7 @@ function tabLog(wrap) {
       else if (l.action === 'remove_member') target = `${d.username || '?'} aus „${d.room_name || '?'}“`;
       else if (l.action === 'ban_user') target = `${d.username || '?'}${d.reason ? ' · Grund: ' + d.reason : ''}`;
       else if (l.action === 'unban_user') target = d.username || '?';
+      else if (l.action === 'set_call_max') target = `von ${d.from ?? '?'} auf ${d.to ?? '?'} Personen`;
       else if (l.action === 'delete_sound') target = `„${d.name || '?'}“ von ${d.author || '?'}`;
       else if (l.action === 'delete_video') target = `von ${d.author || '?'}${d.description ? ': „' + d.description + '“' : ''}`;
       else if (l.action === 'delete_video_comment') target = `von ${d.author || '?'}: „${d.body || ''}“`;
