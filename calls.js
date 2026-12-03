@@ -26,7 +26,11 @@ const K = {
 const R = { id: null, room: null, from: null, timer: 0, audio: null, osc: 0 };
 let ch = null, chN = 0, ui = null, iceCache = null, iceFail = false;
 
-export function init(ctx) { C = ctx; loadMax(); }
+export function init(ctx) {
+  C = ctx; loadMax();
+  // TURN-Zugangsdaten schon vorab holen (gelten 4 Stunden), damit Annehmen/Anrufen nicht darauf warten muss
+  setTimeout(() => { if (C?.me) iceServers().catch(() => {}); }, 4000);
+}
 async function loadMax() {
   try {
     const { data, error } = await C.sb.from('call_settings').select('max_people').maybeSingle();
@@ -61,22 +65,28 @@ function callTitle(rid, fromId) {
 /* ---------- ICE-Server (STUN/TURN) ---------- */
 // Mit TURN klappt es auch in strengen Netzen (Schule, Mobilfunk). Zugangsdaten holt die Edge Function turn-credentials
 // (nur für angemeldete, nicht gesperrte Konten). Ist sie nicht eingerichtet, gibt es nur STUN aus config.js.
-async function iceServers() {
+// Die Zugangsdaten werden auf dem Gerät gemerkt (3 von 4 Stunden), auch über einen Neustart der App hinweg.
+const ICE_KEY = 'ice-v1';
+let iceReq = null;
+function iceServers() {
   const base = Array.isArray(CFG.ICE_SERVERS) && CFG.ICE_SERVERS.length ? CFG.ICE_SERVERS : DEFAULT_ICE;
-  if (iceCache && iceCache.exp > Date.now()) return iceCache.list;
+  if (!iceCache) try { const c = JSON.parse(localStorage.getItem(ICE_KEY) || 'null'); if (c && c.uid === me() && Array.isArray(c.list)) iceCache = c; } catch {}
+  if (iceCache && iceCache.exp > Date.now() && iceCache.uid === me()) return Promise.resolve(iceCache.list);
   const fn = CFG.TURN_FUNCTION;
-  if (fn && !iceFail && C.sb.functions?.invoke) {
+  if (!fn || iceFail || !C.sb.functions?.invoke) return Promise.resolve(base);
+  return iceReq ||= (async () => {
     try {
       const res = await Promise.race([C.sb.functions.invoke(fn, { body: {} }), new Promise(r => setTimeout(() => r({ error: 'timeout' }), 4000))]);
       const list = res?.data?.iceServers;
       if (!res?.error && Array.isArray(list) && list.length) {
-        iceCache = { list, exp: Date.now() + 3 * 3600e3 };
+        iceCache = { list, exp: Date.now() + 3 * 3600e3, uid: me() };
+        try { localStorage.setItem(ICE_KEY, JSON.stringify(iceCache)); } catch {}
         return list;
       }
       iceFail = true;
     } catch { iceFail = true; }
-  }
-  return base;
+    return base;
+  })().finally(() => { iceReq = null; });
 }
 
 /* ---------- Echtzeit ---------- */
@@ -315,6 +325,7 @@ export async function start(roomId) {
   K.phase = 'starting'; K.room = roomId; K.outgoing = true;
   openUi(); render();
   const media = getCam();          // Kamera-Abfrage sofort (noch im Tipp), parallel zum Anlegen des Anrufs
+  iceServers().catch(() => {});    // TURN-Daten ebenfalls schon jetzt
   const { data: id, error } = await C.sb.rpc('call_start', { p_room: roomId });
   await media;
   if (error || !id) { cleanup(); return fail(error, 'Anruf konnte nicht gestartet werden'); }
@@ -329,11 +340,13 @@ export async function join(callId, roomId) {
   if (R.id && R.id !== callId) stopRing(false); else if (R.id) { clearTimeout(R.timer); R.id = null; ringTone(false); }
   K.phase = 'joining'; K.room = roomId; K.outgoing = false;
   openUi(); render();
-  await getCam();
-  if (K.phase !== 'joining') return;
+  // Schneller: Kamera, TURN-Daten und Beitreten laufen gleichzeitig. Kommt das Kamerabild erst später,
+  // wird es in die schon laufenden Verbindungen eingesetzt (ohne neuen Verbindungsaufbau).
+  getCam();
   await enter(callId, roomId);
 }
 async function enter(callId, roomId) {
+  if (K.phase === 'idle') return;   // inzwischen aufgelegt
   K.id = callId; K.room = roomId; K.phase = 'joining'; render();
   loadMax();
   const [ice, res] = await Promise.all([iceServers(), C.sb.rpc('call_join', { p_call: callId })]);
@@ -369,7 +382,7 @@ export function hangup() {
 }
 function endLocal(msg) { if (!K.id && K.phase === 'idle') return; const id = K.id; cleanup(); if (msg) C.toast(msg); if (id) want(id); }
 function cleanup() {
-  clearInterval(K.hb); clearInterval(K.tick); clearTimeout(K.waitT);
+  clearInterval(K.hb); clearInterval(K.tick); clearTimeout(K.waitT); stopStats(); clearTimeout(viewT);
   K.peers.forEach(p => closePeer(p)); K.peers.clear();
   [K.cam, K.mic].forEach(t => { try { t?.stop(); } catch {} });
   const rid = K.room;
@@ -387,6 +400,7 @@ async function getCam() {
     const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: K.facing, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } } });
     if (K.phase === 'idle') { s.getTracks().forEach(t => t.stop()); return null; }
     K.cam = s.getVideoTracks()[0]; K.camOn = true;
+    if (K.peers.size) { setVideo(K.cam).then(() => { sendState(); tuneAll(); }); }
     K.cam.onended = () => { if (K.phase !== 'idle' && !document.hidden && K.camOn) restartCam(); };
     navigator.mediaDevices.enumerateDevices?.().then(ds => { K.canFlip = ds.filter(d => d.kind === 'videoinput').length > 1; render(); }).catch(() => {});
   } catch (e) {
@@ -438,17 +452,27 @@ async function holdScreen(on) {
     if (!on && K.wake) { await K.wake.release(); K.wake = null; }
   } catch { K.wake = null; }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && K.phase === 'in') { holdScreen(true); wake(); } });
+document.addEventListener('visibilitychange', () => {
+  if (K.phase !== 'in') return;
+  pushView();   // App im Hintergrund: die anderen schicken kein Bild, bis man wieder hinsieht
+  if (!document.hidden) { holdScreen(true); wake(); }
+});
 
 /* ---------- Verbindungen (eine pro andere Person) ---------- */
+// Schneller Aufbau: ein gemeinsamer Transportweg für Bild und Ton (max-bundle, weniger Kandidaten zu prüfen),
+// die ersten Verbindungskandidaten gehen nach 30 ms raus (danach gesammelt alle 120 ms), die Antwort wird gesendet,
+// ohne auf die Bestätigung zu warten. Video bevorzugt H.264, wenn das Gerät es in Hardware kann (iPhone, iPad, Mac,
+// die meisten Android-Handys): spart viel Rechenleistung und Akku gegenüber VP8 in Software.
 function newPeer(uid, offerer) {
   const old = K.peers.get(uid); if (old) closePeer(old);
-  const pc = new RTCPeerConnection({ iceServers: K.ice || DEFAULT_ICE });
-  const p = { uid, pc, offerer, stream: new MediaStream(), pend: [], iceOut: [], iceT: 0, vs: null, as: null, st: { cam: true, mic: false }, restarted: false, video: null, audio: null };
+  const pc = new RTCPeerConnection({ iceServers: K.ice || DEFAULT_ICE, bundlePolicy: 'max-bundle' });
+  const p = { uid, pc, offerer, stream: new MediaStream(), pend: [], iceOut: [], iceT: 0, iceN: 0, vs: null, as: null,
+    st: { cam: true, mic: false, view: true, h: 0 }, restarts: 0, discT: 0, lastRestart: 0, video: null, tile: null,
+    lvl: 0, good: 0, weak: false, applied: '', sent: '', inb: null };
   pc.onicecandidate = e => {
     if (!e.candidate) return;
     p.iceOut.push(e.candidate.toJSON ? e.candidate.toJSON() : e.candidate);
-    clearTimeout(p.iceT); p.iceT = setTimeout(() => flushIce(p), 150);
+    if (!p.iceT) p.iceT = setTimeout(() => flushIce(p), p.iceN ? 120 : 30);
   };
   pc.ontrack = e => {
     if (!p.stream.getTracks().includes(e.track)) p.stream.addTrack(e.track);
@@ -457,40 +481,81 @@ function newPeer(uid, offerer) {
   };
   pc.onconnectionstatechange = () => {
     const s = pc.connectionState;
-    if (s === 'connected') { clearTimeout(K.waitT); tuneBitrate(); sendStateTo(uid); }
-    if (s === 'failed' && p.offerer && !p.restarted && K.peers.get(uid) === p) { p.restarted = true; restartIce(p); }
+    if (K.peers.get(uid) !== p) return;
+    clearTimeout(p.discT); p.discT = 0;
+    if (s === 'connected') { clearTimeout(K.waitT); p.restarts = 0; tuneAll(); sendStateTo(uid, true); startStats(); }
+    // Netz weg oder gewechselt: nach 3 s neu verbinden (ICE-Neustart), nicht erst wenn der Browser aufgibt
+    if (s === 'disconnected') p.discT = setTimeout(() => reconnect(p), 3000);
+    if (s === 'failed') reconnect(p);
     render();
   };
   K.peers.set(uid, p);
   render();
   return p;
 }
-function closePeer(p) { clearTimeout(p.iceT); try { p.pc.close(); } catch {} }
-function dropPeer(uid) { const p = K.peers.get(uid); if (p) { closePeer(p); K.peers.delete(uid); tuneBitrate(); } }
+function closePeer(p) { clearTimeout(p.iceT); clearTimeout(p.discT); try { p.pc.close(); } catch {} }
+function dropPeer(uid) { const p = K.peers.get(uid); if (p) { closePeer(p); K.peers.delete(uid); tuneAll(); } }
 async function send(to, kind, payload) {
   if (!K.id) return;
   const { error } = await C.sb.rpc('call_signal', { p_call: K.id, p_to: to, p_kind: kind, p_payload: payload });
   if (error && C.isBanError(error)) { C.setBanned(true); endLocal('Dein Konto ist gesperrt'); }
   else if (error) console.warn('call_signal', kind, error.message);
 }
-function flushIce(p) { if (!p.iceOut.length) return; const c = p.iceOut; p.iceOut = []; send(p.uid, 'ice', { c }); }
+function flushIce(p) { p.iceT = 0; if (!p.iceOut.length) return; const c = p.iceOut; p.iceOut = []; p.iceN++; send(p.uid, 'ice', { c }); }
+// H.264 nach vorne, wenn dieses Gerät es sparsam (Hardware) kodieren kann. Nur die Reihenfolge ändert sich:
+// kann die Gegenseite kein H.264, einigen sich beide wie bisher auf VP8.
+let h264Hw = null;
+async function hwH264() {
+  if (h264Hw !== null) return h264Hw;
+  h264Hw = false;
+  try {
+    const info = await navigator.mediaCapabilities?.encodingInfo?.({ type: 'webrtc', video: { contentType: 'video/H264', width: 640, height: 480, bitrate: 600000, framerate: 24 } });
+    h264Hw = !!(info?.supported && info.powerEfficient);
+  } catch {}
+  return h264Hw;
+}
+async function preferCodecs(t) {
+  try {
+    if (!t?.setCodecPreferences || !window.RTCRtpReceiver?.getCapabilities || !(await hwH264())) return;
+    const cs = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
+    const h = cs.filter(c => /h264/i.test(c.mimeType)); if (!h.length) return;
+    t.setCodecPreferences([...h, ...cs.filter(c => !/h264/i.test(c.mimeType))]);
+  } catch {}
+}
 async function offerTo(uid) {
   const p = newPeer(uid, true);
   const tv = p.pc.addTransceiver(K.cam || 'video', { direction: 'sendrecv' });
   const ta = p.pc.addTransceiver(K.mic && K.micOn ? K.mic : 'audio', { direction: 'sendrecv' });
   p.vs = tv.sender; p.as = ta.sender;
   if (!K.cam) p.vs.replaceTrack(null).catch(() => {});
+  await preferCodecs(tv);
   const o = await p.pc.createOffer();
   await p.pc.setLocalDescription(o);
   await send(uid, 'offer', { type: o.type, sdp: o.sdp });
 }
 async function restartIce(p) {
+  if (K.peers.get(p.uid) !== p || p.pc.signalingState !== 'stable' || Date.now() - p.lastRestart < 2000) return;
+  p.lastRestart = Date.now();
   try {
     const o = await p.pc.createOffer({ iceRestart: true });
     await p.pc.setLocalDescription(o);
     await send(p.uid, 'offer', { type: o.type, sdp: o.sdp, restart: true });
   } catch (e) { console.warn('ice restart', e); }
 }
+// Neu verbinden: wer das Angebot gemacht hat, startet ICE neu; die andere Seite bittet darum (rs im Status).
+// Bis zu 4 Versuche, nach erfolgreicher Verbindung wieder von vorn.
+function reconnect(p, force) {
+  if (K.peers.get(p.uid) !== p || K.phase !== 'in') return;
+  if (!force && p.restarts >= 4) return;
+  p.restarts++;
+  if (p.offerer) restartIce(p); else send(p.uid, 'state', { ...myState(p), rs: 1 });
+  clearTimeout(p.discT);
+  p.discT = setTimeout(() => { const s = p.pc.connectionState; if (s === 'disconnected' || s === 'failed') reconnect(p); }, 6000);
+}
+// Netzwechsel (WLAN ↔ Mobilfunk): alle Verbindungen gleich neu aushandeln, statt auf den Abbruch zu warten
+function netChanged() { if (K.phase === 'in') K.peers.forEach(p => reconnect(p, true)); }
+addEventListener('online', netChanged);
+try { navigator.connection?.addEventListener?.('change', netChanged); } catch {}
 function onSignal(row) {
   if (!row || row.to_user !== me() || !K.id || row.call_id !== K.id || K.phase !== 'in') return;
   if (K.seen.has(row.id)) return;
@@ -514,13 +579,13 @@ async function handle(row) {
       for (const t of p.pc.getTransceivers()) {
         const kind = t.receiver.track?.kind;
         t.direction = 'sendrecv';
-        if (kind === 'video') { p.vs = t.sender; await t.sender.replaceTrack(K.cam || null); }
+        if (kind === 'video') { p.vs = t.sender; await t.sender.replaceTrack(K.cam || null); await preferCodecs(t); }
         else if (kind === 'audio') { p.as = t.sender; await t.sender.replaceTrack(K.mic && K.micOn ? K.mic : null); }
       }
     }
     const a = await p.pc.createAnswer();
     await p.pc.setLocalDescription(a);
-    await send(from, 'answer', { type: a.type, sdp: a.sdp });
+    send(from, 'answer', { type: a.type, sdp: a.sdp });   // nicht warten: Kandidaten, die vorher ankommen, merkt sich die Gegenseite
     await addPending(p);
   } else if (row.kind === 'answer') {
     if (!p || p.pc.signalingState !== 'have-local-offer') return;
@@ -533,13 +598,37 @@ async function handle(row) {
     for (const c of list) await p.pc.addIceCandidate(c).catch(() => {});
   } else if (row.kind === 'state') {
     if (!p) return;
-    p.st = { cam: pl.cam !== false, mic: !!pl.mic };
+    p.st = { cam: pl.cam !== false, mic: !!pl.mic, view: pl.view !== false, h: Math.max(0, Number(pl.h) || 0) };
+    if (pl.rs && p.offerer) restartIce(p);   // Gegenseite bittet um Neuverbindung
+    tune(p);
     render();
   }
 }
 async function addPending(p) { const l = p.pend; p.pend = []; for (const c of l) await p.pc.addIceCandidate(c).catch(() => {}); }
-function sendStateTo(uid) { send(uid, 'state', { cam: K.camOn && !!K.cam, mic: K.micOn }); }
+
+/* ---------- Was ich von der Gegenseite brauche ---------- */
+// Mit dem Status schickt jedes Gerät, ob es das Bild gerade zeigt (view) und wie hoch die Kachel ist (h, in Pixeln).
+// Die Gegenseite schickt dann nur so viel: verkleinerter oder versteckter Anruf = kein Bild (spart Upload, Rechenleistung
+// und Akku auf beiden Seiten), kleine Kachel in der Gruppe = kleinere Auflösung. Ältere App-Fassungen ignorieren das.
+const viewing = () => !!ui && !ui.classList.contains('hidden') && !ui.classList.contains('ring') && !document.hidden;
+function wantH(p) {
+  const h = p.tile?.isConnected ? p.tile.clientHeight * Math.min(2, window.devicePixelRatio || 1) : 0;
+  if (!h) return 0;
+  return [180, 270, 360, 540, 720].find(x => x >= h * 0.9) || 0;   // in Stufen, damit nicht jede Kleinigkeit ein Signal auslöst
+}
+const myState = p => ({ cam: K.camOn && !!K.cam, mic: K.micOn, view: viewing(), h: wantH(p) });
+function sendStateTo(uid, force) {
+  const p = K.peers.get(uid); if (!p) return;
+  const st = myState(p), key = JSON.stringify(st);
+  if (!force && key === p.sent) return;
+  p.sent = key; send(uid, 'state', st);
+}
 function sendState() { K.peers.forEach((p, uid) => { if (p.pc.connectionState === 'connected') sendStateTo(uid); }); }
+let viewT = 0;
+function pushView() { clearTimeout(viewT); viewT = setTimeout(sendState, 300); }
+addEventListener('resize', () => { if (K.phase === 'in') pushView(); });
+
+/* ---------- Qualität: je nach Personenzahl, Netz und Gerät ---------- */
 // Bei mehreren Personen schickt jedes Gerät mehrere Bilder: dann weniger Datenrate, ab 4 Gegenstellen auch
 // halbe Auflösung und weniger Bilder pro Sekunde (spart Upload, Rechenleistung und Akku)
 export function qualityFor(n) {
@@ -549,16 +638,65 @@ export function qualityFor(n) {
   if (n <= 5) return { maxBitrate: 220000, scale: 2, fps: 15 };
   return { maxBitrate: 150000, scale: 2, fps: 12 };
 }
-function tuneBitrate() {
-  const q = qualityFor(K.peers.size);
-  K.peers.forEach(p => {
-    try {
-      const s = p.vs; if (!s?.getParameters) return;
+// Stufe 0–3 je Verbindung aus der Messung (Paketverlust, Bandbreite, ausgelastete CPU): jede Stufe weniger Datenrate,
+// weniger Bilder pro Sekunde und ab Stufe 2 kleinere Auflösung. Ton hat immer Vorrang vor dem Bild.
+const LVL = [{ br: 1, fps: 30, sc: 1 }, { br: 0.65, fps: 20, sc: 1 }, { br: 0.45, fps: 15, sc: 1.5 }, { br: 0.3, fps: 10, sc: 2 }];
+export function paramsFor(n, lvl = 0, wantHeight = 0, camHeight = 480, view = true) {
+  const q = qualityFor(n), L = LVL[Math.max(0, Math.min(3, lvl))];
+  let scale = q.scale * L.sc;
+  if (wantHeight > 0 && camHeight > wantHeight) scale = Math.max(scale, camHeight / wantHeight);
+  return { active: view, maxBitrate: Math.round(q.maxBitrate * L.br), maxFramerate: Math.min(q.fps, L.fps), scaleResolutionDownBy: Math.round(Math.max(1, Math.min(8, scale)) * 4) / 4 };
+}
+function tune(p) {
+  try {
+    const s = p.vs; if (!s?.getParameters) return;
+    const camH = K.cam?.getSettings?.().height || 480;
+    const want = paramsFor(K.peers.size, p.lvl, p.st.h, camH, p.st.view !== false), key = JSON.stringify(want);
+    if (key !== p.applied) {
       const prm = s.getParameters(); if (!prm.encodings?.length) return;
-      Object.assign(prm.encodings[0], { maxBitrate: q.maxBitrate, scaleResolutionDownBy: q.scale, maxFramerate: q.fps });
-      s.setParameters(prm).catch(() => {});
-    } catch {}
-  });
+      Object.assign(prm.encodings[0], want, { priority: 'medium', networkPriority: 'medium' });
+      prm.degradationPreference = 'balanced';
+      s.setParameters(prm).then(() => { p.applied = key; }, () => { delete prm.degradationPreference; s.setParameters(prm).then(() => { p.applied = key; }, () => {}); });
+    }
+    const a = p.as;
+    if (a?.getParameters && !p.audioTuned) {
+      const prm = a.getParameters();
+      if (prm.encodings?.length) { Object.assign(prm.encodings[0], { priority: 'high', networkPriority: 'high' }); a.setParameters(prm).then(() => { p.audioTuned = true; }, () => {}); }
+    }
+  } catch {}
+}
+function tuneAll() { K.peers.forEach(tune); }
+// Alle 3 s messen (getStats) und die Stufe anpassen: schnell runter, langsam wieder hoch (nach ~12 s guter Werte)
+let statsT = 0;
+function startStats() { if (!statsT) statsT = setInterval(checkStats, 3000); }
+function stopStats() { clearInterval(statsT); statsT = 0; }
+async function checkStats() {
+  if (K.phase !== 'in' || !K.peers.size) return;
+  for (const p of K.peers.values()) {
+    if (p.pc.connectionState !== 'connected') continue;
+    let out = null, rin = null, pair = null, inb = null;
+    try {
+      (await p.pc.getStats()).forEach(r => {
+        if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
+        else if (r.type === 'remote-inbound-rtp' && r.kind === 'video') rin = r;
+        else if (r.type === 'inbound-rtp' && r.kind === 'video') inb = r;
+        else if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
+      });
+    } catch { continue; }
+    if (K.peers.get(p.uid) !== p) continue;
+    const loss = rin?.fractionLost ?? 0, rtt = rin?.roundTripTime ?? pair?.currentRoundTripTime ?? 0;
+    const why = out?.qualityLimitationReason || 'none';
+    const sending = out && p.st.view !== false && K.cam && K.camOn;
+    if (sending && (loss > 0.08 || why === 'bandwidth' || why === 'cpu' || rtt > 0.7)) { if (p.lvl < 3) p.lvl++; p.good = 0; }
+    else if (sending && loss < 0.03 && why === 'none' && ++p.good >= 4) { if (p.lvl > 0) p.lvl--; p.good = 0; }
+    // Empfang: hohe Verluste beim Bild der anderen Person → Hinweis an der Kachel
+    let inLoss = 0;
+    if (inb && p.inb) { const lost = (inb.packetsLost || 0) - (p.inb.packetsLost || 0), got = (inb.packetsReceived || 0) - (p.inb.packetsReceived || 0); inLoss = lost + got > 0 ? lost / (lost + got) : 0; }
+    p.inb = inb;
+    const weak = p.lvl >= 2 || inLoss > 0.08;
+    if (weak !== p.weak) { p.weak = weak; render(); }
+    tune(p);
+  }
 }
 
 /* ---------- Oberfläche ---------- */
@@ -573,13 +711,18 @@ function openUi() {
 }
 function closeUi() {
   if (!ui) return;
+  cancelAnimationFrame(drawRaf); clearTimeout(drawT); drawRaf = 0;
   ui.querySelectorAll('video').forEach(v => { v.srcObject = null; });
   ui.remove(); ui = null; document.body.classList.remove('in-call');
+  selfVideo = null; V.grid = V.self = null;
+  K.peers.forEach(p => { p.video = null; p.tile = null; });
 }
-export function showUi() { if (K.phase !== 'idle') { openUi(); render(); } }
+export function showUi() { if (K.phase !== 'idle') { openUi(); render(); pushView(); } }
 function minimize() {
-  // Anruf läuft weiter, die Leiste über dem Chat führt zurück
+  // Anruf läuft weiter, die Leiste über dem Chat führt zurück. Die anderen schicken solange kein Bild (spart Akku).
   if (!ui) return; ui.classList.add('hidden'); document.body.classList.remove('in-call');
+  ui.querySelectorAll('video').forEach(v => v.pause());
+  pushView();
   if (K.room && C.activeRoom() !== K.room) C.openRoom(K.room); else drawBar(K.room);
 }
 
@@ -620,25 +763,42 @@ function videoEl(stream, mine) {
   go();
   return v;
 }
+// Kacheln bleiben bestehen: Das Video-Element einer Person wird nie neu angelegt oder aus dem Dokument genommen
+// (das hielt das Video an und ließ es neu starten). Geändert werden nur die Beschriftungen darüber.
 function tileFor(p) {
   const u = C.users.get(p.uid);
-  const t = mk('div', 'cv-tile'); t.dataset.uid = p.uid;
+  if (!p.tile) {
+    p.tile = mk('div', 'cv-tile'); p.tile.dataset.uid = p.uid;
+    p.video = videoEl(p.stream, false);
+    p.tile.append(p.video);
+  } else if (p.video.srcObject !== p.stream) p.video.srcObject = p.stream;
+  const t = p.tile;
   const vt = p.stream.getVideoTracks()[0];
   const hasVideo = vt && vt.readyState === 'live' && !vt.muted && p.st.cam;
   const st = p.pc.connectionState;
-  if (!p.video) p.video = videoEl(p.stream, false);
-  else if (p.video.srcObject !== p.stream) p.video.srcObject = p.stream;
-  t.append(p.video);
-  if (!hasVideo) { const ph = mk('div', 'cv-ph'); ph.append(C.avatar(u, 'xl')); if (!p.st.cam && st === 'connected') ph.append(mk('small', null, 'Kamera aus')); t.append(ph); }
+  const over = [];
+  if (!hasVideo) { const ph = mk('div', 'cv-ph'); ph.append(C.avatar(u, 'xl')); if (!p.st.cam && st === 'connected') ph.append(mk('small', null, 'Kamera aus')); over.push(ph); }
   const lab = mk('div', 'cv-lab');
   if (!p.st.mic) { const mi = C.ico('micoff'); mi.setAttribute('aria-label', 'Ton aus'); lab.append(mi); }
   lab.append(mk('span', null, u?.username || '…'));
-  t.append(lab);
-  if (st !== 'connected') t.append(mk('div', 'cv-conn', st === 'failed' ? 'Verbindung fehlgeschlagen' : st === 'disconnected' ? 'Verbindung unterbrochen…' : 'Verbinde…'));
+  if (p.weak && st === 'connected') lab.append(mk('span', 'cv-weak', 'Schwaches Netz'));
+  over.push(lab);
+  if (st !== 'connected') over.push(mk('div', 'cv-conn', st === 'failed' ? 'Verbindung fehlgeschlagen' : st === 'disconnected' ? 'Verbindung unterbrochen…' : 'Verbinde…'));
+  // Video ist das erste Kind; alles danach wird ersetzt
+  while (t.lastChild && t.lastChild !== p.video) t.lastChild.remove();
+  if (t.firstChild !== p.video) t.prepend(p.video);
+  t.append(...over);
   return t;
 }
-let selfVideo = null;
+let selfVideo = null, drawRaf = 0, drawT = 0;
+const V = { grid: null, self: null };
+// Mehrere Änderungen kurz hintereinander (Spuren, Verbindungsstatus, Status der anderen) = einmal zeichnen pro Bild
 function render() {
+  if (drawRaf) return;
+  drawRaf = requestAnimationFrame(draw); drawT = setTimeout(draw, 200);
+}
+function draw() {
+  cancelAnimationFrame(drawRaf); clearTimeout(drawT); drawRaf = 0;
   if (!ui || ui.classList.contains('ring') || K.phase === 'idle') return;
   const n = K.peers.size;
   ui.classList.toggle('alone', !n);
@@ -646,21 +806,28 @@ function render() {
   top.append(btn('cv-min', 'Verkleinern (Anruf läuft weiter)', 'chevd', minimize));
   const tt = mk('div', 'cv-tt'); tt.append(mk('b', null, callTitle(K.room, room(K.room)?.kind === 'dm' ? (C.rooms().get(K.room)?.members || []).find(x => x !== me()) : null)), mk('span', 'cv-time', n ? fmtDur(Date.now() - K.since) : statusText()));
   top.append(tt, mk('span', 'cv-count', n ? `${n + 1}/${MAX}` : ''));
-  const grid = mk('div', 'cv-grid'); grid.dataset.n = String(Math.max(1, n));
-  if (n) K.peers.forEach(p => grid.append(tileFor(p)));
+  const grid = V.grid ||= mk('div', 'cv-grid');
+  grid.dataset.n = String(Math.max(1, n));
+  let tiles;
+  if (n) tiles = [...K.peers.values()].map(tileFor);
   else {
     const w = mk('div', 'cv-wait'); const r = room(K.room);
     const other = r?.kind === 'dm' ? C.users.get(r.members.find(x => x !== me())) : null;
     w.append(r?.kind === 'group' ? C.roomAvatar(r, 'xl') : C.avatar(other, 'xl'), mk('p', null, statusText()));
-    grid.append(w);
+    tiles = [w];
   }
+  // nur ändern, was sich geändert hat: Wer geht, wird entfernt, wer dazukommt, angehängt (laufende Videos bleiben unberührt)
+  [...grid.children].forEach(el => { if (!tiles.includes(el)) el.remove(); });
+  tiles.forEach((t, i) => { if (grid.children[i] !== t) grid.insertBefore(t, grid.children[i] || null); });
   // eigenes Bild: groß, solange niemand da ist, sonst klein in der Ecke
-  const self = mk('div', 'cv-self' + (K.camOn && K.cam ? '' : ' off'));
-  if (K.cam && K.camOn) {
+  const self = V.self ||= mk('div', 'cv-self');
+  const camOn = !!(K.cam && K.camOn);
+  self.className = 'cv-self' + (camOn ? '' : ' off');
+  if (camOn) {
     if (!selfVideo || selfVideo.srcObject?.getVideoTracks()[0] !== K.cam) selfVideo = videoEl(new MediaStream([K.cam]), true);
     selfVideo.classList.toggle('mirror', K.facing === 'user');
-    self.append(selfVideo);
-  } else { selfVideo = null; const ph = mk('div', 'cv-ph'); ph.append(C.avatar(C.users.get(me()), n ? 'sm' : 'xl')); self.append(ph); }
+    if (self.firstChild !== selfVideo || self.children.length !== 1) self.replaceChildren(selfVideo);
+  } else { selfVideo = null; const ph = mk('div', 'cv-ph'); ph.append(C.avatar(C.users.get(me()), n ? 'sm' : 'xl')); self.replaceChildren(ph); }
   const bar = mk('footer', 'cv-bar');
   const cam = btn('cv-b' + (K.camOn ? '' : ' off'), K.camOn ? 'Kamera ausschalten' : 'Kamera einschalten', K.camOn ? 'video' : 'videooff', toggleCam);
   cam.setAttribute('aria-pressed', String(!K.camOn));
@@ -669,11 +836,16 @@ function render() {
   bar.append(cam, mic);
   if (K.canFlip) bar.append(btn('cv-b', 'Kamera wechseln', 'flip', flipCam));
   bar.append(btn('cv-b red', 'Auflegen', 'hangup', hangup));
-  const kids = [grid, self, top, bar];
-  if (isIOS() && !n) kids.push(mk('p', 'cv-hint', 'iPhone/iPad: Lass die App offen und den Bildschirm an, sonst stoppt die Kamera.'));
-  else if (n >= 4 && !ui.dataset.bigHint) { ui.dataset.bigHint = '1'; kids.push(mk('p', 'cv-hint fade', `${n + 1} Personen: Jedes Gerät schickt sein Bild an alle. Die Bildqualität wird gesenkt; auf älteren Handys kann es ruckeln.`)); }
-  else if (!K.micOn && n && !ui.dataset.micHint) { ui.dataset.micHint = '1'; kids.push(mk('p', 'cv-hint fade', 'Ton ist aus. Tippe auf das Mikrofon, um ihn einzuschalten.')); }
-  ui.replaceChildren(...kids);
-  // aus dem Dokument genommene Videos halten an: wieder starten
-  ui.querySelectorAll('video').forEach(v => { if (v.paused) v.play().catch(() => {}); });
+  let hint = null;
+  if (isIOS() && !n) hint = mk('p', 'cv-hint', 'iPhone/iPad: Lass die App offen und den Bildschirm an, sonst stoppt die Kamera.');
+  else if (n >= 4 && !ui.dataset.bigHint) { ui.dataset.bigHint = '1'; hint = mk('p', 'cv-hint fade', `${n + 1} Personen: Jedes Gerät schickt sein Bild an alle. Die Bildqualität passt sich automatisch an; auf älteren Handys kann es ruckeln.`); }
+  else if (!K.micOn && n && !ui.dataset.micHint) { ui.dataset.micHint = '1'; hint = mk('p', 'cv-hint fade', 'Ton ist aus. Tippe auf das Mikrofon, um ihn einzuschalten.'); }
+  // Kacheln und eigenes Bild bleiben im Dokument; Kopf- und Fußleiste werden ersetzt
+  if (grid.parentNode !== ui || self.parentNode !== ui) ui.replaceChildren(grid, self, top, bar);
+  else { ui.querySelector(':scope > .cv-top')?.replaceWith(top); ui.querySelector(':scope > .cv-bar')?.replaceWith(bar); }
+  if (hint) { ui.querySelector(':scope > .cv-hint:not(.fade)')?.remove(); ui.append(hint); }
+  else if (!(isIOS() && !n)) ui.querySelector(':scope > .cv-hint:not(.fade)')?.remove();
+  // Videos, die (z. B. beim ersten Einhängen) angehalten wurden, wieder starten; verkleinert bleibt alles angehalten
+  if (!ui.classList.contains('hidden')) ui.querySelectorAll('video').forEach(v => { if (v.paused) v.play().catch(() => {}); });
+  if (n) pushView();
 }

@@ -111,6 +111,7 @@ body.in-call #app{visibility:hidden}
 .cv-lab{position:absolute;left:10px;bottom:10px;z-index:1;display:flex;align-items:center;gap:6px;max-width:calc(100% - 20px);padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.5);font-size:13px;font-weight:600}
 .cv-lab .ico{width:15px;height:15px;color:#FF8A8F;flex:none}
 .cv-lab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv-lab .cv-weak{flex:none;padding:1px 6px;border-radius:8px;background:rgba(255,170,60,.9);color:#1a1205;font-size:11px;font-weight:700}
 .cv-grid[data-n="1"] .cv-lab{bottom:calc(112px + var(--safe-b))}
 .cv-conn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);font-size:14px;white-space:nowrap}
 .cv-wait{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;position:relative;z-index:2;font-size:17px;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.6)}

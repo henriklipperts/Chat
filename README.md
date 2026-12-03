@@ -17,6 +17,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    8. `migration-8.sql` (Soundboard, siehe „Soundboard“)
    9. `migration-11.sql` (Umfragen, Sprachnachrichten mit Wellenform, Weiterleiten, siehe „Umfragen, Sprachnachrichten, Medien, Erwähnungen“)
    10. weitere Migrationen der Reihe nach bis `migration-18.sql` (Rechtliches und Sicherheit, siehe „Rechtliches und Sicherheit“)
+   11. `migration-19.sql` (Leistung: Chatliste in einer Abfrage, Indizes, siehe „Leistung“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -221,7 +222,7 @@ Wer die Texte inhaltlich ändert, setzt `LEGAL_VERSION` in `legal.js` hoch: dann
 - Nicht angemeldete Besucher haben keine Tabellenrechte mehr und dürfen nur noch `username_free` aufrufen.
 - Zeitstempel neuer Nachrichten setzt der Server; Spam-Bremse 60 Nachrichten pro Minute.
 - Uploads: Medien nur Bilder (JPEG/PNG/WebP/GIF) und Audio, Profilbilder nur Bilder (vorher z. B. auch HTML/SVG).
-- Content-Security-Policy als Meta-Tag in `index.html` (Skripte nur von der eigenen Seite und jsDelivr, Verbindungen nur zu Supabase).
+- Content-Security-Policy als Meta-Tag in `index.html` (Skripte nur von der eigenen Seite, auch supabase-js liegt seit migration-19 lokal in `vendor/`; Verbindungen nur zu Supabase).
   Ändert sich die Supabase-Adresse nicht, muss man daran nichts tun. Das Theme-Skript liegt dafür jetzt in `theme-init.js`.
 - Geprüft und in Ordnung: RLS auf allen Tabellen, `search_path` bei allen SECURITY DEFINER-Funktionen, Privatchats für Admins
   unlesbar, Admin nur über `site_admins` (Nutzer-ID), keine HTML-Einfügung von Nutzertexten (alles über `textContent`, Links nur
@@ -380,7 +381,7 @@ Speicher und Datenverkehr im Gratisplan werden dadurch praktisch nicht belastet.
 - **Mehr als 4 Personen:** Admin-Bereich → Übersicht → „Videoanrufe“ (braucht `migration-17.sql`), oder per SQL
   `update public.call_settings set max_people = 6;`. Jedes Gerät schickt sein Bild an alle anderen, bei 8 Personen also 7 Videos
   gleichzeitig. Die App senkt die Qualität automatisch (ab 3 anderen weniger Datenrate, ab 4 anderen halbe Auflösung und
-  15 Bilder/s, ab 6 anderen 12 Bilder/s). Erfahrungswert: bis 4 flüssig, 5–6 auf neueren Handys mit gutem WLAN meist gut,
+  15 Bilder/s, ab 6 anderen 12 Bilder/s) und passt sie zusätzlich je Verbindung an Netz, Gerät und Kachelgröße an (siehe „Leistung“). Erfahrungswert: bis 4 flüssig, 5–6 auf neueren Handys mit gutem WLAN meist gut,
   7–8 ruckelt auf älteren Handys und im Mobilfunk oft, der Akku wird warm. Ab 5 Personen zeigt der Anruf einen Hinweis.
 - **Im Chat:** jeder Anruf ist eine Karte: „Videoanruf läuft“, „Verpasster Videoanruf“, „Nicht angenommen“ oder die Dauer,
   mit „Zurückrufen“.
@@ -458,6 +459,27 @@ Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einst
 Beides wird auf dem Gerät gespeichert (`localStorage`). Auf dem Handy sind Chatliste und Chat getrennte Ansichten; der
 Zurück-Wisch von iOS führt aus dem Chat zurück zur Liste. Ab 760 px Breite stehen beide nebeneinander. Die Farben und Größen
 stehen als CSS-Variablen ganz oben in `style.css`.
+
+## Leistung
+
+- **Start:** `supabase-js` liegt als eine Datei in `vendor/supabase.js` (vorher eine Kette von rund 9 Dateien von jsDelivr).
+  `index.html` lädt alle Start-Module gleichzeitig (`modulepreload`). Profil, Chatliste, Zustimmung und Admin-Status werden
+  gleichzeitig geladen; die Chatliste kommt mit `migration-19.sql` in **einer** Abfrage (`my_chat_list()`), ohne die Migration
+  wie bisher in vier. Wer schon angemeldet war, sieht die Chatliste vom letzten Mal sofort (auf dem Gerät gemerkt, beim Abmelden
+  gelöscht), sie wird im Hintergrund aufgefrischt. Anrufe (`calls.js`) werden erst geladen, wenn die Liste steht.
+- **Chat:** Live-Nachrichten werden pro Bild gesammelt eingefügt, ältere Nachrichten beim Hochscrollen oben angefügt statt die
+  ganze Liste neu zu bauen, die Chatliste höchstens einmal pro Bild gezeichnet.
+- **Fotos:** Signierte Links werden auf dem Gerät gemerkt (gleicher Link = Browser-Zwischenspeicher). Der Service Worker
+  speichert Chat-Fotos nach dem ersten Laden (höchstens 400, die ältesten fliegen raus): spart Ladezeit und Supabase-Datenvolumen.
+  App-Dateien: Netz zuerst, bei langsamem Netz nach 3 s der gespeicherte Stand.
+- **Videoanrufe:** Kamera, TURN-Daten (vorab geholt und gemerkt) und Beitreten laufen gleichzeitig; ein Transportweg für Bild
+  und Ton, erste Verbindungsdaten nach 30 ms. Die Qualität passt sich je Verbindung an (Personenzahl, Kachelgröße beim anderen,
+  Messung von Paketverlust, Bandbreite und CPU alle 3 s), Ton hat Vorrang. Verkleinerter Anruf oder App im Hintergrund: die
+  anderen schicken kein Bild. H.264 wird bevorzugt, wenn das Gerät es in Hardware kann. Bei Netzwechsel oder Abbruch verbindet
+  die App nach 3 s neu (ICE-Neustart, bis zu 4 Versuche). Die Anzeige baut laufende Videos nicht mehr neu auf.
+  Simulcast bringt hier nichts: Es hilft nur mit einem Server, der die Videos verteilt (SFU); die App verbindet Geräte direkt.
+- **Messen:** `node tests/perf/perf.mjs` (Start, Chat, Live-Nachrichten; simuliertes Handy) und `node tests/perf/calls-perf.mjs`
+  (Anrufe). Mit `--root <ordner>` lässt sich eine ältere Fassung gleich messen (Vorher/Nachher).
 
 ## Hinweise
 - Bilder werden vor dem Hochladen verkleinert (max. 1600 px), Sprachnachrichten dauern höchstens 2 Minuten.
