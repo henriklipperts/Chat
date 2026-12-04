@@ -216,6 +216,25 @@ und Enddatum. Vor dem Senden zeigt **Vorschau**, wie es bei den anderen aussieht
 App passiert nichts.
 - Test: `node tests/smoke/fragen.mjs`, SQL: `tests/sql/53-question-tests.sql`.
 
+### Schneller verteilen: Push, Erinnerung, Reichweite (`migration-27.sql`)
+
+Ohne Push sah eine Frage nur, wer die App gerade offen hatte; alle anderen erst beim nächsten Öffnen. Deshalb jetzt:
+
+- **Push:** Jede neue Frage schickt „❓ Neue Frage vom Admin“ (bzw. „📢 Neue Ankündigung“) an alle Empfänger mit eingeschaltetem
+  Push, auch wenn der Chat stumm ist. Tippen öffnet die App, die Frage erscheint sofort. Der Trigger `site_questions_push` übernimmt
+  Adresse und Geheimwort vom Nachrichten-Trigger `messages_push` (migration-3.sql), das Geheimwort steht also in keiner Datei.
+- **Erinnern:** Im Ergebnis einer offenen Frage schickt **Erinnern** den Push noch einmal, nur an die, die noch nicht geantwortet
+  haben (höchstens alle 10 Minuten, steht im Protokoll).
+- **Reichweite:** Die App meldet, wann jemand die Frage auf dem Bildschirm hatte. Im Ergebnis stehen beantwortet / gesehen, noch
+  offen / noch nicht gesehen, wie viele Push an haben, und bei jedem, der fehlt: gesehen vor …, oder nicht gesehen, zuletzt online,
+  kein Push.
+- **App:** Sieht nach beim Start, beim Zurückkommen (sichtbar, Fokus, pageshow), wenn das Netz zurück ist, bei Live-Ereignis, bei
+  Push und alle 90 s, solange die App sichtbar ist (im Hintergrund nie, Akku).
+
+**Einrichtung:** `migration-27.sql` im SQL Editor ausführen (mehrfach ausführbar), danach
+`supabase functions deploy send-push --no-verify-jwt`. Ohne neue Edge Function kommt kein Frage-Push an (die alte ignoriert ihn).
+Ohne Migration läuft alles wie vorher. Test: `tests/sql/57-question-reach-tests.sql`, `node tests/smoke/fragen.mjs`.
+
 ## Soundboard
 
 Unten in der App gibt es eine **Tab-Leiste** mit *Chats* und *Soundboard*. Die App merkt sich den zuletzt offenen Tab.

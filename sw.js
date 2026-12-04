@@ -47,6 +47,8 @@ async function photo(req, u) {
 // iOS verlangt, dass jede Push-Nachricht eine sichtbare Benachrichtigung zeigt.
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
+  // Frage vom Admin: offene App-Fenster sehen sofort nach (falls deren Live-Verbindung gerade hängt)
+  if (/^frage-/.test(d.tag || '')) self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => l.forEach(c => c.postMessage({ type: 'fragen' }))).catch(() => {});
   e.waitUntil(self.registration.showNotification(d.title || 'Neue Nachricht', {
     body: d.body || '', icon: d.icon || 'icon-192.png', badge: 'icon-192.png',
     tag: d.tag, renotify: !!d.tag, data: { url: d.url || '' },
@@ -62,6 +64,7 @@ self.addEventListener('notificationclick', e => {
     const c = list[0];
     if (c) {
       if (room) c.postMessage({ type: 'open-room', room });
+      if (/#frage/.test(url)) c.postMessage({ type: 'fragen' });   // Frage vom Admin: sofort nachsehen (migration-27.sql)
       return c.focus();
     }
     return self.clients.openWindow(url);
