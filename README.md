@@ -597,4 +597,4 @@ höchstens einmal pro Minute (Merker `rank_cache`), die App merkt sich das Ergeb
 
 **Einrichten:** `migration-26.sql` im SQL Editor ausführen (braucht migration-9 und 13–16). **Neue Kategorie:** in
 `rank_compute()` eine Zeile in `meta` und eine Abfrage in `r` ergänzen, die App zeigt sie ohne Änderung an.
-Tests: `tests/sql/56-rank-tests.sql` (in `run.sh`), `node tests/smoke/rank.mjs [--shots ordner]`.
+Tests: `tests/sql/58-rank-tests.sql` (in `run.sh`), `node tests/smoke/rank.mjs [--shots ordner]`.
