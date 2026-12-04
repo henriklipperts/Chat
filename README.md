@@ -513,6 +513,24 @@ Wortspiel für 3 bis 10 Leute in einer Gruppe, alles wird getippt (kein Ton nöt
 **Einrichtung:** `migration-28.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar). Tests:
 `tests/sql/60-imposter-tests.sql` (in `run.sh`), `node tests/smoke/imposter.mjs [--shots ordner]`.
 
+### Einführungs-Touren („Neu in der App“, `migration-29.sql`)
+
+Kurze Einführung, die jede Person nach dem Öffnen der App **einmal** sieht: Karten mit Text und Bild, die Schritt für Schritt
+durch eine neue Funktion führen und dabei die echten Knöpfe markieren (Spotlight). Tippen aufs markierte Feld oder *Weiter*
+geht zum nächsten Schritt, *Zurück* und *Überspringen* gehen immer. Kommt erst nach der Zustimmung zu den Rechtstexten und
+nach offenen Fragen vom Admin, nie während eines Anrufs; kommt so etwas während der Tour dazu, pausiert sie.
+Unter *Einstellungen → Einführungen* lässt sich jede Tour nochmal ansehen.
+
+- **Videos per Link** (`tour-videos.js`): Ankündigung → Videos-Tab → ＋ → *Link einfügen* → Feld → *Posten* →
+  Für dich / Folge ich / Ich → Folgen und Teilen → Ton → Mitteilungen.
+- **Eigene Tour:** neue Datei mit `registerTour({ id, title, order, steps })` (Aufbau oben in `tour.js`), in `app.js` bei
+  `TOUR_FILES` eintragen und in `sw.js` aufnehmen. Neue Version einer Tour = neue `id`.
+- **Gesehen:** `tour_seen` (nur über `tour_seen_list()` / `tour_seen_mark()`), damit die Tour auf allen Geräten nur einmal kommt.
+  Ohne Migration merkt sich jedes Gerät das selbst.
+
+**Einrichtung:** `migration-29.sql` im SQL Editor ausführen (mehrfach ausführbar). Tests: `tests/sql/61-tour-tests.sql`
+(in `run.sh`), `node tests/smoke/tour.mjs [--shots ordner]`.
+
 ## Videoanrufe
 
 Im Privatchat und in Gruppen: Kamera-Knopf oben im Chat. Bild (und auf Wunsch Ton) gehen **direkt von Gerät zu Gerät** (WebRTC),
