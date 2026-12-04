@@ -1,5 +1,7 @@
 // Attrappe für supabase-js im Browser (nur für den Smoke-Test). Daten und RPC-Antworten kommen aus window.__MOCK.
 const M = () => window.__MOCK;
+// Einführungs-Touren (tour.js) würden sonst in jedem Test über der App liegen; nur tests/smoke/tour.mjs schaltet sie ein
+if (!M()?.tours) window.__toursOff = true;
 const log = (...a) => (window.__calls ||= []).push(a);
 const clone = x => JSON.parse(JSON.stringify(x));
 const wait = () => (M()?.latency ? new Promise(r => setTimeout(r, M().latency)) : Promise.resolve());
