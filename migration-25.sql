@@ -128,10 +128,11 @@ create policy follows_insert on public.follows for insert to authenticated with 
 drop policy if exists follows_delete on public.follows;
 create policy follows_delete on public.follows for delete to authenticated using (follower_id = auth.uid());
 
+-- Zeitpunkt setzt der Server (Nutzer können kein altes Datum vortäuschen, z. B. für die Rangliste)
 create or replace function public.follows_before_insert()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql set search_path = public as $$
 begin
-  new.created_at := now();
+  if current_user not in ('postgres', 'service_role', 'supabase_admin') then new.created_at := now(); end if;
   return new;
 end $$;
 revoke all on function public.follows_before_insert() from public, anon, authenticated;

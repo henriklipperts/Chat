@@ -17,7 +17,7 @@ const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
   unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
   set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', resolve_report: 'Meldung erledigt', delete_reported: 'Gemeldetes gelöscht', delete_group: 'Gruppe gelöscht',
-  create_question: 'Frage gestellt', close_question: 'Frage beendet', delete_question: 'Frage gelöscht',
+  create_question: 'Frage gestellt', close_question: 'Frage beendet', delete_question: 'Frage gelöscht', remind_question: 'An Frage erinnert',
   rename_user: 'Name geändert', set_status: 'Status geändert', clear_status: 'Status gelöscht', clear_avatar: 'Profilbild gelöscht',
   clear_group_avatar: 'Gruppenbild entfernt', add_member: 'Zu Gruppe hinzugefügt', make_group_admin: 'Zum Gruppen-Admin gemacht',
   remove_group_admin: 'Gruppen-Admin entzogen', delete_user_messages: 'Alle Gruppennachrichten gelöscht', sign_out_user: 'Überall abgemeldet',
@@ -692,7 +692,7 @@ function tabQuestions(wrap) {
       t.append(nm, C.mk('span', 'stat', `${QKINDS[q.kind] || q.kind} · an ${q.to_all ? 'alle' : num(q.target) + ' Personen'} · ${fmtRel(q.created_at)}`));
       const st2 = C.mk('span', 'stat');
       st2.append(C.mk('span', 'adm-pill ' + cls, st)); st2.firstChild.style.marginLeft = '0';
-      st2.append(document.createTextNode(` ${num(q.answered)} von ${num(q.target)} ${q.kind === 'notice' ? 'bestätigt' : 'beantwortet'} (${pct(q.answered, q.target)} %)`));
+      st2.append(document.createTextNode(` ${num(q.answered)} von ${num(q.target)} ${q.kind === 'notice' ? 'bestätigt' : 'beantwortet'} (${pct(q.answered, q.target)} %)${q.seen ? ` · ${num(q.seen)} gesehen` : ''}`));
       t.append(st2);
       li.append(t, chev()); li.onclick = () => openResults(q.id); return li;
     },
@@ -838,6 +838,16 @@ async function openResults(id) {
     const card = C.mk('div', 'adm-card');
     card.append(C.mk('h4', null, `${num(done)} von ${num(tg)} ${r.kind === 'notice' ? 'haben bestätigt' : 'haben geantwortet'} · ${pct(done, tg)} %`));
     const pr = C.mk('div', 'adm-qprog'), pi = C.mk('i'); pi.style.width = pct(done, tg) + '%'; pr.append(pi); card.append(pr);
+    // Reichweite (migration-27.sql): gesehen, aber noch offen / noch gar nicht gesehen / Push
+    if (r.seen != null) {
+      const seen = Number(r.seen) || 0, unseen = Math.max(0, tg - done - seen);
+      const reach = C.mk('div', 'adm-qreach');
+      [[done, r.kind === 'notice' ? 'bestätigt' : 'beantwortet', 'a'], [seen, 'gesehen, noch offen', 's'], [unseen, 'noch nicht gesehen', 'u']]
+        .forEach(([v, l, c]) => { const d = C.mk('div', 'adm-qreach-' + c); d.append(C.mk('b', null, num(v)), C.mk('span', null, l)); reach.append(d); });
+      card.append(reach);
+      if (r.with_push != null) card.append(C.mk('p', 'adm-qhint', `🔔 ${num(r.with_push)} von ${num(tg)} haben Push-Mitteilungen an und bekommen neue Fragen sofort aufs Handy. Die anderen sehen sie beim nächsten Öffnen der App.`));
+      if (r.reminded_at) card.append(C.mk('p', 'adm-qhint', 'Zuletzt erinnert: ' + fmtRel(r.reminded_at)));
+    }
     box.append(card);
     const people = new Map((r.answers || []).map(a => [a.user_id, a]));
     const answerText = a => r.kind === 'poll' ? (r.options || [])[a.choice] ?? '?' : r.kind === 'yesno' ? (a.choice === 0 ? 'Ja' : 'Nein') : r.kind === 'stars' ? '★'.repeat(a.stars || 0) : r.kind === 'notice' ? 'Verstanden' : a.text;
@@ -874,12 +884,25 @@ async function openResults(id) {
     }
     if ((r.pending || []).length) {
       const det = C.mk('details', 'adm-qdet'); det.append(C.mk('summary', null, `Noch nicht geantwortet (${num(r.pending.length)})`));
-      r.pending.forEach(u => { const row = C.mk('div', 'adm-qrow'); row.append(C.avatar(u, 'sm'), C.mk('span', 'grow', u.username)); det.append(row); });
+      r.pending.forEach(u => {
+        const row = C.mk('div', 'adm-qrow'); row.append(C.avatar(u, 'sm'), C.mk('span', 'grow', u.username));
+        if (r.seen != null) {
+          const bits = [u.seen_at ? 'gesehen ' + fmtRel(u.seen_at) : 'nicht gesehen'];
+          if (!u.seen_at && u.last_seen) bits.push('zuletzt online ' + fmtRel(u.last_seen));
+          if (!u.push) bits.push('kein Push');
+          row.append(C.mk('span', 'stat', bits.join(' · ')));
+        }
+        det.append(row);
+      });
       box.append(det);
     }
     box.append(C.mk('p', 'adm-qhint', '🔒 Ergebnisse und Antworten siehst nur du. Die anderen sehen nur ihre eigene Frage.'));
     const row = C.mk('div', 'adm-btns');
     row.append(btn('ghost', 'Aktualisieren', () => openResults(r.id)));
+    if (r.status === 'open' && r.seen != null && (r.pending || []).length) row.append(btn('ghost', 'Erinnern', () => confirmSheet({
+      title: 'Erinnerung schicken?', text: `Alle ${num(r.pending.length)}, die noch nicht geantwortet haben, bekommen eine Push-Mitteilung (wer Push an hat).`, ok: 'Erinnern', danger: false,
+      onOk: async () => { await rpc('admin_remind_question', { p_id: r.id }); C.toast('Erinnerung geschickt'); },
+    })));
     if (r.status === 'open') row.append(btn('ghost', 'Frage beenden', () => confirmSheet({
       title: 'Frage beenden?', text: 'Sie erscheint danach bei niemandem mehr. Die Antworten bleiben erhalten.', ok: 'Beenden', danger: false,
       onOk: async () => { await rpc('admin_close_question', { p_id: r.id }); C.toast('Frage beendet'); A?.lists.questions?.reload(); },

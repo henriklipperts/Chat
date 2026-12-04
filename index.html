@@ -114,6 +114,7 @@
       <div id="typing" class="typing"><span id="typing-t"></span><button type="button" id="btn-down" class="downbtn hidden" title="Nach unten" aria-label="Nach unten" data-ico="chevd"><span id="down-n"></span></button></div>
       <div id="replybar" class="replybar hidden"><span id="reply-text"></span><button class="icon" id="reply-x" title="Abbrechen" aria-label="Abbrechen" data-ico="close"></button></div>
       <div id="recbar" class="recbar hidden"><span class="rec-dot"></span><span id="rec-time">0:00</span><span class="grow">Aufnahme läuft…</span><button class="ghost" id="rec-cancel">Abbrechen</button></div>
+      <div id="reqbar" class="reqbar hidden" role="status"></div>
       <div id="banbar" class="banbar hidden" role="status">Dein Konto ist gesperrt. Du kannst weiter lesen, aber nichts mehr senden.</div>
       <div id="attachbar" class="attachbar hidden" aria-label="Ausgewählte Fotos"></div>
       <footer class="composer" id="composer">
@@ -135,6 +136,9 @@
 
   <!-- Spiele (Inhalt baut games.js beim ersten Öffnen) -->
   <section id="games" class="tabview" data-view="games" aria-label="Spiele"></section>
+
+  <!-- Rangliste (Inhalt baut rank.js beim ersten Öffnen) -->
+  <section id="rank" class="tabview" data-view="rank" aria-label="Rangliste"></section>
  </div>
 
   <!-- Tab-Leiste unten: Chats / Soundboard / Videos -->
@@ -143,6 +147,7 @@
     <button type="button" role="tab" id="tab-sb" data-tab="sb" data-tico="pads" aria-selected="false"><span>Soundboard</span></button>
     <button type="button" role="tab" id="tab-vid" data-tab="vid" data-tico="film" aria-selected="false"><span>Videos</span><b id="tab-vid-badge" class="hidden"></b></button>
     <button type="button" role="tab" id="tab-games" data-tab="games" data-tico="game" aria-selected="false"><span>Spiele</span></button>
+    <button type="button" role="tab" id="tab-rank" data-tab="rank" data-tico="trophy" aria-selected="false"><span>Rangliste</span></button>
   </nav>
 </div>
 

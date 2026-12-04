@@ -1,22 +1,25 @@
 // Fragen vom Admin („Frage an alle“, migration-21.sql) als Pflicht-Popup im Vollbild.
-// - Beim Start und beim Zurückkommen in die App: offene Fragen holen (my_open_questions).
+// - Beim Start, beim Zurückkommen in die App (sichtbar, Fokus, pageshow), wenn das Netz zurück ist und alle 90 s,
+//   solange die App sichtbar ist: offene Fragen holen (my_open_questions).
+// - Push (migration-27.sql): Wer die App zu hat, bekommt „Neue Frage vom Admin“ aufs Handy; Tippen öffnet sie.
 // - Live: neue Fragen kommen über den Realtime-Kanal „fragen“ sofort an. Die Datenbank schickt sie nur an die,
 //   an die sie gerichtet sind (Policy auf site_questions). Schläft die Verbindung (Akku, app.js), holt check() sie beim Aufwachen.
 // - Das Popup lässt sich erst schließen, wenn die Frage beantwortet ist. Antworten sieht nur der Admin.
 // Fehlt migration-21.sql, passiert nichts.
 
 let C = null;
-const F = { ok: true, ch: null, queue: [], el: null, busy: false, last: 0, pend: false, shown: new Set() };
+const F = { ok: true, ch: null, queue: [], el: null, busy: false, last: 0, pend: false, shown: new Set(), seen: new Set(), seenOk: true, poll: null };
 export const KINDS = { poll: 'Umfrage', yesno: 'Ja/Nein', text: 'Freitext', stars: 'Sterne-Bewertung', notice: 'Ankündigung' };
 
 export function initFragen(ctx) { C = ctx; }
 const mk = (...a) => C.mk(...a);
 const missing = e => /PGRST202|my_open_questions|could not find|does not exist|42883/i.test((e?.code || '') + ' ' + (e?.message || ''));
 
-// Offene Fragen holen. force: sofort (Live-Ereignis), sonst höchstens alle 20 s (Aufwachen, Netz zurück)
+// Offene Fragen holen. force: sofort (Live-Ereignis, Push), sonst höchstens alle 3 s (Zurückkommen, Fokus, Netz zurück)
 export async function check(force) {
   if (!F.ok || !C.me()) return;
-  if (!force && Date.now() - F.last < 20000) return;
+  startPoll();
+  if (!force && Date.now() - F.last < 3000) return;
   if (F.busy) { F.pend = true; return; }
   F.busy = true; F.last = Date.now();
   try {
@@ -33,6 +36,30 @@ export async function check(force) {
     F.busy = false;
     if (F.pend) { F.pend = false; check(true); }
   }
+}
+
+/* Sicherheitsnetz, falls die Live-Verbindung still hängt (passiert auf Handys nach Funkloch oder Standby):
+   Solange die App sichtbar ist, alle 90 s kurz nachsehen. Im Hintergrund nie (Akku); dort kommt der Push (migration-27.sql). */
+const POLL_MS = window.__fragenPollMs || 90000;   // (Tests setzen eine kürzere Zeit)
+function startPoll() {
+  if (F.poll || !F.ok) return;
+  F.poll = setInterval(() => { if (!document.hidden && F.ok && C.me()) check(true); }, POLL_MS);
+}
+// Zurückkommen in die App: iOS meldet je nach Lage nur eins davon (visibilitychange kommt aus app.js)
+const resume = () => { if (!document.hidden) check(); };
+addEventListener('focus', resume);
+addEventListener('pageshow', resume);
+addEventListener('online', () => check(true));
+
+// „Gesehen“ an den Admin melden (Reichweite, migration-27.sql). Fehlt die Migration, passiert nichts.
+function markSeen(id) {
+  if (!F.seenOk || F.seen.has(id) || id === 'vorschau') return;
+  F.seen.add(id);
+  C.sb.rpc('question_seen', { p_ids: [id] }).then(({ error }) => {
+    if (!error) return;
+    if (/PGRST202|could not find|question_seen|42883/i.test((error.code || '') + ' ' + (error.message || ''))) F.seenOk = false;
+    else F.seen.delete(id);   // z. B. kein Netz: beim nächsten Anzeigen nochmal
+  }, () => F.seen.delete(id));
 }
 
 function subscribe() {
@@ -62,6 +89,7 @@ function blockKeys(e) { if (e.key === 'Escape' && F.el) { e.stopImmediatePropaga
 function draw() {
   const q = F.queue[0];
   if (!q) { close(); return; }
+  if (!document.hidden) markSeen(q.id);
   if (F.el && F.el.dataset.id === q.id) { const n = F.el.querySelector('.ask-n'); if (n) n.textContent = counter(); return; }
   close();
   F.el = render(q, { onDone: () => { F.queue = F.queue.filter(x => x.id !== q.id); draw(); } });

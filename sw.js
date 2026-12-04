@@ -3,9 +3,9 @@
 // - Fotos aus Chats (signierte Links von Supabase): einmal geladen, kommen sie danach vom Gerät. Der Schlüssel ist der
 //   Dateipfad ohne das wechselnde Token, Fotos ändern sich unter ihrem Pfad nie. Spart Ladezeit und Datenvolumen
 //   (Supabase-Freikontingent). Höchstens 400 Fotos, die ältesten fliegen raus. Abmelden löscht diesen Speicher (app.js).
-const V = 'chat-v32';
+const V = 'chat-v35';
 const IMG = 'img-v1';
-const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './video-links.js', './games.js', './game-rules.js', './chess-ui.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './login.js', './fragen.js', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
+const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './video-links.js', './games.js', './game-rules.js', './chess-ui.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './login.js', './fragen.js', './rank.js', './rank.css', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -47,6 +47,8 @@ async function photo(req, u) {
 // iOS verlangt, dass jede Push-Nachricht eine sichtbare Benachrichtigung zeigt.
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
+  // Frage vom Admin: offene App-Fenster sehen sofort nach (falls deren Live-Verbindung gerade hängt)
+  if (/^frage-/.test(d.tag || '')) self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => l.forEach(c => c.postMessage({ type: 'fragen' }))).catch(() => {});
   e.waitUntil(self.registration.showNotification(d.title || 'Neue Nachricht', {
     body: d.body || '', icon: d.icon || 'icon-192.png', badge: 'icon-192.png',
     tag: d.tag, renotify: !!d.tag, data: { url: d.url || '' },
@@ -62,7 +64,8 @@ self.addEventListener('notificationclick', e => {
     const c = list[0];
     if (c) {
       if (room) c.postMessage({ type: 'open-room', room });
-      else { const h = (url.match(/#videos?=[\w-]+/) || [])[0]; if (h) c.postMessage({ type: 'open-hash', hash: h }); }   // Video-Mitteilungen
+      if (/#frage/.test(url)) c.postMessage({ type: 'fragen' });   // Frage vom Admin: sofort nachsehen (migration-27.sql)
+      const vh = (url.match(/#videos?=[\w-]+/) || [])[0]; if (vh) c.postMessage({ type: 'open-hash', hash: vh });   // Video-Mitteilungen (migration-25.sql)
       return c.focus();
     }
     return self.clients.openWindow(url);

@@ -22,6 +22,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    13. `migration-21.sql` (Fragen an alle als Pflicht-Popup, siehe „Fragen an alle“)
    14. `migration-22.sql` (mehr Admin-Rechte über Nutzer und Gruppen, siehe „Admin-Bereich“)
    15. `migration-23.sql` (Anmelden nur mit Benutzername und Passwort, siehe „Anmelden“)
+   16. `migration-25.sql` (Videos: Links von YouTube/TikTok/Instagram/Vimeo, Folgen, Mitteilungen, siehe „Videos“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten (Pflicht: neue Konten haben keine echte
    E-Mail-Adresse und könnten eine Bestätigungsmail nie bekommen).
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
@@ -216,6 +217,25 @@ und Enddatum. Vor dem Senden zeigt **Vorschau**, wie es bei den anderen aussieht
 App passiert nichts.
 - Test: `node tests/smoke/fragen.mjs`, SQL: `tests/sql/53-question-tests.sql`.
 
+### Schneller verteilen: Push, Erinnerung, Reichweite (`migration-27.sql`)
+
+Ohne Push sah eine Frage nur, wer die App gerade offen hatte; alle anderen erst beim nächsten Öffnen. Deshalb jetzt:
+
+- **Push:** Jede neue Frage schickt „❓ Neue Frage vom Admin“ (bzw. „📢 Neue Ankündigung“) an alle Empfänger mit eingeschaltetem
+  Push, auch wenn der Chat stumm ist. Tippen öffnet die App, die Frage erscheint sofort. Der Trigger `site_questions_push` übernimmt
+  Adresse und Geheimwort vom Nachrichten-Trigger `messages_push` (migration-3.sql), das Geheimwort steht also in keiner Datei.
+- **Erinnern:** Im Ergebnis einer offenen Frage schickt **Erinnern** den Push noch einmal, nur an die, die noch nicht geantwortet
+  haben (höchstens alle 10 Minuten, steht im Protokoll).
+- **Reichweite:** Die App meldet, wann jemand die Frage auf dem Bildschirm hatte. Im Ergebnis stehen beantwortet / gesehen, noch
+  offen / noch nicht gesehen, wie viele Push an haben, und bei jedem, der fehlt: gesehen vor …, oder nicht gesehen, zuletzt online,
+  kein Push.
+- **App:** Sieht nach beim Start, beim Zurückkommen (sichtbar, Fokus, pageshow), wenn das Netz zurück ist, bei Live-Ereignis, bei
+  Push und alle 90 s, solange die App sichtbar ist (im Hintergrund nie, Akku).
+
+**Einrichtung:** `migration-27.sql` im SQL Editor ausführen (mehrfach ausführbar), danach
+`supabase functions deploy send-push --no-verify-jwt`. Ohne neue Edge Function kommt kein Frage-Push an (die alte ignoriert ihn).
+Ohne Migration läuft alles wie vorher. Test: `tests/sql/57-question-reach-tests.sql`, `node tests/smoke/fragen.mjs`.
+
 ## Soundboard
 
 Unten in der App gibt es eine **Tab-Leiste** mit *Chats* und *Soundboard*. Die App merkt sich den zuletzt offenen Tab.
@@ -365,6 +385,37 @@ Funktion `video_feed` und den privaten Bucket `videos` an (15 MB, nur MP4/WebM/M
 **Nur auf einem echten Gerät prüfbar:** Autoplay und Ton auf dem iPhone, Kamera-Aufnahme, Verkleinern in Safari (iOS 14.5
 oder neuer) und das Wischgefühl. Hinweis: iPhones nehmen standardmäßig in HEVC auf. Klappt das Verkleinern auf einem iPhone
 nicht und wird das Original (MOV/HEVC) hochgeladen, können manche Android-Geräte es nicht abspielen.
+
+### Links, Folgen und Mitteilungen (`migration-25.sql`)
+
+- **Link einfügen (＋ → Link einfügen):** YouTube (auch Shorts), TikTok (auch Kurzlinks `vm.tiktok.com`, die über die
+  Link-Vorschau aufgelöst werden), Instagram (Reels und Beiträge) und Vimeo. Vorschau mit Titel und Bild, optional eine
+  Beschreibung. Gespeichert werden nur Plattform, Kennung, Link, Titel und Adresse des Vorschaubilds (nur von den Bild-Servern
+  der Plattformen); **es wird nichts heruntergeladen**, Link-Videos belegen keinen Speicher. Jeder Link nur einmal im Feed,
+  höchstens 30 Links pro Person und Tag (prüft die Datenbank).
+- **Abspielen:** im offiziellen Player der Plattform (YouTube über `youtube-nocookie.com`). Nur das gerade sichtbare Video hat
+  einen Player, beim Weiterwischen, Tab-Wechsel oder im Hintergrund wird er entfernt (Akku, Datenverkehr). Start stumm, Tippen
+  schaltet den Ton per Player-Befehl um (YouTube, TikTok, Vimeo). Instagram erlaubt keine Steuerung: dort „Hier abspielen“ und
+  Bedienung im Player. Unten „Auf YouTube öffnen“ usw.
+- **Für dich:** ungesehene Videos zuerst, darin beliebte und neue vorn (Likes, Kommentare, Alter, gefolgte Personen, etwas
+  Zufall). Gesehenes merkt sich das Gerät; der Feed ist nie leer (danach kommen die schon gesehenen).
+- **Folgen:** Plus am Profilbild im Feed, Profil (Tipp auf Name oder Bild) mit Videos, Followern, „Folgt“ und Likes. Bereich
+  **Folge ich** zeigt nur Videos von Leuten, denen man folgt (neueste zuerst), sonst Vorschläge. **Ich** zeigt das eigene Profil
+  mit *Meine Videos* und *Gespeichert*.
+- **Mitteilungen (Glocke oben links):** Likes, Kommentare, Antworten, neue Follower und neue Videos von Gefolgten. Mehrere zum
+  selben Video werden zu einer Zeile gebündelt („Dein Video gefällt caro und 2 weiteren“), bis man sie gelesen hat. Rote Zahl
+  an der Glocke, an „Folge ich“ (neue Videos) und am **Videos-Tab** (beides zusammen; abgefragt beim Start, beim Zurückkommen
+  und alle 3 Minuten, ohne eigenen Live-Kanal). Nach 60 Tagen werden Mitteilungen gelöscht.
+- **Push:** eine Push-Mitteilung pro neuer Zeile (also nicht bei jedem weiteren Like). Abschaltbar je Art unter
+  *Einstellungen → Mitteilungen → Videos* oder über das Zahnrad in der Glocke. Dafür einmal
+  `supabase functions deploy send-push --no-verify-jwt` (neue Version). `migration-25.sql` übernimmt Adresse und Geheimwort
+  vom Trigger `messages_push`; ohne eingerichtete Push-Nachrichten gibt es die Mitteilungen nur in der App.
+- **Chat ↔ Feed:** *Teilen → In einen Chat senden* schickt das Video als Nachricht; im Chat erscheint eine Karte, ein Tipp öffnet
+  es im Videos-Tab. Ein YouTube-/TikTok-/Instagram-/Vimeo-Link in einer Chat-Nachricht hat in der Aktionsleiste „In Videos posten“.
+- **Moderation:** Link-Videos lassen sich wie andere melden; der Admin sieht sie im Tab *Videos* mit Vorschaubild und Link zum
+  Original und kann sie löschen (das Original auf der Plattform bleibt).
+- **Ohne `migration-25.sql`** läuft der Tab wie bisher; Link einfügen und Folgen zeigen einen Hinweis.
+- Tests: `node tests/smoke/video-social.mjs`, `node tests/unit/video-links.test.mjs`, `tests/sql/59-video-follow-tests.sql`.
 
 ## Spiele
 
@@ -525,6 +576,29 @@ Tests: `tests/sql/run.sh` (enthält `tests/sql/50-umfragen-tests.sql`) und `node
 vibriert im Browser nicht, Android schon), Aufnahme mit dem echten Mikrofon auf iPhone/iPad (Pegel und Wellenform), Abspieltempo und
 Sperrbildschirm-Steuerung in Safari, die Tastatur zusammen mit der @-Vorschlagsliste, Push-Nachricht bei Erwähnung.
 
+## Chat-Anfragen, Blockieren, Stummschalten (`migration-24.sql`)
+
+Bei vielen Nutzern kann nicht mehr jede Person jede andere einfach anschreiben:
+
+- **Chat-Anfragen:** Wer jemandem zum ersten Mal privat schreibt und kein Kontakt ist, schickt eine Anfrage. Kontakt heißt:
+  schon ein Privatchat oder eine gemeinsame **private** Gruppe (öffentliche Gruppen wie „Allgemein“ zählen nicht).
+  Bis zum Annehmen gehen höchstens 5 Textnachrichten (keine Fotos, Sprachnachrichten, Spiele, Anrufe). Die angefragte
+  Person ist noch kein Mitglied: kein Push, kein Ton, kein Zähler im Tab, nur der Eintrag „Chat-Anfragen“ oben in der
+  Chatliste. Annehmen macht einen normalen Chat daraus. Ablehnen löscht den Chat; 30 Tage keine neue Anfrage derselben
+  Person. Höchstens 10 neue Anfragen pro Person und Tag. Wer selbst anfragt, kann die Anfrage zurückziehen.
+  Schreibt die angefragte Person zurück (Profil → Nachricht schreiben), gilt die Anfrage als angenommen.
+  Bestehende Privatchats bleiben unverändert.
+- **Wer darf mich anschreiben?** (Einstellungen → Privatsphäre): Alle (über Anfrage), Kontakte, Niemand. Bestehende Chats bleiben.
+- **Blockieren** (Profil, Info eines Privatchats, oder direkt bei einer Anfrage): keine Nachrichten (auch nicht im alten
+  Privatchat), keine Anfragen, nicht zu Gruppen hinzufügen, kein Online-Status. Liste mit Entsperren unter
+  Einstellungen → Privatsphäre → Blockierte Personen.
+- **Stumm schalten** (Info eines Chats): kein Push, kein Ton, grauer Zähler, zählt nicht im Tab mit. @-Erwähnungen und Anrufe kommen trotzdem.
+- Site-Admins dürfen immer direkt schreiben und können nicht blockiert werden. Alles wird in der Datenbank erzwungen.
+
+Einrichten: `migration-24.sql` im SQL Editor ausführen. Damit stumme Chats keinen Push mehr bekommen, zusätzlich
+`supabase functions deploy send-push --no-verify-jwt` (ohne das kommt der Push in stummen Chats weiter, alles andere geht).
+Test: `node tests/smoke/privacy.mjs`, `tests/sql/56-privacy-tests.sql`.
+
 ## Aussehen
 
 Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:
@@ -562,3 +636,20 @@ stehen als CSS-Variablen ganz oben in `style.css`.
 - Der Speicher im kostenlosen Supabase-Plan ist 1 GB.
 - Reaktionen: Nachricht antippen → ☺ → Schnellleiste oder ＋ für alle Emojis (Suche z. B. „herz“). Wer womit reagiert hat, zeigt langes Drücken auf den Chip (Touch), Rechtsklick oder Klick auf die Zahl (Maus). Die Emoji-Liste steht in `emoji.js`.
 - Einladungslink: Gruppe öffnen → ⓘ → *Link erzeugen und kopieren* (nur für Admins).
+
+## Rangliste
+
+Der Tab **Rangliste** (ganz rechts) zeigt für **Heute**, **Woche** und **Gesamt** (deutsche Zeit, Woche ab Montag 0 Uhr)
+oben die **Sieger** jeder Kategorie, dann **Video des Tages / der Woche / All-Time** (meiste Likes im Zeitraum, Tippen
+öffnet das Video) und je Kategorie die ganze Rangliste mit Medaillen, Gleichstand (gleicher Platz), der eigenen Zeile und
+„Alle Mitglieder anzeigen“ (auch wer noch nichts hat). Kategorien: Nachrichten, Anrufminuten, Likes erhalten, Neue
+Follower (sobald es `public.follows` gibt), Alle Spiele, Tic Tac Toe, Vier gewinnt, Schach (Sieg 3, Remis 1 Punkt) und
+Schach-Elo (Gesamt = Elo-Zahl, Heute/Woche = Elo-Plus/-Minus). Gesperrte Konten erscheinen nicht.
+
+`rank.js`/`rank.css` werden erst beim Öffnen geladen. Alles kommt aus **einer** Abfrage `rank_board()`; der Server rechnet
+höchstens einmal pro Minute (Merker `rank_cache`), die App merkt sich das Ergebnis ebenfalls eine Minute und zeigt beim
+Öffnen sofort den letzten Stand. Anrufminuten kommen aus den Zeiten, die `migration-16.sql` schon speichert.
+
+**Einrichten:** `migration-26.sql` im SQL Editor ausführen (braucht migration-9 und 13–16). **Neue Kategorie:** in
+`rank_compute()` eine Zeile in `meta` und eine Abfrage in `r` ergänzen, die App zeigt sie ohne Änderung an.
+Tests: `tests/sql/58-rank-tests.sql` (in `run.sh`), `node tests/smoke/rank.mjs [--shots ordner]`.

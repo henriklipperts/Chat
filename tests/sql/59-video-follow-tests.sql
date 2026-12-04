@@ -61,6 +61,9 @@ select test.ok((select count(*) = 1 from public.video_feed('5d100000-0000-0000-0
 -- ---------- Folgen ----------
 select set_config('request.jwt.claim.sub', '5d000000-0000-0000-0000-000000000002', false);
 insert into public.follows (followee_id) values ('5d000000-0000-0000-0000-000000000001');
+insert into public.follows (followee_id, created_at) values ('5d000000-0000-0000-0000-000000000003', now() - interval '300 days');
+select test.ok((select created_at > now() - interval '1 minute' from public.follows where follower_id = auth.uid() and followee_id = '5d000000-0000-0000-0000-000000000003'), 'Folgen: Zeitpunkt vom Server');
+delete from public.follows where follower_id = auth.uid() and followee_id = '5d000000-0000-0000-0000-000000000003';
 select test.fails($q$insert into public.follows (followee_id) values ('5d000000-0000-0000-0000-000000000002')$q$, 'follows_not_self', 'sich selbst folgen geht nicht');
 select test.fails($q$insert into public.follows (follower_id, followee_id) values ('5d000000-0000-0000-0000-000000000003', '5d000000-0000-0000-0000-000000000001')$q$, 'row-level security', 'nicht im Namen anderer folgen');
 select test.ok((select following from public.video_feed('5d100000-0000-0000-0000-000000000001')), 'Feed weiß, wem ich folge');

@@ -3,6 +3,8 @@
 // und verschickt Web-Push-Nachrichten an alle anderen Mitglieder des Raums.
 // Außerdem vom Trigger "video_notifications_push" (migration-25.sql): Likes, Kommentare, neue Follower
 // und neue Videos von Leuten, denen man folgt, an genau eine Person (abschaltbar in video_prefs).
+// Außerdem (migration-27.sql): Trigger "site_questions_push" / "site_questions_remind_push" bei einer neuen Frage
+// vom Admin bzw. einer Erinnerung → Push an alle, an die die Frage geht und die noch nicht geantwortet haben.
 //
 // Deploy:  supabase functions deploy send-push --no-verify-jwt
 // Secrets: WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
@@ -86,20 +88,26 @@ Deno.serve(async (req) => {
     if (payload.type !== "INSERT") return json(200, { skipped: "not new" });
     return await videoPush(payload.record as unknown as VideoNotification);
   }
+  if (payload.table === "site_questions") return await questionPush(payload.type ?? "", payload.record as unknown as QuestionRecord);
   const m = payload.record;
   if (payload.type !== "INSERT" || !m?.room_id || !m.user_id) return json(200, { skipped: "not a new message" });
 
-  // Alle Mitglieder außer dem Absender
-  const { data: members, error: eM } = await sb
-    .from("room_members").select("user_id").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  // Alle Mitglieder außer dem Absender. Stumm geschaltete Chats (migration-24.sql, room_members.muted) bekommen keinen
+  // Push, außer bei einer @-Erwähnung oder einem Anruf. Ohne migration-24.sql fehlt die Spalte: dann wie früher alle.
+  // (Chat-Anfragen brauchen hier nichts: Wer angefragt wird, ist noch kein Mitglied und bekommt deshalb keinen Push.)
+  type Mem = { user_id: string; muted?: boolean };
+  let memRes: { data: Mem[] | null; error: unknown } = await sb.from("room_members").select("user_id,muted").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  if (memRes.error) memRes = await sb.from("room_members").select("user_id").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  const { data: members, error: eM } = memRes;
   if (eM) { console.error("room_members", eM); return json(500, { error: "db error" }); }
   const userIds = (members ?? []).map((x) => x.user_id as string);
+  const muted = new Set((members ?? []).filter((x) => x.muted === true).map((x) => x.user_id as string));
   if (!userIds.length) return json(200, { sent: 0 });
 
-  const { data: subs, error: eS } = await sb
+  const { data: allSubs, error: eS } = await sb
     .from("push_subscriptions").select("endpoint,p256dh,auth,user_id").in("user_id", userIds);
   if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
-  if (!subs?.length) return json(200, { sent: 0 });
+  if (!allSubs?.length) return json(200, { sent: 0 });
 
   const [{ data: sender }, roomRes] = await Promise.all([
     sb.from("profiles").select("username,avatar_path").eq("id", m.user_id).maybeSingle(),
@@ -125,7 +133,7 @@ Deno.serve(async (req) => {
     const callTitle = room?.kind === "group" ? `📹 ${who} startet einen Videoanruf in ${room.name ?? "der Gruppe"}` : `📹 ${who} ruft dich an`;
     const callMsg = JSON.stringify({ title: callTitle, body: "Videoanruf · Tippe, um die App zu öffnen", tag: `call-${m.call_id}`, url: `#room=${m.room_id}`, icon, call: true });
     let sentC = 0, removedC = 0;
-    await Promise.all(subs.map(async (s) => {
+    await Promise.all(allSubs.map(async (s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, callMsg, { TTL: 60, urgency: "high" });
         sentC++;
@@ -145,6 +153,8 @@ Deno.serve(async (req) => {
     for (const u of names ?? []) if (mentions(m.body ?? "", u.username as string)) mentioned.add(u.id as string);
   }
   const mentionMessage = JSON.stringify({ title: `${who} hat dich in ${room?.name ?? "einer Gruppe"} erwähnt`, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
+  const subs = allSubs.filter((s) => !muted.has(s.user_id) || mentioned.has(s.user_id));
+  if (!subs.length) return json(200, { sent: 0, muted: muted.size });
 
   let sent = 0, removed = 0, failed = 0;
   await Promise.all(subs.map(async (s) => {
@@ -170,6 +180,67 @@ Deno.serve(async (req) => {
 
   return json(200, { sent, removed, failed });
 });
+
+/* ---------- Fragen vom Admin (migration-21.sql + migration-27.sql) ---------- */
+interface QuestionRecord {
+  id: string;
+  kind: string;
+  title: string;
+  audience: string[] | null;
+  created_by: string | null;
+  ends_at: string | null;
+  closed_at: string | null;
+}
+
+async function questionPush(type: string, q: QuestionRecord | undefined): Promise<Response> {
+  if ((type !== "INSERT" && type !== "UPDATE") || !q?.id) return json(200, { skipped: "not a question event" });
+  if (q.closed_at || (q.ends_at && Date.parse(q.ends_at) <= Date.now())) return json(200, { skipped: "question not open" });
+  const reminder = type === "UPDATE";
+
+  // Empfänger: an wen die Frage geht (null = alle), ohne gesperrte Konten, ohne den Admin selbst, ohne wer schon geantwortet hat.
+  // Bewusst ohne Stumm-Schalter: Fragen vom Admin sind wichtig und kommen immer.
+  let pq = sb.from("profiles").select("id").is("banned_at", null);
+  if (Array.isArray(q.audience)) pq = pq.in("id", q.audience);
+  const [{ data: people, error: eP }, { data: answered, error: eA }] = await Promise.all([
+    pq,
+    sb.from("site_question_answers").select("user_id").eq("question_id", q.id),
+  ]);
+  if (eP || eA) { console.error("question targets", eP ?? eA); return json(500, { error: "db error" }); }
+  const done = new Set((answered ?? []).map((a) => a.user_id as string));
+  const userIds = (people ?? []).map((p) => p.id as string).filter((id) => id !== q.created_by && !done.has(id));
+  if (!userIds.length) return json(200, { sent: 0 });
+
+  // In Portionen, damit die Liste in der Adresszeile nicht zu lang wird
+  const subs: { endpoint: string; p256dh: string; auth: string }[] = [];
+  for (let i = 0; i < userIds.length; i += 100) {
+    const { data, error } = await sb.from("push_subscriptions").select("endpoint,p256dh,auth").in("user_id", userIds.slice(i, i + 100));
+    if (error) { console.error("push_subscriptions", error); return json(500, { error: "db error" }); }
+    subs.push(...(data ?? []));
+  }
+  if (!subs.length) return json(200, { sent: 0 });
+
+  const notice = q.kind === "notice";
+  const title = reminder
+    ? (notice ? "📢 Erinnerung: Ankündigung vom Admin" : "❓ Erinnerung: Frage vom Admin wartet auf dich")
+    : (notice ? "📢 Neue Ankündigung vom Admin" : "❓ Neue Frage vom Admin");
+  const body = clip(q.title ?? "") + (notice ? "" : " · Tippe zum Antworten");
+  // So lange zustellen, wie die Frage offen ist (höchstens 3 Tage)
+  const ttl = Math.max(60, Math.min(3 * 24 * 3600, q.ends_at ? Math.floor((Date.parse(q.ends_at) - Date.now()) / 1000) : 3 * 24 * 3600));
+  const message = JSON.stringify({ title, body, tag: `frage-${q.id}`, url: "#frage" });
+
+  let sent = 0, removed = 0, failed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, message, { TTL: ttl, urgency: "high" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) { await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); removed++; }
+      else { failed++; console.error("push failed", code, (e as Error).message); }
+    }
+  }));
+  return json(200, { sent, removed, failed, question: q.id, reminder });
+}
 
 // ---------- Video-Mitteilungen (migration-25.sql) ----------
 interface VideoNotification {

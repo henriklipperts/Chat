@@ -20,6 +20,7 @@ function setup(sc) {
   const ALICE = '10000000-0000-0000-0000-000000000001', BOB = '20000000-0000-0000-0000-000000000002', CARO = '30000000-0000-0000-0000-000000000003', DANA = '40000000-0000-0000-0000-000000000004';
   const G = '6a000000-0000-0000-0000-00000000000a';
   const me = ALICE;
+  if (sc.poll) window.__fragenPollMs = 300;
   if (sc.sleep) { window.__sleepAfterMs = 300; try { localStorage.setItem('sound', '0'); } catch {} }
   const prof = (id, username, color, banned) => ({ id, username, color, status: null, avatar_path: null, created_at: iso(5e9), banned_at: banned ? iso(1e6) : null });
   const profiles = [prof(ALICE, 'alice', 20), prof(BOB, 'bob', 140), prof(CARO, 'caro.m', 300), prof(DANA, 'dana', 200), prof('50000000-0000-0000-0000-000000000005', 'emil', 80, true),
@@ -50,13 +51,15 @@ function setup(sc) {
       window.__answers.push(a); return null;
     };
     const list = [
-      { id: 'q1', kind: 'poll', title: 'Wohin geht der Klassenausflug?', created_at: iso(36e5), ends_at: null, closed_at: null, to_all: true, status: 'open', answered: 7, target: 9 },
+      { id: 'q1', kind: 'poll', title: 'Wohin geht der Klassenausflug?', created_at: iso(36e5), ends_at: null, closed_at: null, to_all: true, status: 'open', answered: 7, target: 9, seen: 1 },
       { id: 'q3', kind: 'text', title: 'Was wünschst du dir für die App?', created_at: iso(864e5), ends_at: null, closed_at: null, to_all: false, status: 'open', answered: 2, target: 3 },
       { id: 'q5', kind: 'notice', title: 'Neue Regeln im Chat', created_at: iso(3 * 864e5), ends_at: null, closed_at: iso(864e5), to_all: true, status: 'closed', answered: 9, target: 9 },
     ];
     rpc.admin_list_questions = () => ({ total: list.length, items: list });
     rpc.admin_create_question = a => { window.__created = a; return 'neu'; };
     rpc.admin_close_question = () => null;
+    rpc.admin_remind_question = () => ({ pending: 2 });
+    if (!sc.noSeen) rpc.question_seen = () => null;
     rpc.admin_delete_question = () => null;
     const P = (id, username, color) => ({ user_id: id, username, color, avatar_path: null });
     rpc.admin_question_results = a => a.p_id === 'q3' ? {
@@ -69,7 +72,8 @@ function setup(sc) {
       counts: [2, 4, 0, 1], avg_stars: null,
       answers: [[BOB, 'bob', 140, 1], [CARO, 'caro.m', 300, 0], [DANA, 'dana', 200, 1], ['60000000-0000-0000-0000-000000000000', 'finn', 40, 1], ['61000000-0000-0000-0000-000000000000', 'greta', 90, 3], ['62000000-0000-0000-0000-000000000000', 'hanna', 140, 0], ['63000000-0000-0000-0000-000000000000', 'ida', 190, 1]]
         .map(([id, u, c, ch], i) => ({ ...P(id, u, c), choice: ch, text: null, stars: null, at: iso(3e6 - i * 1e5) })),
-      pending: [P('64000000-0000-0000-0000-000000000000', 'jonas', 240), P(ALICE, 'alice', 20)],
+      ...(sc.noSeen ? {} : { seen: 1, with_push: 6, reminded_at: null }),
+      pending: [{ ...P('64000000-0000-0000-0000-000000000000', 'jonas', 240), seen_at: iso(6e5), push: true, last_seen: iso(6e5) }, { ...P(ALICE, 'alice', 20), seen_at: null, push: false, last_seen: iso(2 * 864e5) }],
     };
   }
   window.__MOCK = { me, banned: false, presence: {}, db, rpc, openQ: open };
@@ -107,6 +111,7 @@ const browser = await chromium.launch();
   ok(await ask(page).count() === 1, 'offene Frage erscheint beim Start als Vollbild');
   ok(await ask(page).locator('.ask-title').textContent() === 'Wohin geht der Klassenausflug?', 'zuerst die ältere Frage');
   ok(await ask(page).locator('.ask-n').textContent() === '1 von 2', 'Zähler „1 von 2“');
+  ok((await rpcs(page, 'question_seen')).some(c => c[2].p_ids[0] === 'q1'), 'gesehen an den Admin gemeldet (question_seen)');
   ok(/nur der Admin/.test(await ask(page).locator('.ask-note').textContent()), 'Hinweis: Antwort sieht nur der Admin');
   const box = await ask(page).boundingBox();
   ok(box.width === 1180 && box.height === 820, 'Vollbild: ganze Fläche bedeckt');
@@ -182,6 +187,39 @@ const browser = await chromium.launch();
   ok(await ask(page).count() === 1, 'verpasste Frage erscheint beim Zurückkommen');
   await ctx.close();
 }
+// 2c) Sicherheitsnetz: Live-Kanal hängt still. Solange sichtbar, holt der Poll die Frage; im Hintergrund kein Poll.
+{
+  const { page, ctx } = await newPage(browser, { poll: true });
+  await page.evaluate(() => { window.__MOCK.openQ.push(window.__Q.yesno); });   // kein Live-Ereignis
+  await page.waitForTimeout(800);
+  ok(await ask(page).count() === 1, 'ohne Live-Ereignis: Poll zeigt die Frage nach kurzer Zeit');
+  await ask(page).locator('.ask-opt').first().click(); await ask(page).locator('.ask-go').click(); await page.waitForTimeout(250);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); });
+  await page.waitForTimeout(200);
+  const n0 = (await rpcs(page, 'my_open_questions')).length;
+  await page.waitForTimeout(1000);
+  ok((await rpcs(page, 'my_open_questions')).length === n0, 'im Hintergrund: kein Poll (Akku)');
+  await ctx.close();
+}
+// 2d) Zurückkommen per Fokus (iOS meldet manchmal nur das) und Netz wieder da
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.waitForTimeout(3200);
+  await page.evaluate(() => { window.__MOCK.openQ.push(window.__Q.stars); window.dispatchEvent(new Event('focus')); });
+  await page.waitForTimeout(300);
+  ok(await ask(page).count() === 1, 'Fokus: neue Frage erscheint');
+  await ask(page).locator('.ask-star').nth(2).click(); await ask(page).locator('.ask-go').click(); await page.waitForTimeout(250);
+  await page.evaluate(() => { window.__MOCK.openQ.push(window.__Q.notice); window.dispatchEvent(new Event('online')); });
+  await page.waitForTimeout(300);
+  ok(await ask(page).count() === 1 && await ask(page).locator('.ask-tag').textContent() === 'Ankündigung', 'Netz wieder da: neue Frage erscheint');
+  await ctx.close();
+}
+// 2e) Ohne migration-27 (question_seen fehlt): Popup klappt trotzdem, kein Fehler
+{
+  const { page, ctx } = await newPage(browser, { open: ['notice'], noSeen: true });
+  ok(await ask(page).count() === 1, 'ohne migration-27: Popup trotzdem da');
+  await ctx.close();
+}
 // 3) Ohne migration-21: nichts passiert, kein Fehler
 {
   const { page, ctx } = await newPage(browser, { noMig: true });
@@ -196,6 +234,7 @@ const browser = await chromium.launch();
   await openAdminQ(page);
   ok(await page.locator('.adm-list .adm-li').count() === 3, 'Admin: 3 Fragen in der Liste');
   ok(/7 von 9 beantwortet \(78 %\)/.test(await page.locator('.adm-li').first().textContent()), 'Admin: „7 von 9 beantwortet (78 %)“');
+  ok(/1 gesehen/.test(await page.locator('.adm-li').first().textContent()), 'Admin-Liste: „1 gesehen“');
   await shot(page, 'ipad-quer-hell-admin-liste');
   await page.getByText('Neue Frage', { exact: true }).click(); await page.waitForTimeout(200);
   ok(await page.locator('#box .adm-btns .gold').isDisabled(), 'Senden ohne Titel gesperrt');
@@ -227,9 +266,19 @@ const browser = await chromium.launch();
   ok(/7 von 9 haben geantwortet · 78 %/.test(await page.locator('#box .adm-card h4').first().textContent()), 'Ergebnis: Fortschritt');
   const vals = await page.locator('#box .adm-qres .v').allTextContents();
   ok(vals.join('|') === '2 · 29 %|4 · 57 %|0 · 0 %|1 · 14 %', 'Ergebnis: Anzahl und Prozent je Antwort: ' + vals.join('|'));
+  ok((await page.locator('#box .adm-qreach b').allTextContents()).join('|') === '7|1|1', 'Reichweite: 7 beantwortet, 1 gesehen, 1 nicht gesehen');
+  ok(/6 von 9 haben Push/.test(await page.locator('#box .adm-card').first().textContent()), 'Reichweite: 6 von 9 mit Push');
+  await page.locator('#box summary', { hasText: 'Noch nicht geantwortet' }).click();
+  ok(/gesehen vor/.test(await page.locator('#box .adm-qrow', { hasText: 'jonas' }).locator('.stat').textContent()), 'offen: jonas „gesehen vor …“');
+  ok(/nicht gesehen · zuletzt online .* · kein Push/.test(await page.locator('#box .adm-qrow', { hasText: 'alice' }).locator('.stat').textContent()), 'offen: alice nicht gesehen, zuletzt online, kein Push');
   await page.locator('#box summary', { hasText: 'Wer hat was' }).click();
   ok(await page.locator('#box .adm-qrow', { hasText: 'greta' }).locator('.stat').textContent() === 'Freizeitbad', 'Wer hat was: greta → Freizeitbad');
   await shot(page, 'ipad-quer-hell-admin-ergebnis');
+  await page.locator('#box .adm-btns .ghost', { hasText: 'Erinnern' }).click(); await page.waitForTimeout(150);
+  ok(/Alle 2, die noch nicht geantwortet haben/.test(await page.locator('#box p').first().textContent()), 'Erinnern: Rückfrage nennt 2 Offene');
+  await page.locator('#box .adm-btns .gold').click(); await page.waitForTimeout(200);
+  ok((await rpcs(page, 'admin_remind_question')).length === 1, 'Erinnerung geschickt (admin_remind_question)');
+  await page.locator('.adm-li').first().click(); await page.waitForTimeout(250);
   await page.locator('#box .adm-btns .ghost', { hasText: 'Frage beenden' }).click(); await page.waitForTimeout(150);
   await page.locator('#box .adm-btns .gold').click(); await page.waitForTimeout(200);
   ok((await rpcs(page, 'admin_close_question')).length === 1, 'Frage beenden');
