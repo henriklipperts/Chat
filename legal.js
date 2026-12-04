@@ -85,6 +85,7 @@ const PAGES = {
       'Push-Nachrichten (nur wenn du sie einschaltest): eine Adresse beim Push-Dienst deines Geräts (Apple, Google oder Mozilla) und zugehörige Schlüssel.',
       'Link-Vorschau: Enthält eine Nachricht einen Link, ruft unser Server die Seite ab und speichert Titel, Beschreibung und Bildadresse bis zu 7 Tage. Das Vorschaubild lädt dein Gerät direkt von der fremden Seite, die dabei deine IP-Adresse erfährt.',
       'Meldungen: wer was wann gemeldet hat und warum. Meldest du eine Nachricht, wird ihr Text an den Betreiber übermittelt, auch aus einem Privatchat.',
+      'Fragen vom Betreiber: Stellt der Betreiber eine Frage an alle (z. B. Umfrage, Ja/Nein, Bewertung, Freitext oder Ankündigung), erscheint sie als Vollbild und muss einmal beantwortet oder bestätigt werden. Gespeichert werden deine Antwort und der Zeitpunkt, zusammen mit deinem Konto. Deine Antwort und die Ergebnisse sieht nur der Betreiber, keine anderen Nutzer.',
       'Moderation: Sperren (mit Grund) und ein Protokoll der Admin-Aktionen.',
       'Technische Daten: Beim Aufruf speichern die Server-Anbieter (siehe Punkt 4) kurzzeitig IP-Adresse, Zeitpunkt und Browser-Angaben in Protokollen. Auf deinem Gerät speichert die App die Anmeldung, Einstellungen (Design, Ton) und einen Zwischenspeicher für schnelleres Laden. Cookies für Werbung oder Statistik gibt es nicht.',
     ]],
@@ -98,7 +99,7 @@ const PAGES = {
     ['h', '4. Wer die Daten bekommt'],
     ['ul', [
       'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
-      'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet.',
+      'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet. Antworten auf seine Fragen sieht er mit Namen.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
       'Videoanrufe: Cloudflare und Google stellen Server bereit, über die Geräte ihre öffentliche Adresse ermitteln (STUN). Klappt keine direkte Verbindung, leitet Cloudflare das verschlüsselte Bild und den Ton weiter (TURN), ohne es lesen zu können.',
@@ -107,8 +108,8 @@ const PAGES = {
     ]],
     ['h', '5. Wie lange gespeichert wird'],
     ['ul', [
-      'Inhalte bleiben gespeichert, bis du sie löschst, der Betreiber sie bei Verstößen entfernt oder dein Konto gelöscht wird.',
-      'Kontolöschung: Anmeldung, Profil, deine Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Stimmen, Sounds, Videos, Kommentare, Push-Geräte und Zustimmungen werden sofort gelöscht. Meldungen, die du abgegeben hast, bleiben ohne deinen Namen erhalten.',
+      'Inhalte bleiben gespeichert, bis du sie löschst, der Betreiber sie bei Verstößen entfernt oder dein Konto gelöscht wird. Antworten auf Fragen des Betreibers: bis er die Frage löscht oder dein Konto gelöscht wird.',
+      'Kontolöschung: Anmeldung, Profil, deine Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Stimmen, Antworten auf Fragen des Betreibers, Sounds, Videos, Kommentare, Push-Geräte und Zustimmungen werden sofort gelöscht. Meldungen, die du abgegeben hast, bleiben ohne deinen Namen erhalten.',
       'Link-Vorschauen: 7 Tage. Signale für den Anrufaufbau: wenige Minuten bis Stunden.',
       'Meldungen und Admin-Protokoll: solange sie zur Bearbeitung und zum Nachweis nötig sind, höchstens 12 Monate nach Erledigung.',
       'Server-Protokolle der Anbieter: nach deren Vorgaben, in der Regel wenige Tage bis Wochen.',

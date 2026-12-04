@@ -10,11 +10,12 @@ const PAGE = 50;
 const STORAGE_WARN = 800 * 1024 ** 2;   // Warnung ab 800 MB (Gratis-Plan: 1 GB Speicher)
 const BUCKETS = { 'chat-media': 'Medien', avatars: 'Bilder', sounds: 'Sounds', videos: 'Videos' };
 
-const TABS = [['overview', 'Übersicht'], ['reports', 'Meldungen'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['videos', 'Videos'], ['log', 'Protokoll']];
+const TABS = [['overview', 'Übersicht'], ['questions', 'Fragen'], ['reports', 'Meldungen'], ['groups', 'Gruppen'], ['dms', 'Privatchats'], ['users', 'Nutzer'], ['videos', 'Videos'], ['log', 'Protokoll']];
 const ACTIONS = {
   delete_message: 'Nachricht gelöscht', remove_member: 'Mitglied entfernt', ban_user: 'Nutzer gesperrt',
   unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
   set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', resolve_report: 'Meldung erledigt', delete_reported: 'Gemeldetes gelöscht', delete_group: 'Gruppe gelöscht',
+  create_question: 'Frage gestellt', close_question: 'Frage beendet', delete_question: 'Frage gelöscht',
 };
 
 /* ---------- Hilfen ---------- */
@@ -134,7 +135,7 @@ function selectTab(k) {
   A.tabBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   A.body.replaceChildren(); A.body.scrollTop = 0;
   const wrap = C.mk('div', 'adm-wrap'); A.body.append(wrap); A.wrap = wrap;
-  ({ overview: tabOverview, reports: tabReports, groups: tabGroups, dms: tabDms, users: tabUsers, videos: tabVideos, log: tabLog })[k](wrap);
+  ({ overview: tabOverview, questions: tabQuestions, reports: tabReports, groups: tabGroups, dms: tabDms, users: tabUsers, videos: tabVideos, log: tabLog })[k](wrap);
 }
 
 /* ---------- Übersicht ---------- */
@@ -515,11 +516,235 @@ function tabLog(wrap) {
       else if (l.action === 'delete_video') target = `von ${d.author || '?'}${d.description ? ': „' + d.description + '“' : ''}`;
       else if (l.action === 'delete_video_comment') target = `von ${d.author || '?'}: „${d.body || ''}“`;
       else if (l.action === 'resolve_video_reports') target = `${num(d.reports)} Meldung${Number(d.reports) === 1 ? '' : 'en'} zu einem Video`;
+      else if (/_question$/.test(l.action)) target = `„${d.title || '?'}“${d.kind ? ' · ' + (QKINDS[d.kind] || d.kind) : ''}${l.action === 'create_question' ? ' · an ' + (d.audience ? num(d.audience) + ' Personen' : 'alle') : ''}`;
       else if (l.action === 'rename_group') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
       else if (l.action === 'delete_group') target = `„${d.name || '?'}“ · ${num(d.messages)} Nachrichten · ${num(d.members)} Mitglieder · ${num(d.files)} Dateien`;
       li.append(C.mk('div', 'adm-logt', target), C.mk('span', 'stat', 'durch ' + (l.admin_name || 'gelöschtes Konto')));
       return li;
     },
+  });
+}
+
+/* ---------- Fragen an alle (migration-21.sql) ---------- */
+// Antworten liefert nur admin_question_results (prüft is_site_admin). Andere Nutzer sehen weder Ergebnisse noch fremde Antworten.
+const QKINDS = { poll: 'Umfrage', yesno: 'Ja/Nein', text: 'Freitext', stars: 'Sterne', notice: 'Ankündigung' };
+const QHELP = { poll: 'Antwortmöglichkeiten', yesno: 'Ja oder Nein', text: 'Eigene Antwort', stars: '1 bis 5 Sterne', notice: 'Mit „Verstanden“' };
+const QSTATUS = { open: ['offen', 'ok'], closed: ['beendet', ''], ended: ['abgelaufen', ''] };
+const noMig21 = e => /PGRST202|could not find|Funktion fehlt|admin_list_questions|admin_question_results|admin_create_question/i.test(errText(e));
+const MIG21 = 'migration-21.sql fehlt noch (siehe README, Abschnitt „Fragen an alle“).';
+function tabQuestions(wrap) {
+  A.sub.textContent = 'Fragen als Vollbild an alle. Antworten siehst nur du';
+  const nb = btn('gold adm-qnew', 'Neue Frage', () => openNewQuestion()); nb.prepend(C.ico('plus'));
+  A.lists.questions = listTab(wrap, {
+    extra: nb, empty: 'Noch keine Fragen gestellt.',
+    load: async (_, off) => {
+      try { return await rpc('admin_list_questions', { p_limit: PAGE, p_offset: off }); }
+      catch (e) { if (noMig21(e)) throw new Error(MIG21); throw e; }
+    },
+    item: q => {
+      const li = C.mk('div', 'li adm-li');
+      const t = C.mk('div', 'grow'), nm = C.mk('b', null, q.title);
+      const [st, cls] = QSTATUS[q.status] || [q.status, ''];
+      t.append(nm, C.mk('span', 'stat', `${QKINDS[q.kind] || q.kind} · an ${q.to_all ? 'alle' : num(q.target) + ' Personen'} · ${fmtRel(q.created_at)}`));
+      const st2 = C.mk('span', 'stat');
+      st2.append(C.mk('span', 'adm-pill ' + cls, st)); st2.firstChild.style.marginLeft = '0';
+      st2.append(document.createTextNode(` ${num(q.answered)} von ${num(q.target)} ${q.kind === 'notice' ? 'bestätigt' : 'beantwortet'} (${pct(q.answered, q.target)} %)`));
+      t.append(st2);
+      li.append(t, chev()); li.onclick = () => openResults(q.id); return li;
+    },
+  });
+}
+
+async function allPeople() {
+  const { data, error } = await C.sb.from('profiles').select('id,username,avatar_path,color,banned_at').order('username');
+  if (error) throw new Error(error.message);
+  return (data || []).filter(u => u.id !== C.me.id && !u.banned_at).sort((a, b) => a.username.localeCompare(b.username, 'de'));
+}
+
+function openNewQuestion(prev) {
+  const f = prev || { kind: 'poll', title: '', body: '', options: ['', ''], toAll: true, sel: new Set(), end: false, endAt: '' };
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Neue Frage an alle'));
+    box.append(C.mk('p', 'adm-qhint', 'Erscheint sofort als Vollbild und lässt sich erst nach dem Antworten schließen. Antworten siehst nur du.'));
+    box.append(C.mk('span', 'adm-qlbl', 'Art'));
+    const kinds = C.mk('div', 'adm-qkinds');
+    Object.keys(QKINDS).forEach(k => {
+      const b = btn('adm-qkind' + (f.kind === k ? ' on' : ''), '', () => { f.kind = k; kinds.querySelectorAll('.adm-qkind').forEach(x => x.classList.toggle('on', x.dataset.k === k)); drawOpts(); check(); });
+      b.dataset.k = k; b.append(C.mk('b', null, k === 'stars' ? 'Sterne-Bewertung' : QKINDS[k]), C.mk('span', null, QHELP[k])); kinds.append(b);
+    });
+    box.append(kinds);
+    box.append(C.mk('span', 'adm-qlbl', 'Titel'));
+    const title = C.mk('input'); title.type = 'text'; title.maxLength = 200; title.placeholder = 'z. B. Wohin geht der Klassenausflug?'; title.value = f.title; title.setAttribute('aria-label', 'Titel');
+    title.addEventListener('input', () => { f.title = title.value; check(); });
+    box.append(title);
+    box.append(C.mk('span', 'adm-qlbl', 'Text (optional)'));
+    const body = C.mk('textarea', 'adm-qbody'); body.maxLength = 2000; body.placeholder = 'Mehr Infos zur Frage…'; body.value = f.body; body.setAttribute('aria-label', 'Text');
+    body.addEventListener('input', () => { f.body = body.value; });
+    box.append(body);
+    const optWrap = C.mk('div');
+    box.append(optWrap);
+    const drawOpts = () => {
+      optWrap.replaceChildren();
+      if (f.kind !== 'poll') return;
+      optWrap.append(C.mk('span', 'adm-qlbl', 'Antwortmöglichkeiten'));
+      f.options.forEach((o, i) => {
+        const row = C.mk('div', 'adm-qopt'), inp = C.mk('input'); inp.type = 'text'; inp.maxLength = 200; inp.placeholder = `Antwort ${i + 1}`; inp.value = o; inp.setAttribute('aria-label', `Antwort ${i + 1}`);
+        inp.addEventListener('input', () => { f.options[i] = inp.value; check(); });
+        row.append(inp);
+        if (f.options.length > 2) { const x = C.iconBtn('close', 'Antwort entfernen', () => { f.options.splice(i, 1); drawOpts(); check(); }); x.classList.add('icon'); row.append(x); }
+        optWrap.append(row);
+      });
+      if (f.options.length < 10) optWrap.append(btn('ghost adm-wide', '+ Antwort hinzufügen', () => { f.options.push(''); drawOpts(); optWrap.querySelectorAll('input')[f.options.length - 1]?.focus(); }));
+    };
+    drawOpts();
+    // Wer bekommt die Frage?
+    box.append(C.mk('span', 'adm-qlbl', 'An wen'));
+    const seg = C.mk('div', 'tabs'), who = C.mk('div');
+    const segs = [[true, 'Alle'], [false, 'Ausgewählte']].map(([k, t]) => { const b = btn(f.toAll === k ? 'on' : '', t, () => { f.toAll = k; segs.forEach((x, i) => x.classList.toggle('on', i === (k ? 0 : 1))); drawWho(); check(); }); seg.append(b); return b; });
+    box.append(seg, who);
+    let people = null;
+    const drawWho = async () => {
+      who.replaceChildren();
+      if (f.toAll) return;
+      const q = C.mk('input'); q.type = 'search'; q.placeholder = 'Personen suchen…'; q.setAttribute('aria-label', 'Personen suchen'); q.autocomplete = 'off';
+      const cnt = C.mk('p', 'adm-qhint'), list = C.mk('div', 'adm-qusers');
+      who.append(q, list, cnt);
+      list.append(C.mk('p', 'adm-note', 'Lade…'));
+      try { people ||= await allPeople(); } catch (e) { list.replaceChildren(C.mk('p', 'adm-note bad', errText(e))); return; }
+      const paint = () => {
+        const s = q.value.trim().toLowerCase();
+        list.replaceChildren();
+        people.filter(u => !s || u.username.toLowerCase().includes(s)).forEach(u => {
+          const r = btn('adm-quser' + (f.sel.has(u.id) ? ' on' : ''), '', () => { if (f.sel.has(u.id)) f.sel.delete(u.id); else f.sel.add(u.id); r.classList.toggle('on', f.sel.has(u.id)); r.setAttribute('aria-checked', String(f.sel.has(u.id))); count(); check(); });
+          r.setAttribute('role', 'checkbox'); r.setAttribute('aria-checked', String(f.sel.has(u.id)));
+          const c = C.mk('span', 'adm-qcheck'); c.append(C.ico('check'));
+          r.append(c, C.avatar(u, 'sm'), C.mk('span', 'grow', u.username)); list.append(r);
+        });
+        if (!list.childElementCount) list.append(C.mk('p', 'adm-note', 'Niemand gefunden.'));
+      };
+      const count = () => { cnt.textContent = f.sel.size ? `${f.sel.size} ${f.sel.size === 1 ? 'Person' : 'Personen'} ausgewählt` : 'Noch niemand ausgewählt'; };
+      q.addEventListener('input', paint); paint(); count();
+    };
+    drawWho();
+    // Ende (optional)
+    box.append(C.mk('span', 'adm-qlbl', 'Ende'));
+    const eseg = C.mk('div', 'tabs'), ewrap = C.mk('div');
+    const esegs = [[false, 'Kein Ende'], [true, 'Endet am']].map(([k, t]) => { const b = btn(f.end === k ? 'on' : '', t, () => { f.end = k; esegs.forEach((x, i) => x.classList.toggle('on', i === (k ? 1 : 0))); drawEnd(); check(); }); eseg.append(b); return b; });
+    box.append(eseg, ewrap);
+    const drawEnd = () => {
+      ewrap.replaceChildren();
+      if (!f.end) return;
+      const d = C.mk('input'); d.type = 'datetime-local'; d.setAttribute('aria-label', 'Endet am');
+      if (!f.endAt) { const t = new Date(Date.now() + 7 * 864e5); t.setMinutes(0, 0, 0); f.endAt = new Date(t - t.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); }
+      d.value = f.endAt; d.addEventListener('input', () => { f.endAt = d.value; check(); });
+      ewrap.append(d, C.mk('p', 'adm-qhint', 'Danach erscheint die Frage nicht mehr. Wer bis dahin nicht geantwortet hat, wird nicht mehr gefragt.'));
+    };
+    drawEnd();
+    const msg = C.mk('p', 'msg-line');
+    const go = btn('gold', 'Senden'), pv = btn('ghost', 'Vorschau', () => C.previewQuestion?.(draft()));
+    const row = C.mk('div', 'adm-btns'); row.append(go, pv); box.append(row, msg);
+    const draft = () => ({ kind: f.kind, title: f.title.trim() || 'Titel', body: f.body.trim() || null, options: f.options.map(o => o.trim()).filter(Boolean), ends_at: f.end && f.endAt ? new Date(f.endAt).toISOString() : null });
+    const problem = () => {
+      if (!f.title.trim()) return 'Titel fehlt';
+      if (f.kind === 'poll' && f.options.filter(o => o.trim()).length < 2) return 'Mindestens 2 Antworten';
+      if (!f.toAll && !f.sel.size) return 'Bitte Personen auswählen';
+      if (f.end && !(f.endAt && new Date(f.endAt) > new Date())) return 'Das Ende muss in der Zukunft liegen';
+      return '';
+    };
+    const check = () => { const p = problem(); go.disabled = !!p; go.title = p; };
+    check();
+    go.onclick = () => {
+      const p = problem(); if (p) { msg.textContent = p; return; }
+      const n = f.toAll ? null : f.sel.size;
+      confirmSheet({
+        title: 'Frage jetzt senden?', danger: false, ok: 'Jetzt senden',
+        text: `„${f.title.trim()}“ erscheint sofort als Vollbild bei ${n == null ? 'allen' : n === 1 ? '1 Person' : n + ' Personen'}, die online sind, und bei allen anderen beim nächsten Öffnen. Schließen geht erst nach dem Antworten.`,
+        onOk: async () => {
+          const d = draft();
+          try {
+            await rpc('admin_create_question', { p_kind: d.kind, p_title: f.title.trim(), p_body: d.body, p_options: d.kind === 'poll' ? d.options : null,
+              p_audience: f.toAll ? null : [...f.sel], p_ends_at: d.ends_at });
+          } catch (e) {
+            if (noMig21(e)) throw new Error(MIG21);
+            throw e;
+          }
+          C.toast('Frage gesendet'); A?.lists.questions?.reload();
+        },
+      });
+      // Bei Abbrechen bleibt die Eingabe erhalten: das Formular kommt zurück
+      const box2 = document.getElementById('box');
+      box2?.querySelector('.adm-btns .ghost')?.addEventListener('click', () => setTimeout(() => openNewQuestion(f), 0), { once: true });
+    };
+    setTimeout(() => title.focus({ preventScroll: true }), 50);
+  });
+}
+
+async function openResults(id) {
+  let r;
+  try { r = await rpc('admin_question_results', { p_id: id }); } catch (e) { return C.toast(noMig21(e) ? MIG21 : errText(e)); }
+  C.openModal(box => {
+    const [st, cls] = QSTATUS[r.status] || [r.status, ''];
+    const h = C.mk('h3', null, r.title); box.append(h);
+    const meta = C.mk('p', 'adm-qhint'); meta.append(C.mk('span', 'adm-pill ' + cls, st)); meta.firstChild.style.marginLeft = '0';
+    meta.append(document.createTextNode(` ${QKINDS[r.kind]} · an ${r.to_all ? 'alle' : num(r.target) + ' Personen'} · ${fmtDateTime(r.created_at)}${r.ends_at ? ' · bis ' + fmtDateTime(r.ends_at) : ''}`));
+    box.append(meta);
+    if (r.body) { const p = C.mk('p', 'adm-wrap-text', r.body); p.style.textAlign = 'left'; p.style.whiteSpace = 'pre-wrap'; box.append(p); }
+    // Fortschritt
+    const done = Number(r.answered) || 0, tg = Number(r.target) || 0;
+    const card = C.mk('div', 'adm-card');
+    card.append(C.mk('h4', null, `${num(done)} von ${num(tg)} ${r.kind === 'notice' ? 'haben bestätigt' : 'haben geantwortet'} · ${pct(done, tg)} %`));
+    const pr = C.mk('div', 'adm-qprog'), pi = C.mk('i'); pi.style.width = pct(done, tg) + '%'; pr.append(pi); card.append(pr);
+    box.append(card);
+    const people = new Map((r.answers || []).map(a => [a.user_id, a]));
+    const answerText = a => r.kind === 'poll' ? (r.options || [])[a.choice] ?? '?' : r.kind === 'yesno' ? (a.choice === 0 ? 'Ja' : 'Nein') : r.kind === 'stars' ? '★'.repeat(a.stars || 0) : r.kind === 'notice' ? 'Verstanden' : a.text;
+    // Ergebnis
+    if (r.kind === 'poll' || r.kind === 'yesno' || r.kind === 'stars') {
+      const labels = r.kind === 'poll' ? r.options : r.kind === 'yesno' ? ['Ja', 'Nein'] : ['1 ★', '2 ★', '3 ★', '4 ★', '5 ★'];
+      const counts = r.counts || [], max = Math.max(0, ...counts);
+      const res = C.mk('div', 'adm-card'); res.style.marginTop = '10px';
+      res.append(C.mk('h4', null, 'Ergebnis'));
+      if (r.kind === 'stars') { const avg = C.mk('div', 'adm-qavg', r.avg_stars != null ? String(r.avg_stars).replace('.', ',') : '–'); avg.append(C.mk('span', null, '★')); res.append(avg, C.mk('p', 'adm-qhint', 'Durchschnitt')); }
+      const grid = C.mk('div', 'adm-qres');
+      const order = r.kind === 'stars' ? [4, 3, 2, 1, 0] : labels.map((_, i) => i);
+      order.forEach(i => {
+        const c = Number(counts[i]) || 0, bar = C.mk('div', 'adm-mixbar' + (max && c === max ? ' lead' : '')), b = C.mk('i'); b.style.width = pct(c, done) + '%'; bar.append(b);
+        const wrapBar = C.mk('div', max && c === max ? 'lead' : ''); wrapBar.append(bar);
+        grid.append(C.mk('span', 'l', labels[i]), wrapBar, C.mk('span', 'v', `${num(c)} · ${pct(c, done)} %`));
+      });
+      res.append(grid); box.append(res);
+    }
+    if (r.kind === 'text') {
+      box.append(C.mk('span', 'adm-qlbl', `Antworten (${num(done)})`));
+      if (!done) box.append(C.mk('p', 'adm-qhint', 'Noch keine Antworten.'));
+      (r.answers || []).forEach(a => {
+        const el = C.mk('div', 'adm-qans'), who = C.mk('div', 'who');
+        who.append(C.avatar(a, 'sm'), C.mk('span', null, a.username || 'gelöschtes Konto'), C.mk('span', 'stat', fmtRel(a.at)));
+        el.append(who, C.mk('p', null, a.text || '')); box.append(el);
+      });
+    }
+    // Wer hat was geantwortet (nur du siehst das)
+    if (r.kind !== 'text' && done) {
+      const det = C.mk('details', 'adm-qdet'); det.append(C.mk('summary', null, r.kind === 'notice' ? `Bestätigt (${num(done)})` : `Wer hat was geantwortet (${num(done)})`));
+      (r.answers || []).forEach(a => { const row = C.mk('div', 'adm-qrow'); row.append(C.avatar(a, 'sm'), C.mk('span', 'grow', a.username || 'gelöschtes Konto'), C.mk('span', 'stat', answerText(a))); det.append(row); });
+      box.append(det);
+    }
+    if ((r.pending || []).length) {
+      const det = C.mk('details', 'adm-qdet'); det.append(C.mk('summary', null, `Noch nicht geantwortet (${num(r.pending.length)})`));
+      r.pending.forEach(u => { const row = C.mk('div', 'adm-qrow'); row.append(C.avatar(u, 'sm'), C.mk('span', 'grow', u.username)); det.append(row); });
+      box.append(det);
+    }
+    box.append(C.mk('p', 'adm-qhint', '🔒 Ergebnisse und Antworten siehst nur du. Die anderen sehen nur ihre eigene Frage.'));
+    const row = C.mk('div', 'adm-btns');
+    row.append(btn('ghost', 'Aktualisieren', () => openResults(r.id)));
+    if (r.status === 'open') row.append(btn('ghost', 'Frage beenden', () => confirmSheet({
+      title: 'Frage beenden?', text: 'Sie erscheint danach bei niemandem mehr. Die Antworten bleiben erhalten.', ok: 'Beenden', danger: false,
+      onOk: async () => { await rpc('admin_close_question', { p_id: r.id }); C.toast('Frage beendet'); A?.lists.questions?.reload(); },
+    })));
+    row.append(btn('ghost danger', 'Löschen', () => confirmSheet({
+      title: 'Frage löschen?', text: 'Die Frage und alle Antworten werden endgültig gelöscht.', ok: 'Löschen',
+      onOk: async () => { await rpc('admin_delete_question', { p_id: r.id }); C.toast('Frage gelöscht'); A?.lists.questions?.reload(); },
+    })));
+    box.append(row);
   });
 }
 

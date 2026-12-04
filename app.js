@@ -5,6 +5,7 @@ import { linkSegments, previewUrl } from './links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
+import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
 import { initLegal, openLegal, legalFromHash, legalLinks, consentFields, signupMeta, checkConsent, openReport, downloadMyData, openDelete, placeholdersOpen } from './legal.js';
 
 const $ = s => document.querySelector(s);
@@ -115,6 +116,7 @@ const CTX = {
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
+initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
 initLegal({
   get sb() { return S.sb; }, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
   profile: () => S.profile, isSiteAdmin: () => S.siteAdmin,
@@ -549,6 +551,7 @@ async function startApp(user, consent) {
   await consentP;
   if (!cached) show('#app');
   renderMe();
+  checkFragen(true);   // Fragen vom Admin (migration-21.sql): offene sofort als Vollbild
   setBanned(!!p.banned_at);
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
@@ -744,7 +747,7 @@ async function openAdminArea() {
     const mod = await import('./admin.js');
     mod.openAdmin({
       sb: S.sb, me: S.me, mk, ico, iconBtn, avatar, groupAvatar, toast, openModal, closeModal, lightbox,
-      fmtTime, fmtDay, isSysMsg, previewText, mobileMq, onlineCount: () => S.online.size,
+      fmtTime, fmtDay, isSysMsg, previewText, mobileMq, onlineCount: () => S.online.size, previewQuestion: previewFrage,
     });
   } catch (e) { toast('Admin-Bereich konnte nicht geladen werden: ' + (e.message || e)); }
 }
@@ -2252,7 +2255,7 @@ async function closeLive() {
   RT.asleep = true; RT.down = true; clearTimeout(RT.timer); clearTimeout(RT.prT);
   RT.db = null; RT.pr = null; typingCh = null;
   S.online = new Set();   // ohne Verbindung wissen wir nicht, wer online ist
-  pausePolls();
+  pausePolls(); pauseFragen();
   await Promise.all([callsP, soundsP].map(p => p?.then(m => m.pauseLive()).catch(() => {})));
   // Alle Kanäle schließen und die Verbindung trennen (removeAllChannels trennt am Ende selbst)
   try { await S.sb.removeAllChannels(); } catch {}
@@ -2266,6 +2269,7 @@ async function resumeLive() {
   if (callsP) callsP.then(m => m.subscribe()).catch(() => {});
   if (soundsP) soundsP.then(m => m.resumeLive()).catch(() => {});
   resumePolls(S.tab === 'chats' ? S.active : null).catch(() => {});
+  resumeFragen();
   return true;
 }
 // App kommt aus dem Hintergrund / Netz ist wieder da: Verbindung prüfen und Verpasstes holen
@@ -2289,7 +2293,7 @@ document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
   clearTimeout(RT.sleepT);
   if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); SEEN.t = 0; touchSeen(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
-  touchSeen();
+  touchSeen(); checkFragen();
   if (RT.asleep || RT.closing) { wake(); RT.hiddenAt = 0; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
   if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
@@ -2305,6 +2309,7 @@ async function catchUp(force) {
   RT.lastCatch = Date.now();
   if (gamesP) gamesP.then(m => m.refresh()).catch(() => {});
   if (Date.now() - SEEN.at > 60000) loadSeen();
+  checkFragen();
   await Promise.all([loadRooms().then(() => { renderRooms(); if (S.active) updateSub(); }), S.active ? catchUpRoom(S.active) : null]);
 }
 async function catchUpRoom(rid) {

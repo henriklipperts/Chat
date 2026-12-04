@@ -19,6 +19,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    10. weitere Migrationen der Reihe nach bis `migration-18.sql` (Rechtliches und Sicherheit, siehe „Rechtliches und Sicherheit“)
    11. `migration-19.sql` (Leistung: Chatliste in einer Abfrage, Indizes, siehe „Leistung“)
    12. `migration-20.sql` (Online-Status: „zuletzt online“ und Verbergen, siehe „Wer ist online?“)
+   13. `migration-21.sql` (Fragen an alle als Pflicht-Popup, siehe „Fragen an alle“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -154,6 +155,27 @@ insert into public.site_admins (user_id) values ('NUTZER-ID') on conflict do not
 Weitere Admins werden genauso eingetragen, entfernt mit `delete from public.site_admins where user_id = '…';`. Nach dem Eintragen
 einmal die App neu laden. Bilder und Sprachnachrichten in Gruppen lädt der Admin über eine eng begrenzte Speicher-Regel, die nur für
 Ordner von Gruppen gilt (nie für Privatchats).
+
+## Fragen an alle
+
+Im Admin-Bereich unter **Fragen** stellt der Admin eine Frage an alle oder an ausgewählte Personen: Umfrage mit
+Antwortmöglichkeiten (2 bis 10), Ja/Nein, Freitext, Sterne-Bewertung (1 bis 5) oder Ankündigung mit „Verstanden“. Optional mit Text
+und Enddatum. Vor dem Senden zeigt **Vorschau**, wie es bei den anderen aussieht.
+
+- Die Frage erscheint **sofort als Vollbild**: bei allen, die die App gerade offen haben, live über Realtime, bei allen anderen beim
+  nächsten Öffnen (auch nach dem Akku-Schlaf der Verbindung wird beim Zurückkommen nachgesehen). Sie lässt sich erst schließen,
+  wenn sie beantwortet ist. Mehrere offene Fragen kommen nacheinander. Jede Person antwortet genau einmal.
+- **Antworten sieht nur der Admin.** Auf die Antwort-Tabelle hat niemand direkten Zugriff, auch nicht auf die eigene Antwort.
+  Antworten gehen nur über `answer_question()` (nur die eigene, nur einmal, nur für offene Fragen an einen selbst), Ergebnisse nur über
+  `admin_question_results()`, die `is_site_admin()` prüft. Die Frage selbst können nur die lesen, an die sie geht.
+- Ergebnisse: Anzahl und Prozent je Antwort, Durchschnitt bei Sternen, Freitext-Antworten mit Namen, wer was geantwortet hat und
+  wer noch fehlt. Der Admin kann eine Frage **beenden** (Antworten bleiben) oder **löschen** (mit allen Antworten). Steht im Protokoll.
+- Gesperrte Konten und der Admin selbst bekommen keine Fragen. Die eigenen Antworten stehen im Datenexport, beim Löschen des Kontos
+  werden sie mit gelöscht.
+
+**Einrichtung:** `migration-21.sql` im SQL Editor ausführen (mehrfach ausführbar). Ohne sie zeigt der Reiter einen Hinweis, und in der
+App passiert nichts.
+- Test: `node tests/smoke/fragen.mjs`, SQL: `tests/sql/53-question-tests.sql`.
 
 ## Soundboard
 
