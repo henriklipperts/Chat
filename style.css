@@ -111,6 +111,14 @@ html[data-theme=dark] .tabs button.on{background:var(--line2)}
 .search input::-webkit-search-cancel-button{opacity:.6}
 #roomlist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 8px 8px}
 .sect{margin:0;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);padding:14px 12px 6px}
+.onl-row{display:flex;gap:4px;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 2px 4px}
+.onl-row::-webkit-scrollbar{display:none}
+.onl-u{flex:none;display:flex;flex-direction:column;align-items:center;gap:5px;width:68px;padding:6px 2px;border:0;background:none;border-radius:var(--r-m);cursor:pointer;color:inherit;font:inherit;transition:background var(--ease)}
+.onl-u:hover,.onl-u:focus-visible{background:var(--card2)}
+.onl-u .avatar{width:48px;height:48px}
+.onl-u span:not(.dot){font-size:12px;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-sub.on{color:var(--ok)}
+.seen{color:var(--mut);font-size:12px}
 .ri{display:flex;align-items:center;gap:12px;padding:8px 10px;min-height:68px;border-radius:var(--r-m);cursor:pointer;position:relative;transition:background var(--ease);box-shadow:none}
 .ri:hover{background:var(--card2)}
 .ri.on{background:rgba(var(--accent-rgb)/.12);box-shadow:none}

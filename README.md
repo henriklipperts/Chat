@@ -18,6 +18,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    9. `migration-11.sql` (Umfragen, Sprachnachrichten mit Wellenform, Weiterleiten, siehe „Umfragen, Sprachnachrichten, Medien, Erwähnungen“)
    10. weitere Migrationen der Reihe nach bis `migration-18.sql` (Rechtliches und Sicherheit, siehe „Rechtliches und Sicherheit“)
    11. `migration-19.sql` (Leistung: Chatliste in einer Abfrage, Indizes, siehe „Leistung“)
+   12. `migration-20.sql` (Online-Status: „zuletzt online“ und Verbergen, siehe „Wer ist online?“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -68,6 +69,20 @@ Einmalig einrichten, in dieser Reihenfolge:
 Fehlersuche: Im Dashboard unter *Edge Functions → send-push → Logs* stehen Aufrufe und Fehler. `401` heißt, das Geheimwort im
 Trigger (SQL) und `WEBHOOK_SECRET` stimmen nicht überein. Abgemeldete oder abgelaufene Geräte werden automatisch aus
 `push_subscriptions` entfernt. Beim Abmelden wird das Gerät vom Konto getrennt.
+
+## Wer ist online?
+
+- **Jetzt online:** Oben in der Chatliste stehen alle, die die App gerade offen haben (Tipp öffnet das Profil). Ein grüner
+  Punkt am Bild zeigt es auch in der Chatliste, in „Neuer Chat“, im Gruppen-Info und im Profil; im Kopf einer Gruppe steht
+  „… online“. Das läuft live über den Realtime-Kanal `presence`, ohne Datenbank-Schreibzugriffe. Wer die App länger als eine
+  Minute im Hintergrund hat, gilt als offline (siehe „Akku“).
+- **Zuletzt online** (mit `migration-20.sql`): Im Kopf eines Privatchats, im Profil und im Gruppen-Info steht z. B.
+  „zuletzt online heute um 14:32“. Gespeichert wird je Person nur ein Zeitpunkt in `user_seen` (überschrieben, nicht
+  gesammelt), gesetzt beim Öffnen und Wegwechseln der App und alle 5 Minuten bei offener App (höchstens alle 30 s).
+- **Einstellungen → Privatsphäre → Online-Status zeigen:** ausgeschaltet meldet sich die App nicht im Kanal an, der
+  Zeitpunkt wird gelöscht und nicht mehr gespeichert, andere sehen weder „online“ noch „zuletzt online“. Gesperrte Konten
+  zeigen nie einen Status. Ohne die Migration gibt es nur „online“, ohne „zuletzt“.
+- Test: `node tests/smoke/online.mjs`, SQL: `tests/sql/52-online-tests.sql`.
 
 ## Profil und Gruppen bearbeiten
 

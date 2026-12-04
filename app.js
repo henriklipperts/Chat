@@ -17,7 +17,7 @@ const uuid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000
 const S = {
   sb: null, me: null, profile: null,
   rooms: new Map(), active: null, msgs: [], pins: [], users: new Map(), reads: new Map(),
-  online: new Set(), unread: new Map(), preview: new Map(), mentions: new Set(),
+  online: new Set(), seen: new Map(), hideOnline: false, unread: new Map(), preview: new Map(), mentions: new Set(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
   siteAdmin: false, banned: false, tab: 'chats',
   theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
@@ -553,8 +553,10 @@ async function startApp(user, consent) {
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
   await roomsP;
+  S.hideOnline = lsGet('hide-online:' + user.id, '0') === '1';
   subscribe();
   renderRoomsNow();
+  loadSeen(); touchSeen();
   // Anrufe (calls.js) erst laden, wenn die Chatliste steht und der Browser kurz Luft hat
   idle(() => callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {}));
   const code = pendingJoin();
@@ -871,9 +873,23 @@ function renderRoomsNow() {
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
     .sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
+  if (!f) onlineStrip(box);
   const add = (title, arr) => { if (!arr.length) return; box.append(mk('div', 'sect', title)); arr.forEach(r => box.append(roomItem(r))); };
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
+}
+// „Jetzt online“: alle anderen, die gerade die App offen haben (Tippen öffnet das Profil)
+function onlineStrip(box) {
+  const us = [...S.online].filter(isOnline).map(id => S.users.get(id)).filter(Boolean)
+    .sort((a, b) => a.username.localeCompare(b.username, 'de', { sensitivity: 'base' }));
+  if (!us.length) return;
+  const w = mk('div', 'onl'); w.append(mk('div', 'sect', `Jetzt online · ${us.length}`));
+  const row = mk('div', 'onl-row'); row.setAttribute('role', 'list');
+  us.forEach(u => {
+    const b = mk('button', 'onl-u'); b.type = 'button'; b.setAttribute('role', 'listitem'); b.title = u.username + ' ist online';
+    b.append(onlineDot(avatar(u), u.id), mk('span', null, u.username)); b.onclick = () => openProfile(u.id); row.append(b);
+  });
+  w.append(row); box.append(w);
 }
 // Zeit in der Chatliste: heute = Uhrzeit, gestern, diese Woche = Wochentag, sonst Datum
 function fmtList(t) {
@@ -889,7 +905,7 @@ function roomItem(r) {
   const o = otherOf(r);
   const av = roomAvatar(r);
   if (r.kind === 'dm' && o) makeClk(av, () => openProfile(o.id));
-  if (r.kind === 'dm' && o && S.online.has(o.id)) av.append(mk('span', 'dot'));
+  if (r.kind === 'dm' && o) onlineDot(av, o.id);
   const mid = mk('div', 'grow');
   const pv = S.preview.get(r.id);
   const top = mk('div', 'rtop'); top.append(mk('div', 't', roomTitle(r)));
@@ -953,9 +969,15 @@ function renderHeader() {
 function updateSub() {
   const r = S.rooms.get(S.active); if (!r) return;
   if (r.kind === 'dm') {
-    const o = otherOf(r); const on = o && S.online.has(o.id);
-    $('#ch-sub').textContent = (on ? '● online' : 'offline') + (o?.status ? ' · ' + o.status : '');
-  } else $('#ch-sub').textContent = `${r.members.length} Mitglieder · ${r.is_public ? 'öffentlich' : 'privat'}`;
+    const o = otherOf(r), st = seenText(o?.id, true), sub = $('#ch-sub');
+    sub.textContent = (st === 'online' ? '● online' : st) + (o?.status ? (st ? ' · ' : '') + o.status : '');
+    sub.title = seenText(o?.id) + (o?.status ? ' · ' + o.status : '');
+    sub.classList.toggle('on', st === 'online');
+  } else {
+    const n = r.members.filter(isOnline).length;
+    $('#ch-sub').textContent = `${r.members.length} Mitglieder` + (n ? ` · ${n} online` : '') + ` · ${r.is_public ? 'öffentlich' : 'privat'}`;
+    $('#ch-sub').classList.remove('on'); $('#ch-sub').title = '';
+  }
 }
 // Gelesen-Stand: lokal sofort, in die Datenbank gebündelt (nicht bei jeder einzelnen neuen Nachricht ein Schreibzugriff).
 // Nie früher als die neueste bekannte Nachricht, damit eine abweichende Geräteuhr nichts wieder „ungelesen“ macht.
@@ -2039,17 +2061,95 @@ async function ingest(m, live) {
 const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
 
 /* Verbindung: Nach Standby, Netzwechsel oder Fehlern wird der Kanal neu aufgebaut und Verpasstes nachgeholt */
-const RT = { db: null, pr: null, n: 0, down: false, retry: 0, timer: 0, hiddenAt: 0, lastCatch: 0, asleep: false, sleepT: 0, closing: null };
+const RT = { db: null, pr: null, prT: 0, prRetry: 0, n: 0, down: false, retry: 0, timer: 0, hiddenAt: 0, lastCatch: 0, asleep: false, sleepT: 0, closing: null };
 function subscribe() {
   subDb();
   typingCh = S.sb.channel('typing').on('broadcast', { event: 'typing' }, ({ payload }) => {
     if (payload.id === S.me.id) return; S.typers.set(payload.id, { room: payload.room, user: payload.user, t: Date.now() }); renderTyping();
   }).subscribe();
 
-  const pr = RT.pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
-  pr.on('presence', { event: 'sync' }, () => { if (pr !== RT.pr) return; S.online = new Set(Object.keys(pr.presenceState())); renderRooms(); updateSub(); })
-    .subscribe(async st => { if (st === 'SUBSCRIBED') await pr.track({ at: Date.now() }); });
+  subPr();
 }
+/* Online-Status
+   „online“ läuft live über den Presence-Kanal (wer die App gerade offen hat; nichts wird gespeichert). Im Hintergrund
+   schläft die Verbindung nach einer Minute (Akku), dann gilt man als offline. „Zuletzt online“ kommt aus user_seen
+   (migration-20.sql): ein Zeitpunkt je Person, gesetzt beim Öffnen, beim Wegwechseln und alle 5 Minuten bei offener App.
+   Wer seinen Status in den Einstellungen verbirgt, meldet sich im Kanal nicht an und speichert keinen Zeitpunkt. */
+async function subPr() {
+  clearTimeout(RT.prT);
+  const old = RT.pr; RT.pr = null;
+  // gleicher Kanalname für alle: der alte muss ganz weg sein, sonst gibt supabase-js ihn wieder zurück
+  if (old) try { await S.sb.removeChannel(old); } catch {}
+  if (RT.asleep || !S.me) return;
+  const pr = RT.pr = S.sb.channel('presence', { config: { presence: { key: S.me.id } } });
+  pr.on('presence', { event: 'sync' }, () => { if (pr === RT.pr) setOnline(Object.keys(pr.presenceState())); })
+    .subscribe(async st => {
+      if (pr !== RT.pr) return;
+      if (st === 'SUBSCRIBED') { RT.prRetry = 0; if (showOnline()) try { await pr.track({ at: Date.now() }); } catch {} }
+      else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
+        if (RT.asleep) return;
+        // supabase-js versucht es selbst erneut; klappt das nicht, Kanal neu aufbauen (1 s, 2 s, 4 s … höchstens 30 s)
+        clearTimeout(RT.prT);
+        RT.prT = setTimeout(() => { if (pr === RT.pr && pr.state !== 'joined') subPr(); }, Math.min(30000, 1000 * 2 ** (RT.prRetry++ || 0)));
+      }
+    });
+}
+const showOnline = () => !S.hideOnline && !S.banned;
+function setOnline(ids) {
+  const now = new Date().toISOString(), next = new Set(ids);
+  S.online.forEach(id => { if (!next.has(id)) S.seen.set(id, now); });   // gerade gegangen: „zuletzt online“ = jetzt
+  const same = next.size === S.online.size && [...next].every(id => S.online.has(id));
+  S.online = next;
+  if (same) return;
+  usersOf([...next]).then(() => { renderRooms(); updateSub(); });
+}
+const isOnline = id => !!id && id !== S.me?.id && S.online.has(id);
+const SEEN = { ok: true, at: 0, t: 0 };
+async function loadSeen() {
+  if (!SEEN.ok || !S.me) return;
+  const { data, error } = await S.sb.from('user_seen').select('user_id,last_seen,hidden');
+  if (error) { if (/user_seen|schema cache|does not exist|PGRST205/i.test(error.message || '') || error.code === 'PGRST205' || error.code === '42P01') SEEN.ok = false; return; }
+  const m = new Map();
+  (data || []).forEach(r => {
+    if (r.user_id === S.me.id) { if (!!r.hidden !== S.hideOnline) { S.hideOnline = !!r.hidden; lsSet('hide-online:' + S.me.id, S.hideOnline ? '1' : '0'); } }
+    else if (r.last_seen) m.set(r.user_id, r.last_seen);
+  });
+  // was wir live mitbekommen haben, ist evtl. neuer als der gespeicherte Stand
+  S.seen.forEach((t, id) => { if (m.has(id) && t > m.get(id)) m.set(id, t); });
+  S.seen = m; SEEN.at = Date.now();
+  updateSub();
+}
+function touchSeen() {
+  if (!S.me || !SEEN.ok || !showOnline() || Date.now() - SEEN.t < 30000) return;
+  SEEN.t = Date.now();
+  S.sb.rpc('touch_seen').then(({ error }) => { if (error && /touch_seen|function|PGRST202/i.test((error.code || '') + (error.message || ''))) SEEN.ok = false; }, () => {});
+}
+// Bei offener App alle 5 Minuten (ein winziger Schreibzugriff; im Hintergrund nichts)
+setInterval(() => { if (!document.hidden) touchSeen(); }, 300000);
+async function setHideOnline(on) {
+  S.hideOnline = !!on; lsSet('hide-online:' + S.me.id, on ? '1' : '0');
+  try { if (RT.pr) { if (on) await RT.pr.untrack(); else await RT.pr.track({ at: Date.now() }); } } catch {}
+  const { error } = await S.sb.rpc('set_online_hidden', { p_hidden: !!on });
+  if (error) return /set_online_hidden|function|PGRST202/i.test((error.code || '') + (error.message || ''))
+    ? 'Auf diesem Gerät gespeichert. Für „zuletzt online“ muss der Admin migration-20.sql ausführen.' : 'Speichern fehlgeschlagen: ' + error.message;
+  SEEN.t = Date.now();
+  return null;
+}
+// „online“, „zuletzt online heute um 14:32“ … oder leer, wenn nichts bekannt ist (verborgen oder noch nie).
+// short: kürzer für die Kopfzeile auf dem Handy („zuletzt heute 14:32“)
+function seenText(id, short) {
+  if (isOnline(id)) return 'online';
+  const t = S.seen.get(id); if (!t) return '';
+  const d = new Date(t), mins = (Date.now() - d) / 60000, pre = short ? 'zuletzt ' : 'zuletzt online ', um = short ? ' ' : ' um ';
+  if (mins < 1) return pre + 'gerade eben';
+  if (mins < 60) return pre + `vor ${Math.floor(mins)} Min.`;
+  const days = Math.round((new Date(new Date().toDateString()) - new Date(d.toDateString())) / 864e5), hm = fmtTime(d);
+  if (days <= 0) return pre + 'heute' + um + hm;
+  if (days === 1) return pre + 'gestern' + um + hm;
+  if (days < 7) return pre + d.toLocaleDateString('de-DE', { weekday: short ? 'short' : 'long' }) + um + hm;
+  return pre + 'am ' + d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : '2-digit' });
+}
+function onlineDot(av, id) { if (isOnline(id)) av.append(mk('span', 'dot')); return av; }
 function subDb() {
   clearTimeout(RT.timer);
   const old = RT.db; RT.db = null;
@@ -2149,8 +2249,9 @@ async function canSleep() {
 function sleepLive() { RT.closing = closeLive().finally(() => { RT.closing = null; }); }
 async function closeLive() {
   if (!(await canSleep()) || !document.hidden) return;
-  RT.asleep = true; RT.down = true; clearTimeout(RT.timer);
+  RT.asleep = true; RT.down = true; clearTimeout(RT.timer); clearTimeout(RT.prT);
   RT.db = null; RT.pr = null; typingCh = null;
+  S.online = new Set();   // ohne Verbindung wissen wir nicht, wer online ist
   pausePolls();
   await Promise.all([callsP, soundsP].map(p => p?.then(m => m.pauseLive()).catch(() => {})));
   // Alle Kanäle schließen und die Verbindung trennen (removeAllChannels trennt am Ende selbst)
@@ -2182,11 +2283,13 @@ function wake() {
 function checkConn() {
   try { if (S.sb.realtime && S.sb.realtime.isConnected && !S.sb.realtime.isConnected()) S.sb.realtime.connect(); } catch {}
   if (RT.db && RT.db.state && RT.db.state !== 'joined' && RT.db.state !== 'joining') { RT.down = true; subDb(); }
+  if (RT.pr && RT.pr.state && RT.pr.state !== 'joined' && RT.pr.state !== 'joining') subPr();
 }
 document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
   clearTimeout(RT.sleepT);
-  if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
+  if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); SEEN.t = 0; touchSeen(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
+  touchSeen();
   if (RT.asleep || RT.closing) { wake(); RT.hiddenAt = 0; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
   if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
@@ -2201,6 +2304,7 @@ async function catchUp(force) {
   if (!S.me || (!force && Date.now() - RT.lastCatch < 3000)) return;
   RT.lastCatch = Date.now();
   if (gamesP) gamesP.then(m => m.refresh()).catch(() => {});
+  if (Date.now() - SEEN.at > 60000) loadSeen();
   await Promise.all([loadRooms().then(() => { renderRooms(); if (S.active) updateSub(); }), S.active ? catchUpRoom(S.active) : null]);
 }
 async function catchUpRoom(rid) {
@@ -2304,7 +2408,8 @@ function userSearch(parent, onPick, placeholder = 'Benutzername suchen…') {
       .sort((a, b) => (q ? b.username.toLowerCase().startsWith(q) - a.username.toLowerCase().startsWith(q) : 0) || a.username.localeCompare(b.username, 'de', { sensitivity: 'base' }));
     const frag = document.createDocumentFragment();
     us.forEach(u => {
-      const li = mk('div', 'li'); li.append(avatar(u, 'sm')); const g = mk('div', 'grow'); g.append(mk('b', null, u.username)); if (u.status) g.append(mk('span', 'stat', u.status)); li.append(g);
+      const li = mk('div', 'li'); li.append(onlineDot(avatar(u, 'sm'), u.id)); const g = mk('div', 'grow'); g.append(mk('b', null, u.username)); if (u.status) g.append(mk('span', 'stat', u.status)); li.append(g);
+      if (isOnline(u.id)) li.append(mk('span', 'online', '● online'));
       li.onclick = () => onPick(u); frag.append(li);
     });
     list.append(frag);
@@ -2448,14 +2553,15 @@ async function openProfile(id) {
     const w = mk('div', 'pf'); box.append(w);
     const big = avatar(u, 'xl');
     if (u.avatar_path) makeClk(big, () => lightbox(avatarUrl(u.avatar_path)));
-    if (S.online.has(id)) big.append(mk('span', 'dot'));
+    if (!mine) onlineDot(big, id);
     const nameEl = mk('h3', 'pf-name', u.username);
     if (mine) {
       const nm = mk('div', 'grpname pfn'), pen = mk('button', 'pen'); pen.type = 'button'; pen.append(ico('edit')); pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
       pen.onclick = () => openNameSheet(() => openProfile(id)); nm.append(nameEl, pen); w.append(big, nm);
     } else w.append(big, nameEl);
     if (u.status) w.append(mk('p', 'pf-status', u.status));
-    if (S.online.has(id)) w.append(mk('p', 'pf-meta on', '● online'));   // „zuletzt online“ gibt es nicht: keine Daten dafür
+    const st = mine ? '' : seenText(id);
+    if (st) w.append(mk('p', 'pf-meta' + (st === 'online' ? ' on' : ''), st === 'online' ? '● online' : st));
     if (u.created_at) w.append(mk('p', 'pf-meta', 'Dabei seit ' + new Date(u.created_at).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })));
     if (r && r.kind === 'group' && r.members.includes(id)) {
       const adm = r.roles.get(id) === 'admin';
@@ -2555,19 +2661,21 @@ function openInfo() {
     if (r.kind === 'dm') {
       const o = otherOf(r); const li = mk('div', 'li'); li.append(avatar(o, 'sm'));
       const g = mk('div', 'grow'); g.append(mk('b', null, o?.username || '?')); if (o?.status) g.append(mk('span', 'stat', o.status));
-      li.append(g, mk('span', S.online.has(o?.id) ? 'online' : null, S.online.has(o?.id) ? '● online' : 'offline')); box.append(li);
+      const st = seenText(o?.id); onlineDot(li.firstChild, o?.id);
+      li.append(g, mk('span', st === 'online' ? 'online' : 'seen', st === 'online' ? '● online' : st || 'offline')); box.append(li);
       if (o) li.onclick = () => openProfile(o.id);
       return;
     }
     box.append(mk('p', null, r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe'));
     box.append(mk('h4', null, `Mitglieder (${r.members.length})`));
     r.members.forEach(id => {
-      const u = S.users.get(id); const li = mk('div', 'li'); li.style.cursor = 'default'; li.append(avatar(u, 'sm'));
+      const u = S.users.get(id); const li = mk('div', 'li'); li.style.cursor = 'default'; li.append(onlineDot(avatar(u, 'sm'), id));
       const g = mk('div', 'grow'); const nm = mk('b', null, (u?.username || '?') + (id === S.me.id ? ' (du)' : ''));
       if (r.roles.get(id) === 'admin') nm.append(mk('span', 'badge-admin', 'Admin'));
       g.append(nm); if (u?.status) g.append(mk('span', 'stat', u.status)); li.append(g);
       makeClk(li.firstChild, () => openProfile(id)); makeClk(g, () => openProfile(id));   // Avatar und Name öffnen das Profil
-      if (S.online.has(id)) li.append(mk('span', 'online', '● online'));
+      if (isOnline(id)) li.append(mk('span', 'online', '● online'));
+      else if (id !== S.me.id && S.seen.has(id)) g.append(mk('span', 'stat seen', seenText(id)));
       if (r.role === 'admin') {
         const isAdm = r.roles.get(id) === 'admin';
         if (id !== S.me.id || isAdm) {
@@ -2662,6 +2770,13 @@ $('#btn-set').onclick = () => openModal(box => {
     S.profile.status = v; renderMe(); toast('Status gespeichert');
   };
   sr.append(st, stb); g1.append(sr);
+
+  const gp = group('Privatsphäre');
+  row(gp, 'Online-Status zeigen', toggle(!S.hideOnline, async set => {
+    const hide = !S.hideOnline; set(!hide);
+    const err = await setHideOnline(hide);
+    if (err) toast(err); else toast(hide ? 'Andere sehen nicht mehr, wann du online bist' : 'Andere sehen wieder, wann du online bist');
+  }), 'Andere sehen, ob du gerade online bist und wann zuletzt. Ausgeschaltet wird beides nicht gezeigt und nichts gespeichert.');
 
   const g2 = group('Aussehen');
   const r1 = row(g2, 'Design', null, null, 'stack');

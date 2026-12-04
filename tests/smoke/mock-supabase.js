@@ -75,13 +75,15 @@ class Q {
 // Live-Kanäle: Handler werden gesammelt, der Test löst Ereignisse mit window.__emit(tabelle, ereignis, zeile) aus
 function channel(name) {
   const hs = [];
-  const ch = { name, on(kind, f, cb) { hs.push({ kind, f, cb }); return ch; }, subscribe(cb) { setTimeout(() => cb && cb('SUBSCRIBED'), 0); return ch; }, send() {}, track: async () => {}, presenceState: () => M().presence || {} };
+  const ch = { name, on(kind, f, cb) { hs.push({ kind, f, cb }); return ch; }, subscribe(cb) { setTimeout(() => cb && cb('SUBSCRIBED'), 0); return ch; }, send() {}, track: async () => { log('track', name); }, untrack: async () => { log('untrack', name); }, presenceState: () => M().presence || {} };
   (window.__chs ||= []).push(ch); ch.hs = hs;
   return ch;
 }
 window.__emit = (table, type, row) => (window.__chs || []).forEach(ch => ch.hs.forEach(h => {
   if (h.kind === 'postgres_changes' && h.f.table === table && (h.f.event === '*' || h.f.event === type)) h.cb({ eventType: type, new: type === 'DELETE' ? {} : row, old: type === 'DELETE' ? row : {} });
 }));
+// Presence: window.__presence(['id1', …]) setzt, wer online ist, und löst „sync“ aus
+window.__presence = ids => { M().presence = Object.fromEntries(ids.map(id => [id, [{}]])); (window.__chs || []).forEach(ch => ch.hs.forEach(h => { if (h.kind === 'presence' && h.f.event === 'sync') h.cb(); })); };
 const svgUrl = p => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><rect width="400" height="260" fill="#9ab"/><text x="20" y="140" font-size="28" fill="#fff">${p.split('/').pop()}</text></svg>`);
 
 export function createClient() {

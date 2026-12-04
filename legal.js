@@ -5,8 +5,8 @@
 import { BETREIBER as B } from './config.js';
 
 // Neue Version = alle sehen beim nächsten Start den Zustimmungs-Dialog. Bei inhaltlichen Änderungen hochsetzen.
-export const LEGAL_VERSION = '2026-12-03';
-const STAND = '3. Dezember 2026';
+export const LEGAL_VERSION = '2026-12-04';
+const STAND = '4. Dezember 2026';
 
 let C = null;   // Hilfen aus app.js: sb, mk, ico, toast, openModal, closeModal, me, profile
 export function initLegal(ctx) { C = ctx; }
@@ -80,7 +80,7 @@ const PAGES = {
       'Zustimmung: Version der Texte, Zeitpunkt, Altersgruppe (16+ oder 13–15) und ob die Eltern zugestimmt haben.',
       'Inhalte: Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Antworten, angepinnte Nachrichten, Umfragen und Stimmen, Spiele und Schach-Wertung, Sounds und Favoriten, Videos, Kommentare, Likes und gespeicherte Videos.',
       'Nutzungsdaten: in welchen Chats du bist, Zeitpunkte von Nachrichten, bis wohin du gelesen hast (sehen die anderen im Chat als Lesebestätigung), Einladungslinks.',
-      'Online-Status und „schreibt gerade“: werden nur live an andere übertragen, nicht gespeichert.',
+      'Online-Status: Ob du die App gerade offen hast, wird nur live an andere übertragen. Gespeichert wird ein einziger Zeitpunkt, wann du zuletzt online warst (er wird jeweils überschrieben). In den Einstellungen unter „Online-Status zeigen“ kannst du das ausschalten: Dann sehen andere weder, ob du online bist, noch wann zuletzt, und der Zeitpunkt wird gelöscht und nicht mehr gespeichert. „Schreibt gerade“ wird nur live übertragen, nicht gespeichert.',
       'Videoanrufe: wer wann einen Anruf gestartet hat, beigetreten ist oder abgelehnt hat und wie lange er dauerte. Für den Verbindungsaufbau werden kurzzeitig technische Verbindungsdaten (inkl. IP-Adressen) über die Datenbank ausgetauscht. Bild und Ton gehen verschlüsselt direkt zwischen den Geräten und werden nicht aufgezeichnet oder gespeichert.',
       'Push-Nachrichten (nur wenn du sie einschaltest): eine Adresse beim Push-Dienst deines Geräts (Apple, Google oder Mozilla) und zugehörige Schlüssel.',
       'Link-Vorschau: Enthält eine Nachricht einen Link, ruft unser Server die Seite ab und speichert Titel, Beschreibung und Bildadresse bis zu 7 Tage. Das Vorschaubild lädt dein Gerät direkt von der fremden Seite, die dabei deine IP-Adresse erfährt.',
@@ -97,7 +97,7 @@ const PAGES = {
     ]],
     ['h', '4. Wer die Daten bekommt'],
     ['ul', [
-      'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
+      'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
       'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
