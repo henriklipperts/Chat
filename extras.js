@@ -78,6 +78,7 @@ export function initMentions(inp) {
       b.onclick = ev => { ev.stopPropagation(); pick(u.username); };
       MN.el.append(b);
     });
+    MN.el.children[MN.sel]?.scrollIntoView({ block: 'nearest' });
     const c = document.getElementById('composer').getBoundingClientRect(), v = window.visualViewport;
     MN.el.style.left = (c.left + 8) + 'px'; MN.el.style.width = Math.min(320, c.width - 16) + 'px';
     MN.el.style.bottom = ((v ? v.height + v.offsetTop : innerHeight) - c.top + 6) + 'px';
@@ -90,7 +91,7 @@ export function initMentions(inp) {
     const q = mt[2].toLowerCase(); MN.start = caret - mt[2].length - 1;
     const prev = MN.items[MN.sel]?.id;
     MN.items = r.members.filter(id => id !== C.me().id).map(id => C.users().get(id)).filter(u => u && u.username.toLowerCase().includes(q))
-      .sort((a, b) => (b.username.toLowerCase().startsWith(q) - a.username.toLowerCase().startsWith(q)) || a.username.localeCompare(b.username, 'de')).slice(0, 6);
+      .sort((a, b) => (b.username.toLowerCase().startsWith(q) - a.username.toLowerCase().startsWith(q)) || a.username.localeCompare(b.username, 'de'));   // alle Mitglieder, die Liste scrollt
     MN.sel = Math.max(0, MN.items.findIndex(u => u.id === prev));
     draw();
   };

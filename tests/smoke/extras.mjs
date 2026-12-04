@@ -30,7 +30,10 @@ function setup(sc) {
     { id: D, name: null, kind: 'dm', is_public: false, created_at: iso(2e9), avatar_path: null },
   ];
   const mem = (room, user, role = 'member') => ({ room_id: room, user_id: user, role, last_read: iso(0), joined_at: iso(3e9) });
-  const room_members = [mem(STD, me), mem(STD, BOB), { ...mem(G, me, sc.groupAdmin ? 'admin' : 'member'), last_read: sc.unreadMention ? iso(4.5e6) : iso(0) }, mem(G, BOB, 'admin'), mem(G, CARO), mem(D, me), mem(D, BOB)];
+  // sc.many: 24 weitere Mitglieder (Listen dürfen niemanden abschneiden)
+  const extra = sc.many ? Array.from({ length: 24 }, (_, i) => ({ id: `e${String(i).padStart(7, '0')}-0000-0000-0000-000000000000`, username: `schueler${String(i + 1).padStart(2, '0')}`, color: i * 15, status: null, avatar_path: null, created_at: iso(2e9), banned_at: null })) : [];
+  profiles.push(...extra);
+  const room_members = [...extra.map(u => mem(G, u.id)), mem(STD, me), mem(STD, BOB), { ...mem(G, me, sc.groupAdmin ? 'admin' : 'member'), last_read: sc.unreadMention ? iso(4.5e6) : iso(0) }, mem(G, BOB, 'admin'), mem(G, CARO), mem(D, me), mem(D, BOB)];
   const M = (id, room, user, body, ago, extra = {}) => ({ id, room_id: room, user_id: user, body, created_at: iso(ago), media_path: null, media_type: null, reply_to: null, edited_at: null, forwarded: false, ...extra });
   const wave = Array.from({ length: 48 }, (_, i) => Math.round(18 + 70 * Math.abs(Math.sin(i / 4)) * (0.5 + (i % 5) / 10)));
   const messages = [
@@ -363,6 +366,29 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   await page.locator('.ri', { hasText: 'bob' }).click(); await page.waitForTimeout(200);
   await page.fill('#inp', ''); await page.click('#inp'); await page.keyboard.type('@b'); await page.waitForTimeout(100);
   ok(await page.locator('.mlist').count() === 0, 'Privatchat: keine Vorschläge');
+  await ctx.close();
+}
+
+// 5b) Listen zeigen alle Mitglieder (Neuer Chat, Gruppe anlegen, @-Vorschläge)
+{
+  const { page, ctx } = await newPage(browser, { many: true });
+  await page.click('#btn-new'); await page.waitForSelector('#box .ulist .li');
+  ok(await page.locator('#box .ulist .li').count() === 26, 'Neuer Chat › Privat: alle 26 anderen Mitglieder (nicht nur 8)');
+  const names = await page.locator('#box .ulist .li b').allInnerTexts();
+  ok(names[0] === 'bob' && names.at(-1) === 'schueler24' && !names.includes('alice'), 'Alphabetisch, ohne mich');
+  await shot(page, 'alle-mitglieder-neuer-chat');
+  await page.locator('#box .ulist .li').last().scrollIntoViewIfNeeded();
+  ok(await page.locator('#box .ulist .li').last().isVisible(), 'Letzter Eintrag ist erreichbar (Liste scrollt)');
+  await page.fill('#box input[type=search]', 'ler2'); await page.waitForTimeout(250);
+  ok(await page.locator('#box .ulist .li').count() === 5, 'Suche findet auch mitten im Namen');
+  await page.getByRole('button', { name: 'Gruppe' }).click(); await page.waitForSelector('#box .ulist .li');
+  ok(await page.locator('#box .ulist .li').count() === 26, 'Gruppe › Mitglieder einladen: alle');
+  await page.keyboard.press('Escape');
+  await openGroup(page);
+  await page.click('#inp'); await page.keyboard.type('@'); await page.waitForSelector('.mlist');
+  ok(await page.locator('.mlist button').count() === 26, '@-Vorschläge: alle Gruppenmitglieder (nicht nur 6)');
+  for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowDown');
+  ok(await page.locator('.mlist button.on').isVisible() && (await page.locator('.mlist button.on').innerText()).includes('schueler24'), 'Pfeiltasten scrollen in der Vorschlagsliste mit');
   await ctx.close();
 }
 

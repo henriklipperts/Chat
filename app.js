@@ -2282,22 +2282,38 @@ $('#btn-new').onclick = () => openModal(box => {
   function sel(k) { btns.forEach((b, i) => b.classList.toggle('on', names[i][0] === k)); body.replaceChildren(); ({ dm: tabDm, grp: tabGroup, pub: tabPublic })[k](body); }
   sel('dm');
 });
+// Alle Mitglieder (ohne mich), alphabetisch; einmal geladen und kurz gemerkt, damit Tippen in der Suche keine neue Abfrage braucht
+const ALLU = { at: 0, ids: null, p: null };
+async function allUsers() {
+  if (ALLU.ids && Date.now() - ALLU.at < 60000) return ALLU.ids;
+  ALLU.p ||= (async () => {
+    const { data, error } = await S.sb.from('profiles').select('*').neq('id', S.me.id).order('username').range(0, 9999);
+    if (!error) { (data || []).forEach(u => S.users.set(u.id, u)); ALLU.ids = (data || []).map(u => u.id); ALLU.at = Date.now(); }
+    ALLU.p = null; return ALLU.ids;
+  })();
+  return ALLU.p;
+}
 function userSearch(parent, onPick, placeholder = 'Benutzername suchen…') {
   const inp = mk('input'); inp.type = 'search'; inp.placeholder = placeholder; inp.autocomplete = 'off';
-  const list = mk('div'); parent.append(inp, list);
-  let t;
-  const run = async () => {
-    const q = inp.value.trim().replace(/[%_\\]/g, ''); list.replaceChildren();
-    let qb = S.sb.from('profiles').select('*').neq('id', S.me.id).limit(8);
-    if (q) qb = qb.ilike('username', q + '%');
-    const { data } = await qb;
-    (data || []).forEach(u => { S.users.set(u.id, u);
+  const list = mk('div', 'ulist'); parent.append(inp, list);
+  let t, ids = ALLU.ids;
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase(); list.replaceChildren();
+    if (!ids) return list.append(mk('p', null, ALLU.p ? 'Lädt…' : 'Liste konnte nicht geladen werden.'));
+    const us = ids.map(id => S.users.get(id)).filter(u => u && u.id !== S.me.id && (!q || u.username.toLowerCase().includes(q)))
+      .sort((a, b) => (q ? b.username.toLowerCase().startsWith(q) - a.username.toLowerCase().startsWith(q) : 0) || a.username.localeCompare(b.username, 'de', { sensitivity: 'base' }));
+    const frag = document.createDocumentFragment();
+    us.forEach(u => {
       const li = mk('div', 'li'); li.append(avatar(u, 'sm')); const g = mk('div', 'grow'); g.append(mk('b', null, u.username)); if (u.status) g.append(mk('span', 'stat', u.status)); li.append(g);
-      li.onclick = () => onPick(u); list.append(li); });
-    if (!data?.length) list.append(mk('p', null, 'Niemand gefunden.'));
+      li.onclick = () => onPick(u); frag.append(li);
+    });
+    list.append(frag);
+    if (!us.length) list.append(mk('p', null, 'Niemand gefunden.'));
   };
-  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 250); });
-  run(); return inp;
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 120); });
+  draw();
+  allUsers().then(r => { ids = r; if (inp.isConnected) draw(); });
+  return inp;
 }
 function tabDm(body) {
   body.append(mk('p', null, 'Starte ein Gespräch unter vier Augen.'));
