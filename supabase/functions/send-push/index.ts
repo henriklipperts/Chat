@@ -1,6 +1,8 @@
 // Edge Function send-push
 // Wird vom Datenbank-Trigger "messages_push" bei jeder neuen Nachricht aufgerufen
 // und verschickt Web-Push-Nachrichten an alle anderen Mitglieder des Raums.
+// Außerdem (migration-27.sql): Trigger "site_questions_push" / "site_questions_remind_push" bei einer neuen Frage
+// vom Admin bzw. einer Erinnerung → Push an alle, an die die Frage geht und die noch nicht geantwortet haben.
 //
 // Deploy:  supabase functions deploy send-push --no-verify-jwt
 // Secrets: WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
@@ -78,8 +80,9 @@ Deno.serve(async (req) => {
     return json(500, { error: "vapid not configured" });
   }
 
-  let payload: { type?: string; record?: MessageRecord };
+  let payload: { type?: string; table?: string; record?: MessageRecord };
   try { payload = await req.json(); } catch { return json(400, { error: "invalid json" }); }
+  if (payload.table === "site_questions") return await questionPush(payload.type ?? "", payload.record as unknown as QuestionRecord);
   const m = payload.record;
   if (payload.type !== "INSERT" || !m?.room_id || !m.user_id) return json(200, { skipped: "not a new message" });
 
@@ -171,3 +174,64 @@ Deno.serve(async (req) => {
 
   return json(200, { sent, removed, failed });
 });
+
+/* ---------- Fragen vom Admin (migration-21.sql + migration-27.sql) ---------- */
+interface QuestionRecord {
+  id: string;
+  kind: string;
+  title: string;
+  audience: string[] | null;
+  created_by: string | null;
+  ends_at: string | null;
+  closed_at: string | null;
+}
+
+async function questionPush(type: string, q: QuestionRecord | undefined): Promise<Response> {
+  if ((type !== "INSERT" && type !== "UPDATE") || !q?.id) return json(200, { skipped: "not a question event" });
+  if (q.closed_at || (q.ends_at && Date.parse(q.ends_at) <= Date.now())) return json(200, { skipped: "question not open" });
+  const reminder = type === "UPDATE";
+
+  // Empfänger: an wen die Frage geht (null = alle), ohne gesperrte Konten, ohne den Admin selbst, ohne wer schon geantwortet hat.
+  // Bewusst ohne Stumm-Schalter: Fragen vom Admin sind wichtig und kommen immer.
+  let pq = sb.from("profiles").select("id").is("banned_at", null);
+  if (Array.isArray(q.audience)) pq = pq.in("id", q.audience);
+  const [{ data: people, error: eP }, { data: answered, error: eA }] = await Promise.all([
+    pq,
+    sb.from("site_question_answers").select("user_id").eq("question_id", q.id),
+  ]);
+  if (eP || eA) { console.error("question targets", eP ?? eA); return json(500, { error: "db error" }); }
+  const done = new Set((answered ?? []).map((a) => a.user_id as string));
+  const userIds = (people ?? []).map((p) => p.id as string).filter((id) => id !== q.created_by && !done.has(id));
+  if (!userIds.length) return json(200, { sent: 0 });
+
+  // In Portionen, damit die Liste in der Adresszeile nicht zu lang wird
+  const subs: { endpoint: string; p256dh: string; auth: string }[] = [];
+  for (let i = 0; i < userIds.length; i += 100) {
+    const { data, error } = await sb.from("push_subscriptions").select("endpoint,p256dh,auth").in("user_id", userIds.slice(i, i + 100));
+    if (error) { console.error("push_subscriptions", error); return json(500, { error: "db error" }); }
+    subs.push(...(data ?? []));
+  }
+  if (!subs.length) return json(200, { sent: 0 });
+
+  const notice = q.kind === "notice";
+  const title = reminder
+    ? (notice ? "📢 Erinnerung: Ankündigung vom Admin" : "❓ Erinnerung: Frage vom Admin wartet auf dich")
+    : (notice ? "📢 Neue Ankündigung vom Admin" : "❓ Neue Frage vom Admin");
+  const body = clip(q.title ?? "") + (notice ? "" : " · Tippe zum Antworten");
+  // So lange zustellen, wie die Frage offen ist (höchstens 3 Tage)
+  const ttl = Math.max(60, Math.min(3 * 24 * 3600, q.ends_at ? Math.floor((Date.parse(q.ends_at) - Date.now()) / 1000) : 3 * 24 * 3600));
+  const message = JSON.stringify({ title, body, tag: `frage-${q.id}`, url: "#frage" });
+
+  let sent = 0, removed = 0, failed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, message, { TTL: ttl, urgency: "high" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) { await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); removed++; }
+      else { failed++; console.error("push failed", code, (e as Error).message); }
+    }
+  }));
+  return json(200, { sent, removed, failed, question: q.id, reminder });
+}

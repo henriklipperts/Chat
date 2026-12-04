@@ -12,7 +12,7 @@ if $P -d postgres -tAc "select 1 from pg_roles where rolname='anon'" | grep -q 1
 else
   $P -d chat_test -f tests/sql/00-supabase-stub.sql
 fi
-for f in supabase.sql migration-2.sql migration-3.sql migration-4.sql migration-5.sql migration-6.sql migration-7.sql migration-7.sql migration-8.sql migration-8.sql migration-9.sql migration-9.sql migration-11.sql migration-11.sql migration-12.sql migration-12.sql migration-13.sql migration-13.sql migration-14.sql migration-14.sql migration-15.sql migration-15.sql migration-16.sql migration-16.sql migration-17.sql migration-17.sql migration-18.sql migration-18.sql migration-19.sql migration-19.sql migration-20.sql migration-20.sql migration-21.sql migration-21.sql migration-22.sql migration-22.sql migration-23.sql migration-23.sql migration-24.sql migration-24.sql; do
+for f in supabase.sql migration-2.sql migration-3.sql migration-4.sql migration-5.sql migration-6.sql migration-7.sql migration-7.sql migration-8.sql migration-8.sql migration-9.sql migration-9.sql migration-11.sql migration-11.sql migration-12.sql migration-12.sql migration-13.sql migration-13.sql migration-14.sql migration-14.sql migration-15.sql migration-15.sql migration-16.sql migration-16.sql migration-17.sql migration-17.sql migration-18.sql migration-18.sql migration-19.sql migration-19.sql migration-20.sql migration-20.sql migration-21.sql migration-21.sql migration-22.sql migration-22.sql migration-23.sql migration-23.sql migration-24.sql migration-24.sql migration-27.sql migration-27.sql; do
   echo "== $f"; $P -d chat_test -f "$f"
 done
 echo "== Prüfungen"
@@ -33,5 +33,6 @@ $P -d chat_test -f tests/sql/53-question-tests.sql
 $P -d chat_test -f tests/sql/54-admin-powers-tests.sql
 $P -d chat_test -f tests/sql/55-login-tests.sql
 $P -d chat_test -f tests/sql/56-privacy-tests.sql
+$P -d chat_test -f tests/sql/57-question-reach-tests.sql
 node tests/sql/chess-random.mjs 40 | $P -d chat_test
 node tests/sql/chess-legal-compare.mjs 120 | $P -d chat_test
