@@ -5,7 +5,10 @@ set client_min_messages = notice;
 
 -- Rechte dürfen nicht von Supabase-Standardrechten abhängen: alles entziehen, Migration erneut einspielen
 revoke all on public.videos, public.video_likes, public.video_saves, public.video_comments, public.video_reports from anon, authenticated;
+-- migration-25.sql hat video_feed erweitert: für das erneute Einspielen von migration-9 kurz entfernen, danach 25 wieder drüber
+drop function if exists public.video_feed(uuid);
 \i migration-9.sql
+\i migration-25.sql
 select test.ok(has_table_privilege('authenticated', 'public.videos', 'INSERT') and has_table_privilege('authenticated', 'public.video_comments', 'INSERT')
   and has_table_privilege('authenticated', 'public.video_likes', 'DELETE') and has_table_privilege('authenticated', 'public.video_reports', 'INSERT')
   and not has_table_privilege('authenticated', 'public.video_reports', 'SELECT') and not has_table_privilege('authenticated', 'public.videos', 'UPDATE')
