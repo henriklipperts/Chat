@@ -95,7 +95,7 @@ const browser = await chromium.launch();
   ok(await page.locator('.lg-consent').isHidden(), 'Anmelden: keine Zustimmungsfelder');
   await page.click('#auth-tabs button[data-m="signup"]');
   ok(await page.locator('.lg-consent').isVisible(), 'Registrieren: Alter und Zustimmung sichtbar');
-  await page.fill('#a-user', 'neuling'); await page.fill('#a-mail', 'n@test.de'); await page.fill('#a-pass', 'geheim123');
+  await page.fill('#a-user', 'neuling'); await page.fill('#a-pass', 'geheim123');
   await page.click('#a-go');
   ok((await page.locator('#a-msg').innerText()).includes('wie alt'), 'ohne Alter: Hinweis');
   await page.click('.lg-age button[data-age="13-"]');

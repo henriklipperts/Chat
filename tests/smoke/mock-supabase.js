@@ -92,7 +92,10 @@ export function createClient() {
       getSession: async () => ({ data: { session: M().me ? { user: { id: M().me }, access_token: M().accessToken } : null } }),
       onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
       signOut: async o => { log('signOut', o); return {}; },
-      signUp: async o => { log('signUp', o); return { data: { session: null, user: null }, error: null }; },
+      signUp: async o => { log('signUp', o); await wait(); if (M().signUp) return M().signUp(o); return { data: { session: null, user: null }, error: null }; },
+      // Anmelden: M().signIn(o) entscheidet (setzt bei Erfolg M().me), sonst „falsches Passwort“
+      signInWithPassword: async o => { log('signIn', o); await wait(); if (M().signIn) return M().signIn(o); return { data: { user: null, session: null }, error: { message: 'Invalid login credentials', status: 400 } }; },
+      updateUser: async o => { log('updateUser', o); await wait(); return M().updateUser ? M().updateUser(o) : { data: { user: { id: M().me } }, error: null }; },
     },
     from: t => new Q(t),
     rpc: async (name, args) => {

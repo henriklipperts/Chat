@@ -3,6 +3,8 @@
 // Sicherheit hängt NICHT an diesem Code: Jede admin_*-Funktion in der Datenbank prüft selbst
 // is_site_admin(), und Privatchats liefert die Datenbank nur als Metadaten (siehe migration-7.sql).
 
+import { LOGIN_DOMAIN } from './login.js';
+
 let C = null;          // Kontext aus app.js (Supabase-Client, Hilfsfunktionen, Zustand)
 let A = null;          // Zustand des Admin-Bereichs
 const STD_ROOM = '00000000-0000-0000-0000-000000000001';   // „Allgemein“ kann nicht gelöscht werden
@@ -475,6 +477,18 @@ async function openUser(id) {
           C.toast(r?.sessions_deleted === false ? `${u.username} wird abgemeldet, sobald die App offen ist` : `${u.username} ist abgemeldet`); reopenUser(u.id);
         },
       }), true));
+    if (!self) mg.append(actRow('key', 'Passwort zurücksetzen', 'Vorläufiges Passwort, wenn jemand seins vergessen hat', () => {
+      let res = null;
+      confirmSheet({
+        title: `Passwort von ${u.username} zurücksetzen?`, ok: 'Zurücksetzen', danger: false,
+        text: `${u.username} bekommt ein vorläufiges Passwort, das du gleich einmal angezeigt bekommst, und wird auf allen Geräten abgemeldet. Gib es der Person persönlich weiter, nicht in einem Gruppenchat.`,
+        onOk: async () => {
+          try { res = await rpc('admin_reset_password', { p_user: u.id, p_domain: LOGIN_DOMAIN }); }
+          catch (e) { throw noFn(e) ? new Error('Dafür fehlt noch migration-23.sql in der Datenbank (Supabase → SQL Editor).') : e; }
+          setTimeout(() => showTempPassword(res), 0);
+        },
+      });
+    }));
     const gm = u.group_message_count ?? null;
     if (!self && (gm == null || gm > 0)) mg.append(actRow('trash', 'Alle Gruppennachrichten löschen',
       (gm == null ? '' : `${num(gm)} Nachrichten in Gruppen. `) + 'Privatchats bleiben unberührt', () => confirmSheet({
@@ -522,6 +536,22 @@ async function removeFiles(bucket, paths) {
     const { error } = await C.sb.storage.from(bucket).remove(paths.slice(i, i + 100)); if (error) failed++;
   }
   return failed;
+}
+// Vorläufiges Passwort einmal anzeigen (admin_reset_password, migration-23.sql)
+function showTempPassword(r) {
+  if (!r?.password) return;
+  C.openModal(box => {
+    box.classList.add('rc-box');
+    box.append(C.mk('h3', null, 'Neues Passwort'));
+    box.append(C.mk('p', null, `${r.username} meldet sich jetzt mit diesem Passwort an. Es wird nur jetzt angezeigt.`));
+    const kv = C.mk('div', 'rc-kv');
+    kv.append(C.mk('span', null, 'Benutzername'), C.mk('b', null, r.username), C.mk('span', null, 'Passwort'), C.mk('b', 'rc-pw', r.password));
+    box.append(kv);
+    const cp = btn('ghost', 'Kopieren', async () => { try { await navigator.clipboard.writeText(`Benutzername: ${r.username}\nPasswort: ${r.password}`); C.toast('Kopiert'); } catch { C.toast('Kopieren ging nicht'); } });
+    box.append(cp);
+    box.append(C.mk('p', 'hint', 'Tipp für die Person: danach unter Einstellungen → Konto ein eigenes Passwort setzen und einen Wiederherstellungscode erstellen.'));
+    box.append(btn('gold', 'Fertig', C.closeModal));
+  });
 }
 const MIG22 = 'Dafür fehlt noch migration-22.sql in der Datenbank (Supabase → SQL Editor).';
 const noFn = e => /could not find the function|does not exist|schema cache/i.test(errText(e));

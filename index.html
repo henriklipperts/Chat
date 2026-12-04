@@ -55,18 +55,21 @@
       <button data-m="login" class="on" type="button">Anmelden</button>
       <button data-m="signup" type="button">Registrieren</button>
     </div>
-    <form id="auth-form" autocomplete="on">
-      <label id="lbl-user" class="hidden">Benutzername
-        <input id="a-user" type="text" minlength="3" maxlength="20" autocomplete="username" autocapitalize="none" placeholder="z. B. henrik">
+    <form id="auth-form" autocomplete="on" novalidate>
+      <h2 id="a-title" class="hidden">Passwort vergessen</h2>
+      <label>Benutzername
+        <input id="a-user" name="username" type="text" maxlength="60" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="dein_name">
       </label>
-      <label>E-Mail
-        <input id="a-mail" type="email" required autocomplete="email" placeholder="du@beispiel.de">
+      <label id="lbl-code" class="hidden">Wiederherstellungscode
+        <input id="a-code" type="text" maxlength="24" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
       </label>
-      <label>Passwort
-        <input id="a-pass" type="password" required minlength="6" autocomplete="current-password" placeholder="mind. 6 Zeichen">
+      <label><span id="a-pass-t">Passwort</span>
+        <span class="pw-wrap"><input id="a-pass" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="mind. 6 Zeichen"><button type="button" class="pw-eye" id="a-eye" aria-label="Passwort anzeigen" title="Passwort anzeigen" aria-pressed="false"></button></span>
       </label>
       <button class="gold" id="a-go" type="submit">Anmelden</button>
-      <p id="a-msg" class="msg-line"></p>
+      <p id="a-msg" class="msg-line" role="alert" aria-live="polite"></p>
+      <p class="a-alt"><button type="button" class="linkish" id="a-forgot">Passwort vergessen?</button></p>
+      <p id="a-hint" class="a-hint"></p>
     </form>
   </div>
 </div>

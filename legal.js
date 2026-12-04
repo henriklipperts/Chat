@@ -76,7 +76,8 @@ const PAGES = {
     ['p', 'Die App wird privat und ohne Gewinnabsicht betrieben. Es gibt keine Werbung, kein Tracking, keine Analyse-Werkzeuge und keine Weitergabe von Daten zu Werbezwecken.'],
     ['h', '2. Welche Daten verarbeitet werden'],
     ['ul', [
-      'Konto: E-Mail-Adresse, Passwort (nur verschlüsselt als Hash gespeichert), Benutzername, Zeitpunkt der Registrierung, freiwillig Profilbild, Status und Avatar-Farbe.',
+      'Konto: Benutzername, Passwort (nur verschlüsselt als Hash gespeichert), Zeitpunkt der Registrierung, freiwillig Profilbild, Status und Avatar-Farbe. Eine E-Mail-Adresse wird nicht abgefragt: Für die Anmeldung legt die App intern eine zufällige Kennung an, an die nie eine Mail geht. Ältere Konten, die noch mit E-Mail-Adresse erstellt wurden, werden bei der nächsten Anmeldung umgestellt; die E-Mail-Adresse wird dabei gelöscht.',
+      'Wiederherstellungscode: freiwillig, nur verschlüsselt als Hash gespeichert, dazu die Zahl falscher Eingaben (gegen Ausprobieren). Setzt der Betreiber dein Passwort zurück, wird das im Moderationsprotokoll vermerkt, das Passwort selbst nicht.',
       'Zustimmung: Version der Texte, Zeitpunkt, Altersgruppe (16+ oder 13–15) und ob die Eltern zugestimmt haben.',
       'Inhalte: Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Antworten, angepinnte Nachrichten, Umfragen und Stimmen, Spiele und Schach-Wertung, Sounds und Favoriten, Videos, Kommentare, Likes und gespeicherte Videos.',
       'Nutzungsdaten: in welchen Chats du bist, Zeitpunkte von Nachrichten, bis wohin du gelesen hast (sehen die anderen im Chat als Lesebestätigung), Einladungslinks.',
@@ -99,7 +100,7 @@ const PAGES = {
     ['h', '4. Wer die Daten bekommt'],
     ['ul', [
       'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
-      'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet. Antworten auf seine Fragen sieht er mit Namen.',
+      'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne Anmeldekennung oder E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet. Antworten auf seine Fragen sieht er mit Namen.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
       'Videoanrufe: Cloudflare und Google stellen Server bereit, über die Geräte ihre öffentliche Adresse ermitteln (STUN). Klappt keine direkte Verbindung, leitet Cloudflare das verschlüsselte Bild und den Ton weiter (TURN), ohne es lesen zu können.',
@@ -109,7 +110,7 @@ const PAGES = {
     ['h', '5. Wie lange gespeichert wird'],
     ['ul', [
       'Inhalte bleiben gespeichert, bis du sie löschst, der Betreiber sie bei Verstößen entfernt oder dein Konto gelöscht wird. Antworten auf Fragen des Betreibers: bis er die Frage löscht oder dein Konto gelöscht wird.',
-      'Kontolöschung: Anmeldung, Profil, deine Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Stimmen, Antworten auf Fragen des Betreibers, Sounds, Videos, Kommentare, Push-Geräte und Zustimmungen werden sofort gelöscht. Meldungen, die du abgegeben hast, bleiben ohne deinen Namen erhalten.',
+      'Kontolöschung: Anmeldung, Wiederherstellungscode, Profil, deine Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Stimmen, Antworten auf Fragen des Betreibers, Sounds, Videos, Kommentare, Push-Geräte und Zustimmungen werden sofort gelöscht. Meldungen, die du abgegeben hast, bleiben ohne deinen Namen erhalten.',
       'Link-Vorschauen: 7 Tage. Signale für den Anrufaufbau: wenige Minuten bis Stunden.',
       'Meldungen und Admin-Protokoll: solange sie zur Bearbeitung und zum Nachweis nötig sind, höchstens 12 Monate nach Erledigung.',
       'Server-Protokolle der Anbieter: nach deren Vorgaben, in der Regel wenige Tage bis Wochen.',

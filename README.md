@@ -21,11 +21,38 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    12. `migration-20.sql` (Online-Status: „zuletzt online“ und Verbergen, siehe „Wer ist online?“)
    13. `migration-21.sql` (Fragen an alle als Pflicht-Popup, siehe „Fragen an alle“)
    14. `migration-22.sql` (mehr Admin-Rechte über Nutzer und Gruppen, siehe „Admin-Bereich“)
-2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
+   15. `migration-23.sql` (Anmelden nur mit Benutzername und Passwort, siehe „Anmelden“)
+2. **Authentication → Providers → Email**: *Confirm email* ausschalten (Pflicht: neue Konten haben keine echte
+   E-Mail-Adresse und könnten eine Bestätigungsmail nie bekommen).
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
 4. **GitHub Pages**: Settings → Pages → Deploy from a branch → `main` / root.
 5. **Authentication → URL Configuration**: Site URL auf die GitHub-Pages-Adresse setzen.
+
+## Anmelden (`migration-23.sql`)
+
+- **Nur Benutzername und Passwort.** Registrieren fragt keine E-Mail mehr ab. Weil Supabase Auth für die
+  Passwort-Anmeldung eine E-Mail-Adresse braucht, bekommt jedes neue Konto eine unsichtbare Kennung
+  `u<32 Zeichen>@<projekt>.supabase.co`. An sie geht nie eine Mail (Bestätigung ist aus, „Passwort vergessen“ läuft
+  ohne Mail). Beim Anmelden fragt die App `login_email(name)` nach der Kennung zum Benutzernamen; echte Adressen gibt
+  die Funktion nie heraus. Umbenennen (auch durch den Admin) ändert nichts an der Anmeldung.
+- **Ältere Konten** mit echter E-Mail melden sich ein letztes Mal mit der E-Mail-Adresse an (das Feld nimmt beides).
+  Danach stellt die App das Konto auf die interne Kennung um, die echte Adresse wird gelöscht, und es geht nur noch
+  mit dem Benutzernamen.
+- **Passwort vergessen:** Bei der Registrierung bekommt man einmal einen Wiederherstellungscode
+  (`XXXX-XXXX-XXXX-XXXX`, gespeichert nur als bcrypt-Hash). Damit setzt man unter „Passwort vergessen?“ selbst ein neues
+  Passwort; danach gibt es einen neuen Code, und alle anderen Geräte werden abgemeldet. Nach 5 falschen Codes ist
+  15 Minuten Pause. Ältere Konten bekommen den Code nach der Anmeldung angeboten, neu erstellen geht unter
+  Einstellungen → Konto.
+- **Ohne Code:** Der Admin setzt im Admin-Bereich unter Nutzer → Person → „Passwort zurücksetzen“ ein vorläufiges
+  Passwort (wird einmal angezeigt, steht im Protokoll ohne das Passwort). Die Person wird überall abgemeldet.
+- **Passwort ändern** unter Einstellungen → Konto. Im Anmeldefenster zeigt das Auge das Passwort an.
+- **Angemeldet bleiben:** Die Anmeldung liegt im Browser-Speicher und wird automatisch erneuert. Ohne Internet meldet
+  die App niemanden mehr ab, sondern versucht es weiter. In Supabase unter *Authentication → Sessions* keine
+  Zeitbegrenzung („Time-box“) und keinen Inaktivitäts-Timeout setzen. Hinweis iPhone/iPad: Safari und die App auf dem
+  Home-Bildschirm speichern getrennt, dort meldet man sich einmal extra an.
+
+Test: `node tests/smoke/login.mjs`, `tests/sql/55-login-tests.sql`.
 
 ## Als App installieren (iPad/iPhone)
 In Safari auf Teilen → **Zum Home-Bildschirm**. Dann startet der Chat im Vollbild wie eine App.

@@ -6,6 +6,7 @@ import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePo
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
+import { initLogin, openChangePassword, newRecoveryCode, hasRecoveryCode } from './login.js';
 import { initLegal, openLegal, legalFromHash, legalLinks, consentFields, signupMeta, checkConsent, openReport, downloadMyData, openDelete, placeholdersOpen } from './legal.js';
 
 const $ = s => document.querySelector(s);
@@ -66,6 +67,8 @@ const ICONS = {
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
@@ -485,52 +488,31 @@ async function pushUnsubscribe(keepBrowserSub) {
 }
 
 async function init() {
-  S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  const { data: { session } } = await S.sb.auth.getSession();
+  // Anmeldung im Browser speichern und selbst erneuern: man bleibt angemeldet, bis man sich abmeldet
+  S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+  let { data: { session }, error: se } = await S.sb.auth.getSession();
+  // Abgelaufenes Token und gerade kein Internet: Supabase liefert dann keine Sitzung, die gespeicherte Anmeldung bleibt
+  // aber gültig. Nicht die Anmeldeseite zeigen, sondern warten und erneut versuchen.
+  for (let i = 0; !session && se && /fetch|network|Retryable|Load failed/i.test(`${se.name} ${se.message}`) && !S.me && i < 40; i++) {
+    show('#auth'); $('#a-msg').className = 'msg-line ok'; $('#a-msg').textContent = 'Keine Verbindung. Du bleibst angemeldet, es geht weiter, sobald du Internet hast…';
+    await new Promise(r => setTimeout(r, Math.min(2000 * (i + 1), 15000)));
+    ({ data: { session }, error: se } = await S.sb.auth.getSession());
+  }
+  if (S.me) return;   // inzwischen über das Formular angemeldet
+  if (session) $('#a-msg').textContent = '';
   S.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') { dropListCache(); location.reload(); } });
   legalFromHash();
   if (session) await startApp(session.user);
   else { show('#auth'); if (pendingJoin()) { $('#a-msg').className = 'msg-line ok'; $('#a-msg').textContent = 'Du wurdest in eine Gruppe eingeladen. Melde dich an oder registriere dich.'; } }
 }
 
-/* ---------- Auth ---------- */
-let mode = 'login';
+/* ---------- Auth (login.js: nur Benutzername und Passwort) ---------- */
 // Registrierung: Alter und Zustimmung (legal.js); unten im Login-Fenster die Links zu den Rechtstexten
 const CONSENT = consentFields(); CONSENT.el.classList.add('hidden'); $('#a-go').before(CONSENT.el);
 $('#auth .panel').append(legalLinks());
-document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => {
-  mode = b.dataset.m;
-  document.querySelectorAll('#auth-tabs button').forEach(x => x.classList.toggle('on', x === b));
-  $('#lbl-user').classList.toggle('hidden', mode !== 'signup');
-  CONSENT.el.classList.toggle('hidden', mode !== 'signup');
-  $('#a-go').textContent = mode === 'signup' ? 'Konto erstellen' : 'Anmelden';
-  $('#a-pass').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
-  $('#a-msg').textContent = '';
-});
-$('#auth-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const msg = $('#a-msg'), btn = $('#a-go'); msg.className = 'msg-line'; msg.textContent = '';
-  const email = $('#a-mail').value.trim(), pass = $('#a-pass').value, user = $('#a-user').value.trim();
-  btn.disabled = true;
-  try {
-    if (mode === 'signup') {
-      if (!/^[A-Za-z0-9_.-]{3,20}$/.test(user)) throw new Error('Benutzername: 3–20 Zeichen (Buchstaben, Zahlen, _ . -)');
-      const consent = CONSENT.read();
-      const { data: free } = await S.sb.rpc('username_free', { p: user });
-      if (free === false) throw new Error('Dieser Benutzername ist schon vergeben.');
-      const { data, error } = await S.sb.auth.signUp({ email, password: pass, options: { data: { username: user, ...signupMeta(consent) } } });
-      if (error) throw error;
-      if (!data.session) { msg.className = 'msg-line ok'; msg.textContent = 'Fast geschafft: Bestätige deine E-Mail und melde dich dann an.'; return; }
-      await startApp(data.user, consent);
-    } else {
-      const { data, error } = await S.sb.auth.signInWithPassword({ email, password: pass });
-      if (error) throw error;
-      await startApp(data.user);
-    }
-  } catch (err) {
-    const t = String(err.message || err);
-    msg.textContent = /Invalid login/i.test(t) ? 'E-Mail oder Passwort falsch.' : /already registered/i.test(t) ? 'Diese E-Mail ist schon registriert.' : t;
-  } finally { btn.disabled = false; }
+initLogin({
+  get sb() { return S.sb; }, consent: CONSENT, signupMeta, startApp: (u, c) => startApp(u, c), ico, toast: t => toast(t),
+  openModal: b => openModal(b), closeModal: () => closeModal(), profile: () => S.profile,
 });
 
 /* ---------- App laden ---------- */
@@ -540,13 +522,21 @@ async function startApp(user, consent) {
   // Wer schon einmal angemeldet war, sieht die Chatliste vom letzten Mal sofort; sie wird dann aufgefrischt.
   const cached = !consent && readListCache(user.id);
   if (cached) { show('#app'); renderMe(); setBanned(!!S.profile.banned_at); setTab(lsGet('tab', 'chats'), false); renderRoomsNow(); }
-  const profP = S.sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
-  S.profileP = profP.then(({ data }) => { if (data) { S.profile = data; S.users.set(data.id, data); } return data; });
+  let profErr = null;
+  const loadProf = () => S.sb.from('profiles').select('*').eq('id', user.id).maybeSingle()
+    .then(({ data, error }) => { profErr = error || null; if (data) { S.profile = data; S.users.set(data.id, data); } return data; }, e => { profErr = e; return null; });
+  S.profileP = loadProf();
   const roomsP = loadRooms();
   const consentP = checkConsent(consent);
   checkSiteAdmin();
-  const p = await S.profileP;
-  if (!p) { toast('Profil wird angelegt… bitte kurz neu laden.'); show('#auth'); return; }
+  let p = await S.profileP;
+  // Keine Verbindung: nicht abmelden, sondern weiter versuchen (wer schon einmal hier war, sieht so lange die alte Liste)
+  for (let i = 0; !p && profErr && i < 40; i++) {
+    if (i === 0) toast(cached ? 'Keine Verbindung. Du siehst den Stand vom letzten Mal.' : 'Keine Verbindung… wird erneut versucht');
+    await new Promise(r => setTimeout(r, Math.min(2000 * (i + 1), 15000)));
+    S.profileP = loadProf(); p = await S.profileP;
+  }
+  if (!p) { toast(profErr ? 'Keine Verbindung zum Server. Bitte später neu laden.' : 'Profil wird angelegt… bitte kurz neu laden.'); if (!cached) show('#auth'); return; }
   // Nutzungsbedingungen/Datenschutz: ohne aktuelle Zustimmung erst der Dialog (fehlt migration-18.sql, geht es einfach weiter)
   await consentP;
   if (!cached) show('#app');
@@ -2853,6 +2843,16 @@ $('#btn-set').onclick = () => openModal(box => {
     if (!error) { S.profile.color = c; renderMe(); renderRooms(); if (S.active) renderMsgs(); }
   };
   row(g4, 'Avatar-Farbe', dice);
+  const pwb = mk('button', 'ghost', 'Ändern'); pwb.type = 'button'; pwb.onclick = openChangePassword;
+  row(g4, 'Passwort', pwb, 'Angemeldet wird mit Benutzername und Passwort');
+  const rcb = mk('button', 'ghost', 'Erstellen'); rcb.type = 'button'; rcb.disabled = true;
+  const rcr = row(g4, 'Wiederherstellungscode', rcb, 'Damit setzt du selbst ein neues Passwort, falls du es vergisst');
+  hasRecoveryCode().then(has => {
+    if (has == null) { rcr.remove(); return; }   // migration-23.sql fehlt
+    rcb.disabled = false; rcb.textContent = has ? 'Neu erstellen' : 'Erstellen';
+    rcr.querySelector('small').textContent = has ? 'Vorhanden. Ein neuer Code macht den alten ungültig.' : 'Noch keiner. Damit setzt du selbst ein neues Passwort, falls du es vergisst.';
+    rcb.onclick = () => newRecoveryCode(has);
+  });
   const out = mk('button', 'ghost danger', 'Abmelden'); out.type = 'button';
   out.onclick = async () => { await pushUnsubscribe(true); await S.sb.auth.signOut(); };
   row(g4, `Angemeldet als ${S.profile.username}`, out);

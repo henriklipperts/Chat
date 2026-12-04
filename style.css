@@ -361,8 +361,8 @@ html[data-theme=dark] .bub audio{color-scheme:dark}
 .box .tabs{margin-bottom:14px}
 
 /* Formularfelder (Modals) */
-.box input[type=text],.box input[type=search]{display:block;width:100%;height:48px;margin:0 0 8px;background:var(--card2);color:var(--ink);border:1px solid transparent;border-radius:var(--r-s);padding:0 14px;font-size:16px;outline:none;transition:border-color var(--ease),box-shadow var(--ease)}
-.box input[type=text]:focus,.box input[type=search]:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb)/.16)}
+.box input[type=text],.box input[type=search],.box input[type=password]{display:block;width:100%;height:48px;margin:0 0 8px;background:var(--card2);color:var(--ink);border:1px solid transparent;border-radius:var(--r-s);padding:0 14px;font-size:16px;outline:none;transition:border-color var(--ease),box-shadow var(--ease)}
+.box input[type=text]:focus,.box input[type=search]:focus,.box input[type=password]:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb)/.16)}
 .box .srow input[type=text]{flex:1;min-width:0;height:44px;margin:0;background:var(--card)}
 .linkbox{display:block;width:100%;margin:8px 0;font-size:14px}
 .box .linkbox{height:44px}
@@ -437,6 +437,38 @@ html[data-theme=dark] .bub audio{color-scheme:dark}
 #a-go{min-height:54px;margin-top:8px;font-size:17px}
 .msg-line{min-height:20px;margin:12px 0 0;font-size:14px;text-align:center;color:var(--danger)}
 .msg-line.ok{color:var(--ok)}
+/* .panel p färbt sonst auch Fehlermeldungen grau */
+.panel .msg-line{color:var(--danger)}
+.panel .msg-line.ok{color:var(--ok)}
+/* Passwortfeld mit Auge (login.js) */
+.pw-wrap{position:relative;display:block}
+#auth .pw-wrap input,.box .pw-wrap input{padding-right:54px}
+.pw-eye{position:absolute;right:4px;bottom:4px;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--mut)}
+.pw-eye:hover{color:var(--ink)}
+.pw-eye:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.pw-eye svg{width:20px;height:20px}
+.box .pw-wrap .pw-eye{bottom:10px;height:40px}
+#a-title{margin:0 0 16px}
+.a-alt{text-align:center;margin:10px 0 0!important}
+.linkish{background:none;border:0;padding:8px 6px;min-height:40px;color:var(--accent-ink);font-weight:600;font-size:14.5px}
+.linkish:hover{text-decoration:underline}
+.a-hint{margin:6px 0 0!important;font-size:13px;line-height:1.45;text-align:center}
+#a-go.busy{opacity:.7}
+/* Wiederherstellungscode, Passwort ändern, vorläufiges Passwort */
+.rc-box p{margin:0 0 12px}
+.rc-code{margin:6px 0 14px;padding:16px 10px;border-radius:var(--r-s);background:var(--card2);border:1px dashed var(--line2);font:700 clamp(19px,5.6vw,24px)/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;text-align:center;color:var(--ink);user-select:all;-webkit-user-select:all;word-break:break-all}
+.rc-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:4px}
+.rc-acts .ghost{min-height:46px}
+.rc-ok{display:flex;gap:10px;align-items:center;margin:16px 4px 12px;font-size:15px;cursor:pointer}
+.rc-ok input{width:22px;height:22px;flex:none;accent-color:var(--accent)}
+.rc-box > .gold,.rc-box > .ghost,.rc-form .gold{width:100%;min-height:50px;margin-top:8px}
+.rc-form label{display:block;margin:0 0 6px;font-size:13px;font-weight:600;color:var(--mut)}
+.rc-form label > span:first-child{display:block;margin:0 0 6px}
+.rc-kv{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:baseline;margin:4px 0 14px;padding:14px 16px;border-radius:var(--r-s);background:var(--card2)}
+.rc-kv span{color:var(--mut);font-size:14px}
+.rc-kv b{font-size:17px;word-break:break-all}
+.rc-kv .rc-pw{font:700 20px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;user-select:all;-webkit-user-select:all}
+.rc-box > .ghost{width:100%}
 
 /* ---------- 8. Touch ---------- */
 @media(pointer:coarse){
