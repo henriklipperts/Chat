@@ -68,7 +68,11 @@
 /* Ton */
 .vf-muteind{position:absolute;z-index:3;top:calc(64px + var(--safe-t));right:calc(12px + var(--safe-r));width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;display:none;align-items:center;justify-content:center;pointer-events:none}
 .vf-muteind .ico{width:20px;height:20px}
-.vf-item.muted .vf-muteind{display:flex}
+/* Lautsprecher-Knopf: zeigt den Ton-Zustand und schaltet ihn sicher um */
+.vf-snd{position:absolute;z-index:4;top:calc(64px + var(--safe-t));right:calc(10px + var(--safe-r));width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);color:#fff;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.vf-snd .ico{width:22px;height:22px}
+.vf-item.blocked:not(.flash-mute) .vf-snd{box-shadow:0 0 0 2px var(--accent)}
+.vf-item.free .vf-snd{display:none}
 .vf-item.flash-mute .vf-muteind{display:flex;top:50%;left:50%;right:auto;width:76px;height:76px;transform:translate(-50%,-50%);animation:vfmute .7s ease forwards}
 .vf-item.flash-mute .vf-muteind .ico{width:36px;height:36px}
 @keyframes vfmute{0%{opacity:0;transform:translate(-50%,-50%) scale(.7)}25%{opacity:1;transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0}}
@@ -171,7 +175,7 @@ button.vf-user{pointer-events:auto;color:inherit;font-weight:700;padding:0;min-h
 .vf-src{display:inline-block;font-size:12px;opacity:.8;margin:2px 8px 4px 0}
 .vf-open{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;margin:2px 0 6px;border-radius:18px;background:rgba(255,255,255,.18);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;font-size:13.5px;font-weight:600;text-decoration:none}
 .vf-open .ico{width:16px;height:16px}
-.vf-embed{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000;opacity:0;transition:opacity .25s ease}
+.vf-embed{position:absolute;z-index:0;inset:0;width:100%;height:100%;border:0;background:#000;opacity:0;transition:opacity .25s ease}
 .vf-item.playing .vf-embed{opacity:1}
 /* Player der Plattform bleibt unter der Kopfzeile (Für dich / Folge ich / Ich), damit sich deren Name/Symbole nicht mit unseren überlagern */
 .vf-item.ext .vf-embed{top:calc(56px + var(--safe-t));height:calc(100% - 56px - var(--safe-t))}

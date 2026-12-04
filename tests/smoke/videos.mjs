@@ -198,6 +198,47 @@ async function swipe(page, dir = 1) {
   ok(a.id !== id0 && a.has && !a.paused && !a.muted, 'Wischen: nächstes Video spielt (mit Ton, weil Ton an)');
   ok(await page.evaluate(id => { const v = document.querySelector(`.vf-item[data-id="${id}"] video`); return !v || v.paused; }, id0), 'Vorheriges Video angehalten');
 
+  // Ton: Wischen schaltet nie um, nur kurzes Tippen ohne Bewegung; Zustand wird gemerkt; Lautsprecher-Knopf
+  {
+    const cur = () => page.locator(`.vf-item[data-id="${a.id}"]`);
+    const box = await cur().locator('.vf-tap').boundingBox();
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx, cy - 60, { steps: 6 }); await page.mouse.up();
+    await page.waitForTimeout(500);
+    ok(!(await activeVideo(page)).muted, 'Wisch-Bewegung auf dem Video schaltet den Ton nicht um');
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+    await page.waitForTimeout(500);
+    ok(!(await activeVideo(page)).muted, 'Langes Drücken schaltet den Ton nicht um');
+    // Tippen und sofort wischen: das angefangene Tippen wird verworfen
+    await page.mouse.click(cx, cy);
+    await page.evaluate(() => { const f = document.querySelector('#vid .vf-feed'); f.scrollBy({ top: 30 }); });
+    await page.waitForTimeout(500);
+    ok(!(await activeVideo(page)).muted, 'Tippen mit gleich folgendem Scrollen schaltet den Ton nicht um');
+    await page.evaluate(() => { const f = document.querySelector('#vid .vf-feed'); f.scrollBy({ top: -30 }); }); await page.waitForTimeout(700);
+    ok(await page.evaluate(() => localStorage.getItem('vid-sound')) === '1', 'Ton an wird gemerkt');
+    ok(await cur().locator('.vf-snd').getAttribute('aria-label') === 'Ton aus', 'Lautsprecher-Knopf zeigt „Ton an“-Zustand');
+    await cur().locator('.vf-snd').click(); await page.waitForTimeout(300);
+    ok((await activeVideo(page)).muted && await page.evaluate(() => localStorage.getItem('vid-sound')) === '0', 'Lautsprecher-Knopf: stumm, gemerkt');
+    await cur().locator('.vf-snd').click(); await page.waitForTimeout(300);
+    ok(!(await activeVideo(page)).muted && await page.evaluate(() => localStorage.getItem('vid-sound')) === '1', 'Lautsprecher-Knopf: Ton wieder an');
+    // Browser verweigert Ton (wie iOS ohne Berührung): Video läuft stumm, der Wunsch „Ton an“ bleibt
+    await page.evaluate(() => {
+      const orig = HTMLMediaElement.prototype.play; window.__allowSound = false;
+      HTMLMediaElement.prototype.play = function () { if (!this.muted && !window.__allowSound) return Promise.reject(new DOMException('blockiert', 'NotAllowedError')); return orig.call(this); };
+    });
+    await swipe(page, 1);
+    const b = await activeVideo(page);
+    const bi = page.locator(`.vf-item[data-id="${b.id}"]`);
+    ok(b.muted && !b.paused && await bi.evaluate(e => e.classList.contains('blocked')), 'Ton verweigert: Video läuft stumm, Knopf zeigt „Ton an“');
+    ok(await page.evaluate(() => localStorage.getItem('vid-sound')) === '1', 'Ton verweigert: gemerkter Wunsch bleibt an (kein Rückfall auf stumm)');
+    await page.evaluate(() => { window.__allowSound = true; });
+    await bi.locator('.vf-snd').click(); await page.waitForTimeout(300);
+    const b2 = await activeVideo(page);
+    ok(!b2.muted && !(await bi.evaluate(e => e.classList.contains('blocked'))) && await page.evaluate(() => localStorage.getItem('vid-sound')) === '1', 'Ein Tippen auf den Knopf gibt Ton frei, Wunsch bleibt an');
+    await swipe(page, -1);
+    ok(!(await activeVideo(page)).muted, 'Zurückwischen: weiter mit Ton');
+  }
+
   // Kommentare (am Video von bob mit Kommentaren, durch „gesehen“ an letzter Stelle)
   const c1 = page.locator('.vf-item[data-id="a1000000-0000-0000-0000-000000000001"]');
   await page.evaluate(() => { const f = document.querySelector('#vid .vf-feed'); f.scrollTop = f.children[3].offsetTop; });

@@ -181,7 +181,7 @@ export async function openVideo(ctx, root, id) {
 
 function init(root) {
   V = {
-    root, mode: 'feed', all: new Map(), order: [], seen: loadSeen(), muted: true,
+    root, mode: 'feed', all: new Map(), order: [], seen: loadSeen(), muted: lsGet('vid-sound', '0') !== '1',   // Ton-Wunsch wird gemerkt
     loaded: false, loadedAt: 0, visible: true, main: null, player: null,
     ext: null, following: new Set(), counts: { new_videos: 0, activity: 0 },
   };
@@ -211,6 +211,9 @@ function init(root) {
   setMode('feed', true);
 }
 const isFeedMode = k => k === 'feed' || k === 'follow';
+// Tippen statt Wischen: kaum bewegt und kurz
+const TAP_MOVE = 10, TAP_MS = 500;
+const isTap = (d, e) => Math.hypot(e.clientX - d.x, e.clientY - d.y) < TAP_MOVE && Date.now() - d.at < TAP_MS;
 const currentFeed = () => V.player || (isFeedMode(V.mode) ? V.main : null);
 
 async function load() {
@@ -502,6 +505,9 @@ function createFeed(host, ids, start, opts) {
   }
   window.addEventListener('message', onPlayerMsg);
 
+  // Sobald der Feed scrollt, wird ein angefangenes Tippen verworfen (Wischen schaltet nie den Ton um)
+  feed.addEventListener('scroll', () => items.forEach(x => x.cancelTap?.()), { passive: true });
+
   // Aktives Video = das, das zu mindestens 60 % sichtbar ist
   const io = new IntersectionObserver(es => {
     for (const e of es) if (e.isIntersecting && e.intersectionRatio >= 0.6) {
@@ -568,14 +574,27 @@ function createFeed(host, ids, start, opts) {
     }
     meta.append(C.mk('small', 'vf-when', fmtRel(v.created_at)));
 
-    // Tippen: Ton an/aus. Doppeltippen: Gefällt mir.
-    let last = 0, t = 0;
-    tap.onclick = e => {
+    // Kurzes Tippen: Ton an/aus. Doppeltippen: Gefällt mir. Wischen zählt nie als Tippen:
+    // nur wenn der Finger sich kaum bewegt (< TAP_MOVE px), kurz liegt (< TAP_MS) und der Feed nicht gescrollt hat.
+    // Die durchsichtige Fläche liegt über dem Player, damit eingebettete Player die Gesten nicht bekommen.
+    let last = 0, t = 0, down = null;
+    tap.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, at: Date.now(), top: feed.scrollTop, id: e.pointerId }; });
+    tap.addEventListener('pointercancel', () => { down = null; });
+    tap.addEventListener('pointerup', e => {
+      const d = down; down = null;
+      if (!d || d.id !== e.pointerId || !isTap(d, e) || Math.abs(feed.scrollTop - d.top) > 2) return;
       const now = Date.now();
       if (now - last < 300) { clearTimeout(t); last = 0; popHeart(it, e); if (!V.all.get(id)?.liked) toggleLike(id); return; }
-      last = now; t = setTimeout(() => { last = 0; toggleMute(); }, 260);
-    };
-    frame.append(poster, tap, heart, muteInd, rail, meta, prog);
+      const top = feed.scrollTop;
+      last = now; t = setTimeout(() => { last = 0; if (Math.abs(feed.scrollTop - top) < 2) soundTap(it); }, 260);
+      it.cancelTap = () => { clearTimeout(t); last = 0; };
+    });
+    tap.addEventListener('click', e => e.stopPropagation());
+    // Eigener Lautsprecher-Knopf (sicher, auch für eingebettete Player)
+    const snd = C.mk('button', 'vf-snd'); snd.type = 'button';
+    snd.onclick = e => { e.stopPropagation(); soundTap(it); };
+    it.snd = snd;
+    frame.append(poster, tap, heart, muteInd, snd, rail, meta, prog);
     if (isLink(v) && !controllable(v.source)) {
       const pl = C.mk('button', 'vf-play'); pl.type = 'button'; pl.append(vico('play'), C.mk('span', null, 'Hier abspielen'));
       pl.onclick = e => { e.stopPropagation(); const i = items.indexOf(it); if (i >= 0) { if (active !== i) activate(i); loadFrame(it, v, true); } };
@@ -614,9 +633,10 @@ function createFeed(host, ids, start, opts) {
       return;
     }
     if (!it.video) {
-      const vid = document.createElement('video');
+      // Elemente wiederverwenden: iOS erlaubt Ton nur bei Elementen, die schon einmal nach einer Berührung liefen
+      const vid = POOL.pop() || document.createElement('video');
       vid.className = 'vf-video'; vid.playsInline = true; vid.setAttribute('playsinline', ''); vid.setAttribute('webkit-playsinline', '');
-      vid.loop = true; vid.muted = V.muted; vid.preload = 'auto'; vid.disablePictureInPicture = true;
+      vid.loop = true; vid.muted = V.muted; vid.preload = 'auto'; vid.disablePictureInPicture = true; delete vid.dataset.path;
       vid.ontimeupdate = () => {
         const d = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : v.duration;
         it.bar.style.width = Math.min(100, vid.currentTime * 100 / d) + '%';
@@ -646,7 +666,7 @@ function createFeed(host, ids, start, opts) {
     const nx = items[i + 1] && V.all.get(items[i + 1].id);
     if (nx) setTimeout(() => { if (!dead && active === i) videoUrl(nx.path).catch(() => {}); }, 800);
     // Weit entfernte Videos aus dem DOM nehmen (Arbeitsspeicher, besonders auf iOS)
-    items.forEach((x, j) => { if (x.video && Math.abs(j - i) > 1) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); x.video.remove(); x.video = null; x.el.classList.remove('playing'); } });
+    items.forEach((x, j) => { if (x.video && Math.abs(j - i) > 1) { recycle(x.video); x.video = null; x.el.classList.remove('playing', 'blocked'); } });
   }
   function deactivate() {
     const it = items[active];
@@ -704,8 +724,14 @@ function createFeed(host, ids, start, opts) {
       const [it] = items.splice(k, 1); io.unobserve(it.el); near.unobserve(it.el); it.video?.pause(); unloadFrame(it); it.el.remove();
       if (k === active) { active = -1; setTimeout(() => this.resume(), 50); } else if (k < active) active--;
     },
-    syncMute() { const it = items[active], v = it?.video; if (v) { v.muted = V.muted; if (!V.muted && v.paused && !paused) play(v); } if (it?.ifr) sendCmd(it, V.muted ? 'mute' : 'unmute'); items.forEach(paintMute); },
-    destroy() { dead = true; window.removeEventListener('message', onPlayerMsg); io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } unloadFrame(x); }); feed.remove(); },
+    syncMute() {
+      const it = items[active], v = it?.video;
+      if (v) { if (V.muted) { v.muted = true; it.el.classList.remove('blocked'); } else if (!paused) play(v, true); }
+      if (it?.ifr) sendCmd(it, V.muted ? 'mute' : 'unmute');
+      items.forEach(paintMute);
+    },
+    active: () => items[active],
+    destroy() { dead = true; window.removeEventListener('message', onPlayerMsg); io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { recycle(x.video); x.video = null; } unloadFrame(x); }); feed.remove(); },
   };
 }
 function paintItem(it) {
@@ -715,23 +741,48 @@ function paintItem(it) {
   it.saveB.classList.toggle('on', !!v.saved); it.saveB.setAttribute('aria-pressed', String(!!v.saved)); it.saveB.querySelector('span').textContent = v.saved ? 'Gespeichert' : 'Speichern';
   paintMute(it);
 }
+// Ton für dieses Video aus? (gewünscht stumm, oder der Browser hat Ton für dieses Video noch nicht erlaubt)
+const silent = it => V.muted || it.el.classList.contains('blocked');
 function paintMute(it) {
-  it.muteInd.replaceChildren(vico(V.muted ? 'mute' : 'sound'));
-  it.el.classList.toggle('muted', V.muted);
+  const off = silent(it);
+  it.muteInd.replaceChildren(vico(off ? 'mute' : 'sound'));
+  it.el.classList.toggle('muted', off);
+  if (it.snd) { it.snd.replaceChildren(vico(off ? 'mute' : 'sound')); it.snd.setAttribute('aria-label', off ? 'Ton an' : 'Ton aus'); it.snd.title = off ? 'Ton an' : 'Ton aus'; it.snd.setAttribute('aria-pressed', String(!off)); }
 }
-function play(vid) {
+const POOL = [];
+function recycle(vid) {
+  vid.pause(); vid.removeAttribute('src'); delete vid.dataset.path; vid.load(); vid.remove();
+  vid.ontimeupdate = vid.onplaying = vid.onwaiting = null;
+  if (POOL.length < 3) POOL.push(vid);
+}
+// Abspielen mit dem gemerkten Ton. Verweigert der Browser Ton (iOS ohne Berührung), läuft dieses Video stumm weiter
+// und zeigt "Ton an" — der gemerkte Wunsch bleibt aber an (nicht mehr global auf stumm zurückfallen).
+function play(vid, gesture) {
+  const el = vid.closest('.vf-item');
   vid.muted = V.muted;
   const p = vid.play();
-  if (p) p.catch(() => {
-    // iOS: Ton nur nach einer Berührung. Dann stumm weiterspielen.
-    if (!vid.muted) { V.muted = true; vid.muted = true; repaintAll(); vid.play().catch(() => {}); }
+  if (p) p.then(() => { if (!vid.muted) el?.classList.remove('blocked'); repaintEl(el); }, () => {
+    if (!vid.muted) { vid.muted = true; el?.classList.add('blocked'); repaintEl(el); vid.play().catch(() => {}); }
   });
+  else if (gesture) el?.classList.remove('blocked');
+}
+function repaintEl(el) { const id = el?.dataset.id; if (id) repaintAll(id); }
+// Ein Tippen (oder der Lautsprecher-Knopf): Ton dieses Videos umschalten und den Wunsch merken
+function soundTap(it) {
+  if (!V.muted && it.el.classList.contains('blocked')) {   // Ton gewünscht, aber noch nicht erlaubt: jetzt (mit Berührung) einschalten
+    it.el.classList.remove('blocked');
+    if (it.video) { it.video.muted = false; it.video.play().catch(() => { it.el.classList.add('blocked'); repaintAll(it.id); }); }
+    repaintAll(it.id); flashMute(it.el); return;
+  }
+  toggleMute();
 }
 function toggleMute() {
   V.muted = !V.muted;
+  lsSet('vid-sound', V.muted ? '0' : '1');
   V.main?.syncMute(); V.player?.syncMute();
-  document.querySelectorAll('.vf-item').forEach(el => { el.classList.add('flash-mute'); setTimeout(() => el.classList.remove('flash-mute'), 700); });
+  document.querySelectorAll('.vf-item').forEach(flashMute);
 }
+function flashMute(el) { el.classList.add('flash-mute'); setTimeout(() => el.classList.remove('flash-mute'), 700); }
 function repaintAll(id) {
   for (const f of [V.main, V.player]) if (f) { if (id) f.repaint(id); else V.all.forEach((_, k) => f.repaint(k)); }
 }
