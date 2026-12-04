@@ -52,11 +52,15 @@ export function thumbFor(source, id) {
 export const controllable = source => source === 'youtube' || source === 'tiktok' || source === 'vimeo';
 
 // Offizielle Einbettung. Startet stumm (sonst blockieren Browser das automatische Abspielen).
-export function embedUrl(source, id, origin = '') {
+// own: Bedienung im Player selbst (TikTok mit eigenem Abspiel-Knopf und Ton, z. B. wenn der Browser den Start verweigert)
+export function embedUrl(source, id, origin = '', own = false) {
   const e = encodeURIComponent;
   switch (source) {
     case 'youtube': return `https://www.youtube-nocookie.com/embed/${e(id)}?autoplay=1&mute=1&playsinline=1&loop=1&playlist=${e(id)}&controls=0&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1${origin ? '&origin=' + e(origin) : ''}`;
-    case 'tiktok': return `https://www.tiktok.com/player/v1/${e(id)}?autoplay=1&muted=1&loop=1&controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`;
+    // autoplay=1 allein startet TikTok nicht (im echten Player getestet): die App schickt nach onPlayerReady „play“.
+    case 'tiktok': return own
+      ? `https://www.tiktok.com/player/v1/${e(id)}?autoplay=1&loop=1&controls=1&progress_bar=1&play_button=1&volume_control=1&fullscreen_button=0&timestamp=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`
+      : `https://www.tiktok.com/player/v1/${e(id)}?autoplay=1&muted=1&loop=1&controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`;
     case 'vimeo': return `https://player.vimeo.com/video/${e(id)}?autoplay=1&muted=1&loop=1&playsinline=1&controls=0&dnt=1&title=0&byline=0&portrait=0`;
     case 'instagram': return `https://www.instagram.com/reel/${e(id)}/embed/`;
     default: return null;
@@ -88,6 +92,15 @@ export function tiktokEvent(data) {
   if (typeof d === 'string') { if (!d.includes('x-tiktok-player')) return null; try { d = JSON.parse(d); } catch { return null; } }
   if (!d || typeof d !== 'object' || !d['x-tiktok-player'] || typeof d.type !== 'string') return null;
   return { type: d.type, value: d.value };
+}
+
+// Fehler des TikTok-Players einordnen (onPlayerError: { errorCode, errorType }):
+// 'gone' = Video gibt es nicht (mehr) oder es ist privat, 'autoplay' = Browser verweigert den Start, 'retry' = sonst
+export function tiktokError(value) {
+  const code = Number(value && typeof value === 'object' ? value.errorCode : value);
+  if (code === 1001) return 'gone';
+  if (code === 3002) return 'autoplay';
+  return 'retry';
 }
 
 // Einfacher Rang für "Für dich": beliebte und neue Videos zuerst. likes, comments: Zahlen; ageH: Alter in Stunden.

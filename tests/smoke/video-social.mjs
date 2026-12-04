@@ -16,20 +16,36 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const ORIGIN = 'http://localhost:8125';
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
 let fails = 0;
+// Verhalten der TikTok-Attrappe (wird beim Laden des Players gelesen): ok | nosound | noautoplay | gone
+let TT = 'ok';
 const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) fails++; };
 
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 
 const THUMB = (hue, label) => `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="640"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},75%,55%)"/><stop offset="1" stop-color="hsl(${hue + 50},70%,28%)"/></linearGradient></defs><rect width="360" height="640" fill="url(#g)"/><circle cx="180" cy="300" r="70" fill="rgba(255,255,255,.85)"/><text x="180" y="470" font-family="sans-serif" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">${label}</text></svg>`;
 // Player-Attrappe: zeigt ein Bild und meldet empfangene Befehle (postMessage) an die App-Seite zurück
-const PLAYER = (name, hue) => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,hsl(${hue},70%,50%),hsl(${hue + 60},70%,22%));color:#fff;font:700 26px sans-serif">
+const PLAYER = (name, hue, mode = 'ok') => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,hsl(${hue},70%,50%),hsl(${hue + 60},70%,22%));color:#fff;font:700 26px sans-serif">
 <div style="text-align:center">▶<br>${name}-Player<br><small style="font-weight:400;font-size:15px">(Test-Attrappe)</small></div>
 <script>addEventListener('message', e => parent.postMessage({ fakePlayer: ${JSON.stringify(name)}, data: e.data }, '*'));
-${name === 'TikTok' ? `// wie der echte TikTok-Player (developers.tiktok.com/docs/en/embed-player): meldet Bereit, Abspielen und Ende
+${name === 'TikTok' ? `// wie der echte TikTok-Player (developers.tiktok.com/docs/en/embed-player, am 2026-12-04 im echten Player
+// nachgeprüft): meldet Bereit, startet trotz autoplay=1 erst auf „play“, meldet am Ende 2 und dann 0.
+const MODE = ${JSON.stringify(mode)}, OWN = /controls=1/.test(location.search);
 const tt = (type, value) => parent.postMessage({ type, value, 'x-tiktok-player': true }, '*');
-window.__end = () => tt('onStateChange', 0);
-addEventListener('message', e => { if (e.data && e.data.type === 'play') setTimeout(() => tt('onStateChange', 1), 50); });
-addEventListener('load', () => { tt('onPlayerReady'); setTimeout(() => tt('onStateChange', 1), 100); });` : ''}</script></body></html>`;
+let playing = false;
+window.__end = () => { playing = false; tt('onStateChange', 2); tt('onStateChange', 0); };
+addEventListener('message', e => {
+  const t = e.data && e.data.type;
+  if (t === 'play' && !playing) {
+    if (MODE === 'noautoplay' && !OWN) return tt('onPlayerError', { errorCode: 3002, errorType: 'AUTOPLAY_ERROR' });
+    setTimeout(() => { playing = true; tt('onStateChange', 3); tt('onStateChange', 1); }, 50);
+  }
+  if (t === 'seekTo') playing = false;
+  if (t === 'unMute' && MODE === 'nosound' && playing) setTimeout(() => { playing = false; tt('onStateChange', 2); }, 30);   // wie iOS: Ton ohne Berührung → Pause
+});
+addEventListener('load', () => {
+  if (MODE === 'gone') { tt('onError', 1); return tt('onPlayerError', { errorCode: 1001, errorType: 'INVALID_VIDEO' }); }
+  tt('onPlayerReady');
+});` : ''}</script></body></html>`;
 
 function setup(sc) {
   const now = Date.now(), iso = ms => new Date(now - ms).toISOString();
@@ -115,7 +131,7 @@ async function newPage(sc, vp, scheme = 'light', opts = {}) {
   await page.route('https://i.ytimg.com/**', r => r.fulfill({ contentType: 'image/svg+xml', body: THUMB(/ZyX/.test(r.request().url()) ? 200 : /Neues/.test(r.request().url()) ? 30 : /MeinVideo/.test(r.request().url()) ? 120 : 0, 'YouTube') }));
   await page.route('https://p16-sign.tiktokcdn.com/**', r => r.fulfill({ contentType: 'image/svg+xml', body: THUMB(175, 'TikTok') }));
   await page.route('https://www.youtube-nocookie.com/**', r => r.fulfill({ contentType: 'text/html', body: PLAYER('YouTube', 0) }));
-  await page.route('https://www.tiktok.com/**', r => r.fulfill({ contentType: 'text/html', body: PLAYER('TikTok', 175) }));
+  await page.route('https://www.tiktok.com/**', r => r.fulfill({ contentType: 'text/html', body: PLAYER('TikTok', 175, TT) }));
   await page.route('https://www.instagram.com/**', r => r.fulfill({ contentType: 'text/html', body: PLAYER('Instagram', 320) }));
   await page.route('https://player.vimeo.com/**', r => r.fulfill({ contentType: 'text/html', body: PLAYER('Vimeo', 195) }));
   await page.addInitScript(setup, sc);
@@ -210,6 +226,46 @@ const E = n => `e${n}000000-0000-0000-0000-00000000000${n}`;
     const top = await page.evaluate(id => { const f = document.querySelector(`.vf-item[data-id="${id}"] iframe`).getBoundingClientRect(); const h = document.querySelector('#vid .vf-seg').getBoundingClientRect(); return f.top >= h.bottom - 2; }, E(2));
     ok(top, 'TikTok-Player beginnt unter „Für dich / Folge ich / Ich“');
     await shot(page, 'tiktok-unter-kopfzeile');
+    const ttTypes = () => page.evaluate(() => window.__playerMsgs.filter(m => m.fakePlayer === 'TikTok').map(m => m.data?.type));
+    const item2 = page.locator(`.vf-item[data-id="${E(2)}"]`);
+    const cls = c => item2.evaluate((e, c) => e.classList.contains(c), c);
+    const reload = async () => { await page.evaluate(() => { window.__playerMsgs.length = 0; }); await page.click('#tab-chats'); await page.waitForTimeout(200); await page.click('#tab-vid'); };
+    {
+      const t = await ttTypes();
+      ok(t.indexOf('mute') >= 0 && t.indexOf('play') > t.indexOf('mute'), 'TikTok: startet stumm per „play“ (autoplay=1 allein startet nicht)');
+      ok(t.includes('unMute') && t.indexOf('unMute') > t.indexOf('play'), 'TikTok: Ton (gewünscht) erst, wenn er spielt');
+    }
+    // Browser verweigert Ton (iOS): TikTok pausiert → stumm weiter, Lautsprecher zeigt „Ton an“
+    TT = 'nosound'; await reload();
+    await page.waitForFunction(id => document.querySelector(`.vf-item[data-id="${id}"]`)?.classList.contains('blocked'), E(2), { timeout: 4000 });
+    await page.waitForTimeout(400);
+    { const t = await ttTypes(); ok(t.lastIndexOf('mute') > t.indexOf('unMute') && t.lastIndexOf('play') > t.indexOf('unMute'), 'TikTok: Ton verweigert → stumm weiter abgespielt'); }
+    ok(await cls('playing') && await item2.locator('.vf-snd').getAttribute('aria-label') === 'Ton an', 'TikTok: läuft stumm, Knopf zeigt „Ton an“');
+    // Browser verweigert jeden Start (AUTOPLAY_ERROR): Player selbst bedienen
+    TT = 'noautoplay'; await reload();
+    await page.waitForFunction(id => document.querySelector(`.vf-item[data-id="${id}"]`)?.classList.contains('own'), E(2), { timeout: 4000 });
+    a = await activeItem(page);
+    ok(/controls=1/.test(a.iframe) && /play_button=1/.test(a.iframe) && !/muted=1/.test(a.iframe) && a.frames === 1, 'TikTok: Start verweigert → Player mit eigenem Abspiel-Knopf und Ton');
+    ok(await cls('playing') && await item2.locator('.vf-ownbar').isVisible() && !(await item2.locator('.vf-tap').isVisible()), 'TikTok selbst bedient: sichtbar, Hinweis, keine Tipp-Fläche darüber');
+    await shot(page, 'handy-hell-tiktok-selbst-bedienen');
+    TT = 'ok';
+    await item2.locator('.vf-ownbar button').click();
+    await page.waitForFunction(id => { const e = document.querySelector(`.vf-item[data-id="${id}"]`); return e.classList.contains('playing') && !e.classList.contains('own'); }, E(2), { timeout: 4000 });
+    a = await activeItem(page);
+    ok(/controls=0/.test(a.iframe), 'Fertig: zurück zur normalen Steuerung, spielt wieder');
+    // Menü: Im TikTok-Player bedienen (z. B. für TikToks Cookie-Frage)
+    await item2.locator('.vf-rb[aria-label="Mehr"]').click();
+    await page.locator('.vf-mbtn', { hasText: 'Im TikTok-Player bedienen' }).click();
+    await page.waitForFunction(id => document.querySelector(`.vf-item[data-id="${id}"]`)?.classList.contains('own'), E(2), { timeout: 3000 });
+    ok(true, 'Menü: Im TikTok-Player bedienen');
+    await item2.locator('.vf-ownbar button').click(); await page.waitForTimeout(300);
+    // Video gibt es nicht mehr: Hinweis mit Link statt endlosem Laden
+    TT = 'gone'; await reload();
+    await page.waitForFunction(id => document.querySelector(`.vf-item[data-id="${id}"]`)?.classList.contains('failed'), E(2), { timeout: 4000 });
+    ok(/gibt es nicht mehr/.test(await item2.locator('.vf-fail').textContent()) && await item2.locator('.vf-fail a').getAttribute('href') === 'https://www.tiktok.com/@caro.cool/video/7234567890123456789' && !(await cls('loading')), 'TikTok gelöscht/privat: Hinweis mit Link zu TikTok');
+    TT = 'ok'; await reload();
+    await page.waitForFunction(id => { const e = document.querySelector(`.vf-item[data-id="${id}"]`); return e.classList.contains('playing') && !e.classList.contains('failed'); }, E(2), { timeout: 4000 });
+    ok(true, 'TikTok: läuft nach erneutem Laden wieder');
   }
   // Folgen über das Plus am Profilbild
   const item = page.locator(`.vf-item[data-id="${a.id}"]`);

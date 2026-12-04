@@ -397,6 +397,11 @@ nicht und wird das Original (MOV/HEVC) hochgeladen, können manche Android-Gerä
   einen Player, beim Weiterwischen, Tab-Wechsel oder im Hintergrund wird er entfernt (Akku, Datenverkehr). Start stumm, Tippen
   schaltet den Ton per Player-Befehl um (YouTube, TikTok, Vimeo). Instagram erlaubt keine Steuerung: dort „Hier abspielen“ und
   Bedienung im Player. Unten „Auf YouTube öffnen“ usw.
+- **TikTok:** `autoplay=1` startet den TikTok-Player nicht von selbst. Die App schickt nach `onPlayerReady` stumm „play“ (mit
+  Wiederholung) und schaltet den Ton erst ein, wenn er läuft. Verweigert der Browser den Ton (iOS), läuft er stumm weiter.
+  Verweigert er jeden Start, kommt nichts oder will TikTok in der EU Cookies bestätigt haben (⋯ → „Im TikTok-Player
+  bedienen“), bedient man den Player selbst (TikToks Abspiel-Knopf, „Fertig“ führt zurück). Gelöschte/private TikToks zeigen
+  einen Hinweis mit Link.
 - **Für dich:** ungesehene Videos zuerst, darin beliebte und neue vorn (Likes, Kommentare, Alter, gefolgte Personen, etwas
   Zufall). Gesehenes merkt sich das Gerät; der Feed ist nie leer (danach kommen die schon gesehenen).
 - **Folgen:** Plus am Profilbild im Feed, Profil (Tipp auf Name oder Bild) mit Videos, Followern, „Folgt“ und Likes. Bereich

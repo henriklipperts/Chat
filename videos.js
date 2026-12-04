@@ -8,7 +8,7 @@
 // Datenverkehr sparen (Gratis-Plan): Jede Datei wird pro Gerät nur einmal geladen und im Cache API
 // zwischengespeichert (vid-media-v1, vid-poster-v1). Es wird nur das aktuelle und das nächste Video geladen.
 
-import { SOURCES, parseVideoLink, thumbFor, embedUrl, playerMessage, controllable, feedScore, tiktokEvent } from './video-links.js';
+import { SOURCES, parseVideoLink, thumbFor, embedUrl, playerMessage, controllable, feedScore, tiktokEvent, tiktokError } from './video-links.js';
 
 let C = null;      // Kontext aus app.js
 let V = null;      // Zustand des Tabs
@@ -213,6 +213,14 @@ function init(root) {
 const isFeedMode = k => k === 'feed' || k === 'follow';
 // Tippen statt Wischen: kaum bewegt und kurz
 const TAP_MOVE = 10, TAP_MS = 500;
+// TikTok: „play“ wiederholen (ms nach onPlayerReady), aufgeben nach TT_GIVEUP; ohne onPlayerReady nach TT_NOREADY
+const TT_RETRY = [1200, 3500], TT_GIVEUP = 8000, TT_NOREADY = 10000;
+// Einmaliger Hinweis beim ersten TikTok: TikTok fragt in der EU im Player nach Cookies
+function ttTip() {
+  if (lsGet('vid-tt-tip', '') === '1') return;
+  lsSet('vid-tt-tip', '1');
+  setTimeout(() => C.toast('Cookie-Frage von TikTok im Video? ⋯ → Im TikTok-Player bedienen'), 1500);
+}
 const isTap = (d, e) => Math.hypot(e.clientX - d.x, e.clientY - d.y) < TAP_MOVE && Date.now() - d.at < TAP_MS;
 const currentFeed = () => V.player || (isFeedMode(V.mode) ? V.main : null);
 
@@ -484,24 +492,64 @@ function createFeed(host, ids, start, opts) {
     end.append(box); feed.append(end);
   }
 
-  // Nachrichten des TikTok-Players: am Ende selbst von vorn starten und dabei den Player verdecken, damit TikToks
-  // End-Ansicht („More videos on TikTok“, Likes, Kommentare) nie über unseren Knöpfen liegt.
+  // Nachrichten des TikTok-Players (im echten Player geprüft, 2026-12-04):
+  // - autoplay=1 startet nicht von selbst: nach onPlayerReady schickt die App stumm „play“ und wiederholt es, bis er spielt.
+  // - Ton erst, wenn er läuft. Verweigert der Browser den Ton (iOS ohne Berührung im Player), pausiert TikTok: dann stumm weiter.
+  // - Verweigert der Browser jeden Start oder kommt nichts, bedient man den Player selbst (TikToks eigener Abspiel-Knopf).
+  // - Am Ende von vorn starten und dabei den Player verdecken, damit TikToks End-Ansicht nie über unseren Knöpfen liegt.
   function onPlayerMsg(e) {
     if (dead || e.origin !== 'https://www.tiktok.com') return;
     const ev = tiktokEvent(e.data); if (!ev) return;
     const it = items.find(x => x.ifr && x.ifr.contentWindow === e.source); if (!it) return;
-    const i = items.indexOf(it);
-    if (ev.type === 'onPlayerReady') { sendCmd(it, V.muted ? 'mute' : 'unmute'); if (i === active && !paused) sendCmd(it, 'play'); }
-    else if (ev.type === 'onStateChange') {
+    const live = () => it.ifr && items.indexOf(it) === active && !paused;
+    if (ev.type === 'onPlayerReady') {
+      it.tt.ready = true; clearTimeout(it.tt.give);
+      if (it.tt.own) { if (live()) sendCmd(it, 'play'); return; }   // selbst bedient: mit Ton versuchen, sonst tippt man
+      sendCmd(it, 'mute');
+      if (!live()) return;
+      sendCmd(it, 'play');
+      it.tt.tries = TT_RETRY.map(ms => setTimeout(() => { if (live() && !it.tt.playing) sendCmd(it, 'play'); }, ms));
+      it.tt.give = setTimeout(() => { if (live() && !it.tt.playing) ownPlayer(it, true); }, TT_GIVEUP);
+    } else if (ev.type === 'onStateChange') {
       const st = Number(ev.value);
-      if (st === 1) { it.ttEnded = false; clearTimeout(it.ttT); it.el.classList.remove('loading'); it.el.classList.add('playing'); }
-      else if (st === 0 || st === 2) {
-        it.ttEnded = true; it.el.classList.remove('playing');
-        if (i === active && !paused) { sendCmd(it, 'restart'); sendCmd(it, 'play'); }
+      if (st === 1) {
+        it.tt.playing = true; clearTimeout(it.tt.give); clearTimeout(it.tt.pause); (it.tt.tries || []).forEach(clearTimeout);
+        it.el.classList.remove('loading', 'failed'); it.el.classList.add('playing');
+        if (!it.tt.own && !V.muted && !it.tt.soundTried && !it.el.classList.contains('blocked')) { it.tt.soundTried = true; sendCmd(it, 'unmute'); }
+        ttTip();
+      } else if (st === 0) {   // Ende (TikTok meldet davor kurz 2)
+        clearTimeout(it.tt.pause); it.tt.playing = false;
+        if (!it.tt.own) it.el.classList.remove('playing');
+        if (live()) { sendCmd(it, 'restart'); sendCmd(it, 'play'); }
+      } else if (st === 2) {   // Pause: erst kurz warten, ob gleich das Ende folgt
+        clearTimeout(it.tt.pause);
+        it.tt.pause = setTimeout(() => {
+          if (!it.ifr || it.tt.own) return;   // selbst bedient: Pause gehört der Person
+          it.tt.playing = false;
+          if (Date.now() - it.tt.soundAt < 2500) {   // gerade Ton eingeschaltet → Browser hat ihn verweigert: stumm weiter
+            it.el.classList.add('blocked'); paintMute(it); sendCmd(it, 'mute');
+          }
+          if (live()) sendCmd(it, 'play');
+        }, 350);
       }
-    } else if (ev.type === 'onPlayerError' || ev.type === 'onError') {
-      unloadFrame(it); it.el.classList.add('failed');
+    } else if (ev.type === 'onPlayerError') {
+      const kind = tiktokError(ev.value);
+      if (kind === 'gone') { unloadFrame(it); extFail(it, 'Dieses TikTok gibt es nicht mehr oder es ist privat.'); }
+      else if (kind === 'autoplay') {
+        if (Date.now() - it.tt.soundAt < 2500) { it.el.classList.add('blocked'); paintMute(it); sendCmd(it, 'mute'); if (live()) sendCmd(it, 'play'); }
+        else if (!it.tt.own) ownPlayer(it, true);
+      } else if (!it.tt.retried) { const v = V.all.get(it.id), go = live(); unloadFrame(it); if (v && go) { loadFrame(it, v, false, it.tt.own); it.tt.retried = true; } }
+      else if (!it.tt.own) ownPlayer(it, false);
     }
+    // onError (veraltet) kommt zusammen mit onPlayerError und wird nicht extra behandelt
+  }
+  // Ab jetzt den Player selbst bedienen (TikToks Abspiel-Knopf, Ton, Cookie-Hinweis). autoFail: Browser verweigert den
+  // automatischen Start → weitere TikToks in dieser Sitzung gleich so laden (spart das Warten).
+  function ownPlayer(it, autoFail) {
+    const v = V.all.get(it.id); if (!v || dead) return;
+    if (autoFail) V.ttOwn = true;
+    const retried = it.tt.retried;
+    unloadFrame(it); loadFrame(it, v, false, true); it.tt.retried = retried;
   }
   window.addEventListener('message', onPlayerMsg);
 
@@ -595,6 +643,14 @@ function createFeed(host, ids, start, opts) {
     snd.onclick = e => { e.stopPropagation(); soundTap(it); };
     it.snd = snd;
     frame.append(poster, tap, heart, muteInd, snd, rail, meta, prog);
+    if (isLink(v) && v.source === 'tiktok') {
+      // Selbst bedient: kurzer Hinweis und Rückweg zur normalen Steuerung (wischen, Ton per Tippen)
+      const bar = C.mk('div', 'vf-ownbar');
+      bar.append(C.mk('span', null, 'Tippe im Video auf Abspielen'));
+      const done = C.mk('button', 'ghost sm', 'Fertig'); done.type = 'button';
+      done.onclick = e => { e.stopPropagation(); (V.main?.own(id, false) || V.player?.own(id, false)); };
+      bar.append(done); frame.append(bar);
+    }
     if (isLink(v) && !controllable(v.source)) {
       const pl = C.mk('button', 'vf-play'); pl.type = 'button'; pl.append(vico('play'), C.mk('span', null, 'Hier abspielen'));
       pl.onclick = e => { e.stopPropagation(); const i = items.indexOf(it); if (i >= 0) { if (active !== i) activate(i); loadFrame(it, v, true); } };
@@ -629,7 +685,7 @@ function createFeed(host, ids, start, opts) {
     if (isLink(v)) {
       // Link-Video: Player der Plattform nur für das sichtbare Video. Instagram startet man selbst ("Hier abspielen").
       it.seenT = setTimeout(() => { if (!dead && active === i) markSeen(it.id); }, 2500);
-      if (controllable(v.source) && !paused && V.visible && !document.hidden) loadFrame(it, v);
+      if (controllable(v.source) && !paused && V.visible && !document.hidden) loadFrame(it, v, false, v.source === 'tiktok' && V.ttOwn);
       return;
     }
     if (!it.video) {
@@ -674,35 +730,54 @@ function createFeed(host, ids, start, opts) {
     if (it) { clearTimeout(it.seenT); unloadFrame(it); }
     active = -1;
   }
-  function loadFrame(it, v, manual) {
+  // manual: Person hat selbst gestartet (zählt als gesehen). own: Bedienung im Player selbst (TikTok)
+  function loadFrame(it, v, manual, own) {
     if (it.ifr || dead) return;
     const f = document.createElement('iframe');
     f.className = 'vf-embed'; f.title = (SOURCES[v.source]?.name || 'Video') + '-Video';
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.setAttribute('allowfullscreen', '');
     f.referrerPolicy = 'strict-origin-when-cross-origin';
-    f.src = embedUrl(v.source, v.ext_id, location.origin);
+    own = !!own && v.source === 'tiktok';
+    f.src = embedUrl(v.source, v.ext_id, location.origin, own);
+    it.tt = { own, soundAt: 0 };
     f.onload = () => {
       if (it.ifr !== f) return;
       // TikTok: Player erst zeigen, wenn er wirklich spielt (sonst sieht man TikToks eigene Start-/End-Ansicht mit
-      // „More videos“, Zahlen und Knöpfen über unserer Oberfläche). Falls keine Nachricht kommt, nach 6 s trotzdem.
-      if (v.source === 'tiktok') { it.ttT = setTimeout(() => { if (it.ifr === f && !it.ttEnded) { it.el.classList.remove('loading'); it.el.classList.add('playing'); } }, 6000); }
-      else { it.el.classList.remove('loading'); it.el.classList.add('playing'); }
+      // „More videos“, Zahlen und Knöpfen über unserer Oberfläche). Selbst bedient: sofort zeigen.
+      if (v.source === 'tiktok') {
+        if (own) { it.el.classList.remove('loading'); it.el.classList.add('playing'); }
+        else if (!it.tt.ready) it.tt.give = setTimeout(() => { if (it.ifr === f && !it.tt.ready && items.indexOf(it) === active && !paused) ownPlayer(it, false); }, TT_NOREADY);
+        return;
+      }
+      it.el.classList.remove('loading'); it.el.classList.add('playing');
       // Ton wie im übrigen Feed (stumm, bis man tippt); Player brauchen einen Moment
       [300, 1200].forEach(ms => setTimeout(() => { if (it.ifr === f) sendCmd(it, V.muted ? 'mute' : 'unmute'); }, ms));
     };
-    it.el.classList.add('loading');
-    it.el.classList.toggle('free', !controllable(v.source));   // Instagram: Bedienung im Player selbst
+    it.el.classList.add('loading'); it.el.classList.remove('failed');
+    it.el.classList.toggle('free', !controllable(v.source) || own);   // Instagram und selbst bediente TikToks: Bedienung im Player
+    it.el.classList.toggle('own', own);
     it.poster.after(f); it.ifr = f;
     if (manual) markSeen(it.id);
   }
   function unloadFrame(it) {
     if (!it?.ifr) return;
-    clearTimeout(it.ttT); it.ttEnded = false;
+    if (it.tt) { clearTimeout(it.tt.give); clearTimeout(it.tt.pause); (it.tt.tries || []).forEach(clearTimeout); }
     it.ifr.src = 'about:blank'; it.ifr.remove(); it.ifr = null;
-    it.el.classList.remove('playing', 'loading', 'free');
+    it.el.classList.remove('playing', 'loading', 'free', 'own');
+  }
+  // Video lässt sich nicht abspielen: Hinweis mit Link zum Original
+  function extFail(it, text) {
+    it.el.classList.remove('loading', 'playing'); it.el.classList.add('failed');
+    if (!it.retry) {
+      const v = V.all.get(it.id), src = SOURCES[v?.source];
+      it.retry = C.mk('div', 'vf-fail'); it.retry.append(C.mk('span', null, text));
+      if (v?.ext_url) { const a = C.mk('a', 'ghost sm', src?.open || 'Original öffnen'); a.href = v.ext_url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; a.onclick = e => e.stopPropagation(); it.retry.append(a); }
+      it.frame.append(it.retry);
+    }
   }
   function sendCmd(it, cmd) {
     const v = V.all.get(it.id), msg = v && playerMessage(v.source, cmd);
+    if (v?.source === 'tiktok' && it.tt && cmd === 'unmute') it.tt.soundAt = Date.now();
     if (msg && it.ifr?.contentWindow) try { it.ifr.contentWindow.postMessage(msg, '*'); } catch {}
   }
   return {
@@ -714,7 +789,7 @@ function createFeed(host, ids, start, opts) {
     resume() {
       paused = false; const it = items[active], v = it?.video;
       if (v && v.src && V.visible) play(v);
-      else if (it && it.ext && V.visible) { const vv = V.all.get(it.id); if (vv && controllable(vv.source)) loadFrame(it, vv); }
+      else if (it && it.ext && V.visible) { const vv = V.all.get(it.id); if (vv && controllable(vv.source)) loadFrame(it, vv, false, vv.source === 'tiktok' && V.ttOwn); }
       else if (active < 0 && items.length) { const i = Math.round(feed.scrollTop / (feed.clientHeight || 1)); if (items[i]) activate(i); }
     },
     step(d) { const i = Math.max(0, Math.min(items.length - (opts.endCard ? 0 : 1), (active < 0 ? Math.round(feed.scrollTop / (feed.clientHeight || 1)) : active) + d)); const el = items[i]?.el || feed.lastElementChild; feed.scrollTo({ top: el.offsetTop, behavior: 'smooth' }); },
@@ -731,6 +806,13 @@ function createFeed(host, ids, start, opts) {
       items.forEach(paintMute);
     },
     active: () => items[active],
+    // TikTok im Player selbst bedienen (Menü „Im TikTok-Player bedienen“) oder zurück zur App-Steuerung
+    own(id, on) {
+      const it = items[active]; if (!it || it.id !== id) return false;
+      const v = V.all.get(id); if (!v || v.source !== 'tiktok') return false;
+      if (!on) V.ttOwn = false;
+      unloadFrame(it); it.el.classList.remove('failed'); loadFrame(it, v, false, on); return true;
+    },
     destroy() { dead = true; window.removeEventListener('message', onPlayerMsg); io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { recycle(x.video); x.video = null; } unloadFrame(x); }); feed.remove(); },
   };
 }
@@ -772,6 +854,7 @@ function soundTap(it) {
   if (!V.muted && it.el.classList.contains('blocked')) {   // Ton gewünscht, aber noch nicht erlaubt: jetzt (mit Berührung) einschalten
     it.el.classList.remove('blocked');
     if (it.video) { it.video.muted = false; it.video.play().catch(() => { it.el.classList.add('blocked'); repaintAll(it.id); }); }
+    if (it.ifr) { V.main?.syncMute(); V.player?.syncMute(); }   // eingebettet: Ton-Befehl an den Player (TikTok meldet, falls verweigert)
     repaintAll(it.id); flashMute(it.el); return;
   }
   toggleMute();
@@ -877,6 +960,9 @@ function openMore(id) {
     box.append(C.mk('h3', null, 'Video'));
     const list = C.mk('div', 'vf-menu');
     if (isLink(v)) list.append(menuBtn(SOURCES[v.source]?.open || 'Original öffnen', () => { C.closeModal(); window.open(v.ext_url, '_blank', 'noopener'); }));
+    // TikTok selbst bedienen: z. B. TikToks Cookie-Frage beantworten oder wenn der Browser den automatischen Start verweigert
+    if (isLink(v) && v.source === 'tiktok' && [V.main, V.player].some(f => f?.active()?.id === id))
+      list.append(menuBtn('Im TikTok-Player bedienen', () => { C.closeModal(); V.player?.own(id, true) || V.main?.own(id, true); }));
     if (!mine) list.append(menuBtn('Video melden', () => openReport(id, null)));
     if (mine) list.append(menuBtn('Video löschen', () => confirmDelete(id, false), true));
     else if (admin) list.append(menuBtn('Als Admin löschen', () => confirmDelete(id, true), true));

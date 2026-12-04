@@ -189,6 +189,12 @@ button.vf-user{pointer-events:auto;color:inherit;font-weight:700;padding:0;min-h
 .vf-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:flex;align-items:center;gap:8px;min-height:52px;padding:0 22px;border-radius:26px;background:rgba(0,0,0,.6);color:#fff;font-weight:600;font-size:16px}
 .vf-play .ico{width:22px;height:22px}
 .vf-item.free .vf-play,.vf-item.playing .vf-play{display:none}
+/* TikTok selbst bedient (Browser verweigert den Start, oder TikToks Cookie-Frage beantworten): Hinweis und Rückweg */
+.vf-ownbar{display:none}
+.vf-item.own .vf-ownbar{position:absolute;z-index:4;left:calc(10px + var(--safe-l));right:calc(74px + var(--safe-r));bottom:calc(14px + var(--safe-b));display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 6px 6px 14px;border-radius:22px;background:rgba(0,0,0,.6);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;font-size:14px}
+.vf-item.own .vf-ownbar button{flex:none;min-height:36px}
+.vf-item.own .vf-embed{height:calc(100% - 56px - var(--safe-t) - 64px - var(--safe-b))}
+.vf-item.ext .vf-fail a{color:#fff;text-decoration:none}
 .nothumb.src-tiktok,.vf-item.src-tiktok .vf-poster:not([style*=background-image]){background:linear-gradient(135deg,#111,#25F4EE 60%,#FE2C55)}
 .nothumb.src-instagram,.vf-item.src-instagram .vf-poster:not([style*=background-image]){background:linear-gradient(135deg,#FEDA75,#D62976 50%,#4F5BD5)}
 .nothumb.src-vimeo,.vf-item.src-vimeo .vf-poster:not([style*=background-image]){background:linear-gradient(135deg,#0b2733,#1AB7EA)}
