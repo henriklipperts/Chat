@@ -11,8 +11,20 @@ create table auth.users (
   email text,
   raw_user_meta_data jsonb default '{}'::jsonb,
   banned_until timestamptz,
+  encrypted_password text,
+  email_confirmed_at timestamptz,
   created_at timestamptz default now()
 );
+create table auth.identities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete cascade,
+  provider text,
+  provider_id text,
+  identity_data jsonb
+);
+-- pgcrypto liegt bei Supabase im Schema extensions
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
