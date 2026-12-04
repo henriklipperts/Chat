@@ -83,17 +83,22 @@ Deno.serve(async (req) => {
   const m = payload.record;
   if (payload.type !== "INSERT" || !m?.room_id || !m.user_id) return json(200, { skipped: "not a new message" });
 
-  // Alle Mitglieder außer dem Absender
-  const { data: members, error: eM } = await sb
-    .from("room_members").select("user_id").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  // Alle Mitglieder außer dem Absender. Stumm geschaltete Chats (migration-24.sql, room_members.muted) bekommen keinen
+  // Push, außer bei einer @-Erwähnung oder einem Anruf. Ohne migration-24.sql fehlt die Spalte: dann wie früher alle.
+  // (Chat-Anfragen brauchen hier nichts: Wer angefragt wird, ist noch kein Mitglied und bekommt deshalb keinen Push.)
+  type Mem = { user_id: string; muted?: boolean };
+  let memRes: { data: Mem[] | null; error: unknown } = await sb.from("room_members").select("user_id,muted").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  if (memRes.error) memRes = await sb.from("room_members").select("user_id").eq("room_id", m.room_id).neq("user_id", m.user_id);
+  const { data: members, error: eM } = memRes;
   if (eM) { console.error("room_members", eM); return json(500, { error: "db error" }); }
   const userIds = (members ?? []).map((x) => x.user_id as string);
+  const muted = new Set((members ?? []).filter((x) => x.muted === true).map((x) => x.user_id as string));
   if (!userIds.length) return json(200, { sent: 0 });
 
-  const { data: subs, error: eS } = await sb
+  const { data: allSubs, error: eS } = await sb
     .from("push_subscriptions").select("endpoint,p256dh,auth,user_id").in("user_id", userIds);
   if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
-  if (!subs?.length) return json(200, { sent: 0 });
+  if (!allSubs?.length) return json(200, { sent: 0 });
 
   const [{ data: sender }, roomRes] = await Promise.all([
     sb.from("profiles").select("username,avatar_path").eq("id", m.user_id).maybeSingle(),
@@ -119,7 +124,7 @@ Deno.serve(async (req) => {
     const callTitle = room?.kind === "group" ? `📹 ${who} startet einen Videoanruf in ${room.name ?? "der Gruppe"}` : `📹 ${who} ruft dich an`;
     const callMsg = JSON.stringify({ title: callTitle, body: "Videoanruf · Tippe, um die App zu öffnen", tag: `call-${m.call_id}`, url: `#room=${m.room_id}`, icon, call: true });
     let sentC = 0, removedC = 0;
-    await Promise.all(subs.map(async (s) => {
+    await Promise.all(allSubs.map(async (s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, callMsg, { TTL: 60, urgency: "high" });
         sentC++;
@@ -139,6 +144,8 @@ Deno.serve(async (req) => {
     for (const u of names ?? []) if (mentions(m.body ?? "", u.username as string)) mentioned.add(u.id as string);
   }
   const mentionMessage = JSON.stringify({ title: `${who} hat dich in ${room?.name ?? "einer Gruppe"} erwähnt`, body, tag: m.room_id, url: `#room=${m.room_id}`, icon });
+  const subs = allSubs.filter((s) => !muted.has(s.user_id) || mentioned.has(s.user_id));
+  if (!subs.length) return json(200, { sent: 0, muted: muted.size });
 
   let sent = 0, removed = 0, failed = 0;
   await Promise.all(subs.map(async (s) => {
