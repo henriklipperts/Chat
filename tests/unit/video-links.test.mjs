@@ -1,5 +1,5 @@
 // Prüft video-links.js (Erkennen von YouTube-, TikTok-, Instagram- und Vimeo-Links).  Aufruf: node tests/unit/video-links.test.mjs
-import { parseVideoLink, ownVideoId, embedUrl, thumbFor, playerMessage, feedScore } from '../../video-links.js';
+import { parseVideoLink, ownVideoId, embedUrl, thumbFor, playerMessage, feedScore, tiktokEvent } from '../../video-links.js';
 let fails = 0;
 const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) fails++; };
 const p = t => parseVideoLink(t);
@@ -24,6 +24,9 @@ ok(ownVideoId('https://x.github.io/Chat/#video=A1000000-0000-0000-0000-000000000
 ok(ownVideoId('#video=123') === null, 'kaputter eigener Link');
 ok(embedUrl('youtube', 'dQw4w9WgXcQ').startsWith('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&mute=1'), 'YouTube ohne Cookies, stumm');
 ok(embedUrl('tiktok', '7234567890123456789').startsWith('https://www.tiktok.com/player/v1/'), 'TikTok-Player');
+ok(/music_info=0/.test(embedUrl('tiktok', '7234567890123456789')) && /rel=0/.test(embedUrl('tiktok', '7234567890123456789')), 'TikTok ohne Einblendungen');
+ok(playerMessage('tiktok', 'restart').type === 'seekTo' && playerMessage('tiktok', 'restart').value === 0, 'TikTok von vorn');
+ok(tiktokEvent({ type: 'onStateChange', value: 0, 'x-tiktok-player': true }).value === 0 && tiktokEvent('{"type":"onPlayerReady","x-tiktok-player":true}').type === 'onPlayerReady' && tiktokEvent({ type: 'x' }) === null && tiktokEvent('hallo') === null, 'TikTok-Nachrichten lesen');
 ok(thumbFor('youtube', 'dQw4w9WgXcQ') === 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' && thumbFor('tiktok', '1') === null, 'Vorschaubild');
 ok(JSON.parse(playerMessage('youtube', 'pause')).func === 'pauseVideo' && playerMessage('tiktok', 'mute').type === 'mute' && playerMessage('instagram', 'pause') === null, 'Player-Befehle');
 ok(feedScore({ likes: 10, ageH: 5 }) > feedScore({ likes: 0, ageH: 5 }), 'mehr Likes = weiter vorn');

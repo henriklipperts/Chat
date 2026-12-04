@@ -24,7 +24,12 @@ const THUMB = (hue, label) => `<svg xmlns="http://www.w3.org/2000/svg" width="36
 // Player-Attrappe: zeigt ein Bild und meldet empfangene Befehle (postMessage) an die App-Seite zurück
 const PLAYER = (name, hue) => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,hsl(${hue},70%,50%),hsl(${hue + 60},70%,22%));color:#fff;font:700 26px sans-serif">
 <div style="text-align:center">▶<br>${name}-Player<br><small style="font-weight:400;font-size:15px">(Test-Attrappe)</small></div>
-<script>addEventListener('message', e => parent.postMessage({ fakePlayer: ${JSON.stringify(name)}, data: e.data }, '*'));</script></body></html>`;
+<script>addEventListener('message', e => parent.postMessage({ fakePlayer: ${JSON.stringify(name)}, data: e.data }, '*'));
+${name === 'TikTok' ? `// wie der echte TikTok-Player (developers.tiktok.com/docs/en/embed-player): meldet Bereit, Abspielen und Ende
+const tt = (type, value) => parent.postMessage({ type, value, 'x-tiktok-player': true }, '*');
+window.__end = () => tt('onStateChange', 0);
+addEventListener('message', e => { if (e.data && e.data.type === 'play') setTimeout(() => tt('onStateChange', 1), 50); });
+addEventListener('load', () => { tt('onPlayerReady'); setTimeout(() => tt('onStateChange', 1), 100); });` : ''}</script></body></html>`;
 
 function setup(sc) {
   const now = Date.now(), iso = ms => new Date(now - ms).toISOString();
@@ -186,6 +191,26 @@ const E = n => `e${n}000000-0000-0000-0000-00000000000${n}`;
   for (let i = 0; i < 6 && (await activeItem(page)).id !== E(2); i++) await swipe(page, 1);
   a = await activeItem(page);
   ok(a.id === E(2) && a.iframe?.startsWith('https://www.tiktok.com/player/v1/7234567890123456789') && a.frames === 1, 'TikTok im offiziellen Player');
+  ok(/music_info=0/.test(a.iframe) && /description=0/.test(a.iframe) && /rel=0/.test(a.iframe), 'TikTok: ohne Musik-, Beschreibungs- und Vorschlags-Einblendungen');
+  await page.waitForFunction(id => document.querySelector(`.vf-item[data-id="${id}"]`)?.classList.contains('playing'), E(2), { timeout: 4000 });
+  ok(true, 'TikTok: Player erscheint, sobald er spielt');
+  {
+    const tkFrame = page.frames().find(f => f.url().includes('tiktok.com/player'));
+    await page.evaluate(() => { window.__ttCmds = []; window.addEventListener('message', e => { if (e.data?.fakePlayer === 'TikTok') window.__ttCmds.push(e.data.data); }); });
+    // Am Ende zeigt TikTok seine eigene Ansicht („More videos“): die App verdeckt den Player und startet von vorn
+    const hidden = page.waitForFunction(id => !document.querySelector(`.vf-item[data-id="${id}"]`).classList.contains('playing'), E(2), { timeout: 3000, polling: 10 });
+    await tkFrame.evaluate(() => window.__end());
+    await hidden;
+    ok(true, 'TikTok-Ende: Player verdeckt (keine fremde End-Ansicht über unseren Knöpfen)');
+    await page.waitForTimeout(400);
+    const got = await page.evaluate(() => window.__ttCmds);
+    ok(got.some(c => c?.type === 'seekTo' && c.value === 0) && got.some(c => c?.type === 'play'), 'TikTok-Ende: von vorn gestartet');
+    ok(await page.locator(`.vf-item[data-id="${E(2)}"]`).evaluate(e => e.classList.contains('playing')), 'TikTok: läuft wieder und ist sichtbar');
+    // Player liegt unter der Kopfzeile, nicht dahinter
+    const top = await page.evaluate(id => { const f = document.querySelector(`.vf-item[data-id="${id}"] iframe`).getBoundingClientRect(); const h = document.querySelector('#vid .vf-seg').getBoundingClientRect(); return f.top >= h.bottom - 2; }, E(2));
+    ok(top, 'TikTok-Player beginnt unter „Für dich / Folge ich / Ich“');
+    await shot(page, 'tiktok-unter-kopfzeile');
+  }
   // Folgen über das Plus am Profilbild
   const item = page.locator(`.vf-item[data-id="${a.id}"]`);
   const uid = await page.evaluate(id => window.__MOCK.db.videos.find(v => v.id === id).user_id, a.id);

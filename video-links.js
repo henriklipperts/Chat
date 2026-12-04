@@ -56,7 +56,7 @@ export function embedUrl(source, id, origin = '') {
   const e = encodeURIComponent;
   switch (source) {
     case 'youtube': return `https://www.youtube-nocookie.com/embed/${e(id)}?autoplay=1&mute=1&playsinline=1&loop=1&playlist=${e(id)}&controls=0&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1${origin ? '&origin=' + e(origin) : ''}`;
-    case 'tiktok': return `https://www.tiktok.com/player/v1/${e(id)}?autoplay=1&muted=1&loop=1&controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&music_info=1&description=0&rel=0&native_context_menu=0&closed_caption=0`;
+    case 'tiktok': return `https://www.tiktok.com/player/v1/${e(id)}?autoplay=1&muted=1&loop=1&controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`;
     case 'vimeo': return `https://player.vimeo.com/video/${e(id)}?autoplay=1&muted=1&loop=1&playsinline=1&controls=0&dnt=1&title=0&byline=0&portrait=0`;
     case 'instagram': return `https://www.instagram.com/reel/${e(id)}/embed/`;
     default: return null;
@@ -70,6 +70,7 @@ export function playerMessage(source, cmd) {
     return func ? JSON.stringify({ event: 'command', func, args: [] }) : null;
   }
   if (source === 'tiktok') {
+    if (cmd === 'restart') return { type: 'seekTo', value: 0, 'x-tiktok-player': true };
     const type = { play: 'play', pause: 'pause', mute: 'mute', unmute: 'unMute' }[cmd];
     return type ? { type, value: null, 'x-tiktok-player': true } : null;
   }
@@ -78,6 +79,15 @@ export function playerMessage(source, cmd) {
     return m ? JSON.stringify({ method: m[0], value: m[1] }) : null;
   }
   return null;
+}
+
+// Nachricht vom eingebetteten TikTok-Player lesen: { type, value } oder null.
+// onStateChange: -1 Start, 0 Ende, 1 spielt, 2 Pause, 3 lädt (developers.tiktok.com/docs/en/embed-player)
+export function tiktokEvent(data) {
+  let d = data;
+  if (typeof d === 'string') { if (!d.includes('x-tiktok-player')) return null; try { d = JSON.parse(d); } catch { return null; } }
+  if (!d || typeof d !== 'object' || !d['x-tiktok-player'] || typeof d.type !== 'string') return null;
+  return { type: d.type, value: d.value };
 }
 
 // Einfacher Rang für "Für dich": beliebte und neue Videos zuerst. likes, comments: Zahlen; ageH: Alter in Stunden.

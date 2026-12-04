@@ -3,7 +3,7 @@
 // - Fotos aus Chats (signierte Links von Supabase): einmal geladen, kommen sie danach vom Gerät. Der Schlüssel ist der
 //   Dateipfad ohne das wechselnde Token, Fotos ändern sich unter ihrem Pfad nie. Spart Ladezeit und Datenvolumen
 //   (Supabase-Freikontingent). Höchstens 400 Fotos, die ältesten fliegen raus. Abmelden löscht diesen Speicher (app.js).
-const V = 'chat-v35';
+const V = 'chat-v36';
 const IMG = 'img-v1';
 const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './video-links.js', './games.js', './game-rules.js', './chess-ui.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './login.js', './fragen.js', './rank.js', './rank.css', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
 

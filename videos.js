@@ -8,7 +8,7 @@
 // Datenverkehr sparen (Gratis-Plan): Jede Datei wird pro Gerät nur einmal geladen und im Cache API
 // zwischengespeichert (vid-media-v1, vid-poster-v1). Es wird nur das aktuelle und das nächste Video geladen.
 
-import { SOURCES, parseVideoLink, thumbFor, embedUrl, playerMessage, controllable, feedScore } from './video-links.js';
+import { SOURCES, parseVideoLink, thumbFor, embedUrl, playerMessage, controllable, feedScore, tiktokEvent } from './video-links.js';
 
 let C = null;      // Kontext aus app.js
 let V = null;      // Zustand des Tabs
@@ -481,6 +481,27 @@ function createFeed(host, ids, start, opts) {
     end.append(box); feed.append(end);
   }
 
+  // Nachrichten des TikTok-Players: am Ende selbst von vorn starten und dabei den Player verdecken, damit TikToks
+  // End-Ansicht („More videos on TikTok“, Likes, Kommentare) nie über unseren Knöpfen liegt.
+  function onPlayerMsg(e) {
+    if (dead || e.origin !== 'https://www.tiktok.com') return;
+    const ev = tiktokEvent(e.data); if (!ev) return;
+    const it = items.find(x => x.ifr && x.ifr.contentWindow === e.source); if (!it) return;
+    const i = items.indexOf(it);
+    if (ev.type === 'onPlayerReady') { sendCmd(it, V.muted ? 'mute' : 'unmute'); if (i === active && !paused) sendCmd(it, 'play'); }
+    else if (ev.type === 'onStateChange') {
+      const st = Number(ev.value);
+      if (st === 1) { it.ttEnded = false; clearTimeout(it.ttT); it.el.classList.remove('loading'); it.el.classList.add('playing'); }
+      else if (st === 0 || st === 2) {
+        it.ttEnded = true; it.el.classList.remove('playing');
+        if (i === active && !paused) { sendCmd(it, 'restart'); sendCmd(it, 'play'); }
+      }
+    } else if (ev.type === 'onPlayerError' || ev.type === 'onError') {
+      unloadFrame(it); it.el.classList.add('failed');
+    }
+  }
+  window.addEventListener('message', onPlayerMsg);
+
   // Aktives Video = das, das zu mindestens 60 % sichtbar ist
   const io = new IntersectionObserver(es => {
     for (const e of es) if (e.isIntersecting && e.intersectionRatio >= 0.6) {
@@ -642,7 +663,10 @@ function createFeed(host, ids, start, opts) {
     f.src = embedUrl(v.source, v.ext_id, location.origin);
     f.onload = () => {
       if (it.ifr !== f) return;
-      it.el.classList.remove('loading'); it.el.classList.add('playing');
+      // TikTok: Player erst zeigen, wenn er wirklich spielt (sonst sieht man TikToks eigene Start-/End-Ansicht mit
+      // „More videos“, Zahlen und Knöpfen über unserer Oberfläche). Falls keine Nachricht kommt, nach 6 s trotzdem.
+      if (v.source === 'tiktok') { it.ttT = setTimeout(() => { if (it.ifr === f && !it.ttEnded) { it.el.classList.remove('loading'); it.el.classList.add('playing'); } }, 6000); }
+      else { it.el.classList.remove('loading'); it.el.classList.add('playing'); }
       // Ton wie im übrigen Feed (stumm, bis man tippt); Player brauchen einen Moment
       [300, 1200].forEach(ms => setTimeout(() => { if (it.ifr === f) sendCmd(it, V.muted ? 'mute' : 'unmute'); }, ms));
     };
@@ -653,6 +677,7 @@ function createFeed(host, ids, start, opts) {
   }
   function unloadFrame(it) {
     if (!it?.ifr) return;
+    clearTimeout(it.ttT); it.ttEnded = false;
     it.ifr.src = 'about:blank'; it.ifr.remove(); it.ifr = null;
     it.el.classList.remove('playing', 'loading', 'free');
   }
@@ -680,7 +705,7 @@ function createFeed(host, ids, start, opts) {
       if (k === active) { active = -1; setTimeout(() => this.resume(), 50); } else if (k < active) active--;
     },
     syncMute() { const it = items[active], v = it?.video; if (v) { v.muted = V.muted; if (!V.muted && v.paused && !paused) play(v); } if (it?.ifr) sendCmd(it, V.muted ? 'mute' : 'unmute'); items.forEach(paintMute); },
-    destroy() { dead = true; io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } unloadFrame(x); }); feed.remove(); },
+    destroy() { dead = true; window.removeEventListener('message', onPlayerMsg); io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } unloadFrame(x); }); feed.remove(); },
   };
 }
 function paintItem(it) {
