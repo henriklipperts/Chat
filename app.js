@@ -95,6 +95,7 @@ const ICONS = {
   belloff: '<path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="2" y1="2" x2="22" y2="22"/>',
   inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   block: '<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>',
+  trophy: '<path d="M8 21h8"/><line x1="12" y1="17" x2="12" y2="21"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a4 4 0 0 1-3 3.9"/><path d="M7 5H4v2a4 4 0 0 0 3 3.9"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
@@ -798,7 +799,18 @@ const videoCtx = () => ({
   sb: S.sb, me: S.me, mk, toast, openModal, closeModal, avatar, userOf, users: S.users,
   isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned,
 });
+// Rangliste-Tab (rank.js, rank.css): erst beim Öffnen geladen
+let rankP = null;
+function rankModule() {
+  rankP ||= import('./rank.js').catch(e => { rankP = null; throw e; });
+  return rankP;
+}
+const rankCtx = () => ({
+  sb: S.sb, me: S.me, mk, iconBtn, toast, avatar, users: S.users, userOf, lsGet, lsSet,
+  openProfile: id => openProfile(id), allUsers, allIds: () => ALLU.ids,
+});
 const TABS = {
+  rank: () => rankModule().then(m => m.show(rankCtx(), $('#rank'))).catch(e => toast('Rangliste konnte nicht geladen werden: ' + (e.message || e))),
   games: () => gamesModule().then(m => m.show()).catch(e => toast('Spiele konnten nicht geladen werden: ' + (e.message || e))),
   sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
   vid: () => videosModule().then(m => m.show(videoCtx(), $('#vid'))).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e))),

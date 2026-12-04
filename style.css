@@ -601,6 +601,7 @@ body.banned .acts,body.banned #btn-new{display:none!important}
 #tabbar{flex:none;display:flex;justify-content:center;gap:4px;padding:4px calc(8px + var(--safe-r)) calc(4px + var(--safe-b)) calc(8px + var(--safe-l));background:var(--card);background:rgba(var(--card-rgb)/.92);border-top:1px solid var(--line);position:relative;z-index:3}
 #tabbar button{flex:1;max-width:220px;min-height:50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:var(--r-s);color:var(--mut);font-size:11.5px;font-weight:600;letter-spacing:.01em;position:relative;transition:color var(--ease),background var(--ease)}
 #tabbar button .ico{width:24px;height:24px}
+@media (max-width:380px){#tabbar{gap:2px;padding-left:calc(4px + var(--safe-l));padding-right:calc(4px + var(--safe-r))}#tabbar button{font-size:10.5px}}
 #tabbar button:hover{background:var(--card2)}
 #tabbar button.on{color:var(--accent-ink)}
 #tabbar button.on .i-pads,#tabbar button.on .i-chat,#tabbar button.on .i-film{fill:rgba(var(--accent-rgb)/.16)}

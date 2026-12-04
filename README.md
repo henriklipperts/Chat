@@ -604,3 +604,20 @@ stehen als CSS-Variablen ganz oben in `style.css`.
 - Der Speicher im kostenlosen Supabase-Plan ist 1 GB.
 - Reaktionen: Nachricht antippen → ☺ → Schnellleiste oder ＋ für alle Emojis (Suche z. B. „herz“). Wer womit reagiert hat, zeigt langes Drücken auf den Chip (Touch), Rechtsklick oder Klick auf die Zahl (Maus). Die Emoji-Liste steht in `emoji.js`.
 - Einladungslink: Gruppe öffnen → ⓘ → *Link erzeugen und kopieren* (nur für Admins).
+
+## Rangliste
+
+Der Tab **Rangliste** (ganz rechts) zeigt für **Heute**, **Woche** und **Gesamt** (deutsche Zeit, Woche ab Montag 0 Uhr)
+oben die **Sieger** jeder Kategorie, dann **Video des Tages / der Woche / All-Time** (meiste Likes im Zeitraum, Tippen
+öffnet das Video) und je Kategorie die ganze Rangliste mit Medaillen, Gleichstand (gleicher Platz), der eigenen Zeile und
+„Alle Mitglieder anzeigen“ (auch wer noch nichts hat). Kategorien: Nachrichten, Anrufminuten, Likes erhalten, Neue
+Follower (sobald es `public.follows` gibt), Alle Spiele, Tic Tac Toe, Vier gewinnt, Schach (Sieg 3, Remis 1 Punkt) und
+Schach-Elo (Gesamt = Elo-Zahl, Heute/Woche = Elo-Plus/-Minus). Gesperrte Konten erscheinen nicht.
+
+`rank.js`/`rank.css` werden erst beim Öffnen geladen. Alles kommt aus **einer** Abfrage `rank_board()`; der Server rechnet
+höchstens einmal pro Minute (Merker `rank_cache`), die App merkt sich das Ergebnis ebenfalls eine Minute und zeigt beim
+Öffnen sofort den letzten Stand. Anrufminuten kommen aus den Zeiten, die `migration-16.sql` schon speichert.
+
+**Einrichten:** `migration-26.sql` im SQL Editor ausführen (braucht migration-9 und 13–16). **Neue Kategorie:** in
+`rank_compute()` eine Zeile in `meta` und eine Abfrage in `r` ergänzen, die App zeigt sie ohne Änderung an.
+Tests: `tests/sql/58-rank-tests.sql` (in `run.sh`), `node tests/smoke/rank.mjs [--shots ordner]`.

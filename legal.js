@@ -101,6 +101,7 @@ const PAGES = {
     ['h', '4. Wer die Daten bekommt'],
     ['ul', [
       'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
+      'Rangliste: Aus bereits gespeicherten Daten werden Zahlen pro Person berechnet und allen angemeldeten Nutzern gezeigt (heute, diese Woche, gesamt): Anzahl gesendeter Nachrichten, Minuten in Videoanrufen, erhaltene Likes, neue Follower, Spielergebnisse und Schach-Elo sowie die meistgelikten Videos. Inhalte von Nachrichten werden dafür nicht gelesen; gespeichert wird nur das fertige Ergebnis für jeweils eine Minute.',
       'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne Anmeldekennung oder E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet. Antworten auf seine Fragen sieht er mit Namen.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
