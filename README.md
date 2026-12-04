@@ -20,6 +20,7 @@ und Lesebestätigung. Läuft als statische Seite auf GitHub Pages, Daten und Liv
    11. `migration-19.sql` (Leistung: Chatliste in einer Abfrage, Indizes, siehe „Leistung“)
    12. `migration-20.sql` (Online-Status: „zuletzt online“ und Verbergen, siehe „Wer ist online?“)
    13. `migration-21.sql` (Fragen an alle als Pflicht-Popup, siehe „Fragen an alle“)
+   14. `migration-22.sql` (mehr Admin-Rechte über Nutzer und Gruppen, siehe „Admin-Bereich“)
 2. **Authentication → Providers → Email**: *Confirm email* ausschalten.
 3. **Project Settings → API**: URL und publishable/anon Key in `config.js` eintragen
    (der Key ist für den Browser gedacht und darf öffentlich sein).
@@ -155,6 +156,17 @@ insert into public.site_admins (user_id) values ('NUTZER-ID') on conflict do not
 Weitere Admins werden genauso eingetragen, entfernt mit `delete from public.site_admins where user_id = '…';`. Nach dem Eintragen
 einmal die App neu laden. Bilder und Sprachnachrichten in Gruppen lädt der Admin über eine eng begrenzte Speicher-Regel, die nur für
 Ordner von Gruppen gilt (nie für Privatchats).
+
+### Mehr Admin-Rechte (`migration-22.sql`)
+
+Im Nutzer-Detail (Reiter **Nutzer** → Person antippen) kann der Site-Admin zusätzlich:
+Namen ändern (gleiche Regeln wie bei der Registrierung, eindeutig; danach 24 Std. keine eigene Änderung),
+Status ändern oder löschen, Profilbild löschen (auch die Datei im Speicher), die Person in eine Gruppe aufnehmen,
+sie **auf allen Geräten abmelden** (Anmeldungen und Push-Geräte werden gelöscht, offene Apps melden sich sofort ab)
+und **alle ihre Gruppennachrichten löschen** (z. B. Spam; Privatchats bleiben unberührt, Bestätigung durch Eintippen des Namens).
+In der Gruppenansicht: Mitglieder zum Gruppen-Admin machen oder zurückstufen, Gruppenbild entfernen (Stift-Knopf).
+Jede Aktion fragt vorher nach und landet im **Protokoll**. Alles läuft über `admin_*`-Funktionen, die selbst `is_site_admin()` prüfen.
+Test: `node tests/smoke/admin-powers.mjs`, `tests/sql/54-admin-powers-tests.sql`.
 
 ## Fragen an alle
 

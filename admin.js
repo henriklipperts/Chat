@@ -16,6 +16,9 @@ const ACTIONS = {
   unban_user: 'Nutzer entsperrt', delete_sound: 'Sound gelöscht', rename_group: 'Gruppe umbenannt',
   set_call_max: 'Videoanrufe: Höchstzahl geändert', delete_video: 'Video gelöscht', delete_video_comment: 'Video-Kommentar gelöscht', resolve_video_reports: 'Meldungen erledigt', resolve_report: 'Meldung erledigt', delete_reported: 'Gemeldetes gelöscht', delete_group: 'Gruppe gelöscht',
   create_question: 'Frage gestellt', close_question: 'Frage beendet', delete_question: 'Frage gelöscht',
+  rename_user: 'Name geändert', set_status: 'Status geändert', clear_status: 'Status gelöscht', clear_avatar: 'Profilbild gelöscht',
+  clear_group_avatar: 'Gruppenbild entfernt', add_member: 'Zu Gruppe hinzugefügt', make_group_admin: 'Zum Gruppen-Admin gemacht',
+  remove_group_admin: 'Gruppen-Admin entzogen', delete_user_messages: 'Alle Gruppennachrichten gelöscht', sign_out_user: 'Überall abgemeldet',
 };
 
 /* ---------- Hilfen ---------- */
@@ -423,9 +426,69 @@ async function openUser(id) {
       const t = C.mk('div', 'grow'), nm = C.mk('b', null, g.name || 'Gruppe'); if (g.role === 'admin') nm.append(C.mk('span', 'badge-admin', 'Admin'));
       t.append(nm); li.append(t, chev()); li.onclick = () => { C.closeModal(); openGroup(g.id); }; box.append(li);
     });
+    // Profil bearbeiten (migration-22.sql)
+    box.append(C.mk('h4', null, 'Profil bearbeiten'));
+    const pg = C.mk('div', 'sgrp'); box.append(pg);
+    pg.append(actRow('edit', 'Name ändern', u.username, () => confirmSheet({
+      title: 'Name ändern', danger: false, ok: 'Speichern',
+      text: '3 bis 20 Zeichen: Buchstaben, Zahlen, _ . - (keine Leerzeichen oder Umlaute). Der neue Name ist sofort für alle sichtbar. Die Person kann ihn danach 24 Stunden lang nicht selbst ändern.',
+      input: { value: u.username, label: 'Neuer Name', maxLength: 20, placeholder: 'Neuer Name' },
+      onOk: async v => {
+        if (v === u.username) return;
+        const r = await mig22(() => rpc('admin_set_username', { p_user: u.id, p_name: v }));
+        C.toast(`${u.username} heißt jetzt ${r.username}`); reopenUser(u.id);
+      },
+    })));
+    pg.append(actRow('smile', u.status ? 'Status ändern' : 'Status setzen', u.status || 'Kein Status', () => confirmSheet({
+      title: 'Status ändern', danger: false, ok: 'Speichern',
+      text: 'Höchstens 60 Zeichen. Leer lassen, um den Status zu löschen.',
+      input: { value: u.status || '', label: 'Status', maxLength: 60, placeholder: 'Kein Status' },
+      onOk: async v => {
+        await mig22(() => rpc('admin_set_status', { p_user: u.id, p_status: v || null }));
+        C.toast(v ? 'Status geändert' : 'Status gelöscht'); reopenUser(u.id);
+      },
+    })));
+    if (u.status) pg.append(actRow('close', 'Status löschen', `„${u.status}“`, () => confirmSheet({
+      title: 'Status löschen?', ok: 'Löschen', text: `Der Status von ${u.username} wird entfernt.`,
+      onOk: async () => { await mig22(() => rpc('admin_set_status', { p_user: u.id, p_status: null })); C.toast('Status gelöscht'); reopenUser(u.id); },
+    }), true));
+    if (u.avatar_path) pg.append(actRow('image', 'Profilbild löschen', 'Bild wird auch aus dem Speicher entfernt', () => confirmSheet({
+      title: 'Profilbild löschen?', ok: 'Löschen',
+      text: `Das Profilbild von ${u.username} wird für alle entfernt und aus dem Speicher gelöscht. Danach erscheinen wieder die Anfangsbuchstaben.`,
+      onOk: async () => {
+        const r = await mig22(() => rpc('admin_clear_avatar', { p_user: u.id }));
+        const failed = await removeFiles('avatars', r?.paths);
+        C.toast(failed ? 'Profilbild entfernt, die Datei konnte nicht gelöscht werden' : 'Profilbild gelöscht'); reopenUser(u.id);
+      },
+    }), true));
+    pg.append(actRow('plus', 'Zu einer Gruppe hinzufügen', 'Person direkt in eine Gruppe aufnehmen', () => addToGroup(u)));
+
     box.append(C.mk('h4', null, 'Moderation'));
-    if (u.is_site_admin || u.id === C.me.id) {
-      box.append(C.mk('p', null, u.id === C.me.id ? 'Du kannst dich nicht selbst sperren.' : 'Site-Admins können nicht gesperrt werden.'));
+    const mg = C.mk('div', 'sgrp'); box.append(mg);
+    const self = u.id === C.me.id;
+    if (!self) mg.append(actRow('lock', 'Auf allen Geräten abmelden',
+      u.logout_at ? 'Zuletzt abgemeldet ' + fmtDateTime(u.logout_at) : 'Muss sich danach neu anmelden', () => confirmSheet({
+        title: `${u.username} abmelden?`, ok: 'Abmelden',
+        text: `${u.username} wird auf allen Geräten abgemeldet, Push-Benachrichtigungen werden ausgeschaltet und der Online-Status zurückgesetzt. Mit dem Passwort kann sich die Person sofort wieder anmelden (zum dauerhaften Aussperren: Sperren).`,
+        onOk: async () => {
+          const r = await mig22(() => rpc('admin_sign_out_user', { p_user: u.id }));
+          C.toast(r?.sessions_deleted === false ? `${u.username} wird abgemeldet, sobald die App offen ist` : `${u.username} ist abgemeldet`); reopenUser(u.id);
+        },
+      }), true));
+    const gm = u.group_message_count ?? null;
+    if (!self && (gm == null || gm > 0)) mg.append(actRow('trash', 'Alle Gruppennachrichten löschen',
+      (gm == null ? '' : `${num(gm)} Nachrichten in Gruppen. `) + 'Privatchats bleiben unberührt', () => confirmSheet({
+        title: 'Alle Gruppennachrichten löschen?', ok: 'Endgültig löschen', confirmText: u.username,
+        text: `Alle Nachrichten, Bilder und Sprachnachrichten von ${u.username} in allen Gruppen werden gelöscht (z. B. bei Spam). Privatchats bleiben unberührt. Das kann nicht rückgängig gemacht werden. Tippe zur Bestätigung den Namen ein.`,
+        onOk: async () => {
+          const r = await mig22(() => rpc('admin_delete_user_messages', { p_user: u.id }));
+          const failed = await removeFiles('chat-media', r?.media_paths);
+          C.toast(`${num(r?.deleted)} Nachrichten gelöscht` + (failed ? ', einige Dateien konnten nicht entfernt werden' : '')); reopenUser(u.id);
+        },
+      }), true));
+    if (!mg.children.length) mg.remove();
+    if (u.is_site_admin || self) {
+      box.append(C.mk('p', null, self ? 'Du kannst dich nicht selbst sperren.' : 'Site-Admins können nicht gesperrt werden.'));
     } else if (u.banned) {
       box.append(btn('gold', 'Entsperren', () => confirmSheet({
         title: `${u.username} entsperren?`, text: 'Die Person kann danach wieder schreiben, reagieren und sich anmelden.', ok: 'Entsperren', danger: false,
@@ -442,6 +505,50 @@ async function openUser(id) {
   });
 }
 function afterUserChange() { if (A?.tab === 'users' && !A.group) A.lists.users?.reload(); }
+function reopenUser(id) { afterUserChange(); setTimeout(() => { if (A) openUser(id); }, 0); }
+// Eine Zeile in einer Aktionsliste (Sheet)
+function actRow(icon, title, sub, fn, danger) {
+  const r = C.mk('div', 'srow adm-entry adm-act' + (danger ? ' adm-act-danger' : ''));
+  r.tabIndex = 0; r.setAttribute('role', 'button');
+  const t = C.mk('div', 'grow'); t.append(C.mk('b', null, title)); if (sub) t.append(C.mk('small', null, sub));
+  r.append(C.ico(icon), t);
+  r.onclick = fn; r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
+  return r;
+}
+// Dateien über die Storage-API löschen (in Hunderter-Paketen). Rückgabe: Anzahl fehlgeschlagener Pakete
+async function removeFiles(bucket, paths) {
+  let failed = 0; paths = paths || [];
+  for (let i = 0; i < paths.length; i += 100) {
+    const { error } = await C.sb.storage.from(bucket).remove(paths.slice(i, i + 100)); if (error) failed++;
+  }
+  return failed;
+}
+const MIG22 = 'Dafür fehlt noch migration-22.sql in der Datenbank (Supabase → SQL Editor).';
+const noFn = e => /could not find the function|does not exist|schema cache/i.test(errText(e));
+async function mig22(fn) { try { return await fn(); } catch (e) { throw noFn(e) ? new Error(MIG22) : e; } }
+// Person in eine Gruppe aufnehmen: Liste aller Gruppen, in denen sie noch nicht ist
+async function addToGroup(u) {
+  let list;
+  try { list = (await rpc('admin_list_rooms', { p_kind: 'group', p_search: null, p_limit: 200, p_offset: 0, p_sort: 'new' })).items || []; }
+  catch (e) { return C.toast(errText(e)); }
+  const mine = new Set(u.groups.map(g => g.id));
+  const rest = list.filter(g => !mine.has(g.id)).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de'));
+  C.openModal(box => {
+    box.append(C.mk('h3', null, `${u.username} hinzufügen zu …`));
+    if (!rest.length) box.append(C.mk('p', null, `${u.username} ist schon in allen Gruppen.`));
+    rest.forEach(g => {
+      const li = C.mk('div', 'li clk'); li.append(C.groupAvatar(g.name, 'sm', g.avatar_path));
+      const t = C.mk('div', 'grow'); t.append(C.mk('b', null, g.name || 'Gruppe'), C.mk('span', 'stat', `${num(g.member_count)} Mitglieder · ${g.is_public ? 'öffentlich' : 'privat'}`));
+      li.append(t, C.ico('plus'));
+      li.onclick = () => confirmSheet({
+        title: `Zu „${g.name}“ hinzufügen?`, ok: 'Hinzufügen', danger: false,
+        text: `${u.username} wird Mitglied von „${g.name}“ und sieht ab sofort die Nachrichten der Gruppe.`,
+        onOk: async () => { await mig22(() => rpc('admin_add_member', { p_room: g.id, p_user: u.id })); C.toast(`${u.username} ist jetzt in „${g.name}“`); reopenUser(u.id); },
+      });
+      box.append(li);
+    });
+  });
+}
 
 /* ---------- Meldungen (Nachrichten, Sounds, Nutzer, Videos, Kommentare) ---------- */
 const RKIND = { message: 'Nachricht', sound: 'Sound', user: 'Person', video: 'Video', comment: 'Video-Kommentar' };
@@ -518,6 +625,13 @@ function tabLog(wrap) {
       else if (l.action === 'resolve_video_reports') target = `${num(d.reports)} Meldung${Number(d.reports) === 1 ? '' : 'en'} zu einem Video`;
       else if (/_question$/.test(l.action)) target = `„${d.title || '?'}“${d.kind ? ' · ' + (QKINDS[d.kind] || d.kind) : ''}${l.action === 'create_question' ? ' · an ' + (d.audience ? num(d.audience) + ' Personen' : 'alle') : ''}`;
       else if (l.action === 'rename_group') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
+      else if (l.action === 'rename_user') target = `„${d.old_name || ''}“ → „${d.new_name || ''}“`;
+      else if (l.action === 'set_status') target = `${d.username || '?'}: „${d.new_status || ''}“${d.old_status ? ' (vorher „' + d.old_status + '“)' : ''}`;
+      else if (l.action === 'clear_status') target = `${d.username || '?'}${d.old_status ? ': „' + d.old_status + '“' : ''}`;
+      else if (l.action === 'clear_avatar' || l.action === 'sign_out_user') target = d.username || '?';
+      else if (l.action === 'clear_group_avatar') target = `„${d.room_name || '?'}“`;
+      else if (['add_member', 'make_group_admin', 'remove_group_admin'].includes(l.action)) target = `${d.username || '?'} in „${d.room_name || '?'}“`;
+      else if (l.action === 'delete_user_messages') target = `von ${d.username || '?'} · ${num(d.messages)} Nachrichten · ${num(d.files)} Dateien`;
       else if (l.action === 'delete_group') target = `„${d.name || '?'}“ · ${num(d.messages)} Nachrichten · ${num(d.members)} Mitglieder · ${num(d.files)} Dateien`;
       li.append(C.mk('div', 'adm-logt', target), C.mk('span', 'stat', 'durch ' + (l.admin_name || 'gelöschtes Konto')));
       return li;
@@ -865,7 +979,7 @@ async function openGroup(id) {
   G.av = C.mk('div', 'avatar'); G.title = C.mk('div', 'adm-title', 'Lade…'); G.sub = C.mk('div', 'adm-sub', '');
   const tt = C.mk('div', 'grow'); tt.append(G.title, G.sub);
   const mem = C.iconBtn('users', 'Mitglieder', () => openMembers()); mem.classList.add('icon');
-  const ren = C.iconBtn('edit', 'Umbenennen', () => renameGroup()); ren.classList.add('icon');
+  const ren = C.iconBtn('edit', 'Gruppe bearbeiten', () => renameGroup()); ren.classList.add('icon');
   const del = C.iconBtn('trash', 'Gruppe löschen', () => deleteGroup()); del.classList.add('icon', 'adm-danger');
   head.append(back, G.av, tt, mem, ren, del);
   const banner = C.mk('div', 'adm-ro'); banner.append(C.ico('eye'), C.mk('span', null, 'Admin-Ansicht, nur lesen. Mitglieder sehen davon nichts.'));
@@ -1051,6 +1165,18 @@ async function openMembers() {
       g.append(nm, C.mk('span', 'stat', 'Dabei seit ' + fmtDate(p.joined_at)));
       g.classList.add('clk'); g.onclick = () => openUser(p.id);
       li.append(g);
+      const admins = list.filter(x => x.role === 'admin').length;
+      if (p.role === 'admin') {
+        if (admins > 1) li.append(btn('ghost sm', 'Admin entziehen', () => confirmSheet({
+          title: `${p.username} als Gruppen-Admin entfernen?`, ok: 'Entziehen', danger: false,
+          text: `${p.username} bleibt Mitglied von „${G.room?.name || 'Gruppe'}“, kann die Gruppe aber nicht mehr verwalten.`,
+          onOk: async () => { await mig22(() => rpc('admin_set_member_role', { p_room: G.id, p_user: p.id, p_role: 'member' })); C.toast(`${p.username} ist kein Gruppen-Admin mehr`); setTimeout(openMembers, 0); },
+        })));
+      } else li.append(btn('ghost sm', 'Zum Admin', () => confirmSheet({
+        title: `${p.username} zum Gruppen-Admin machen?`, ok: 'Zum Admin machen', danger: false,
+        text: `${p.username} kann danach „${G.room?.name || 'Gruppe'}“ umbenennen, das Bild ändern und Mitglieder verwalten.`,
+        onOk: async () => { await mig22(() => rpc('admin_set_member_role', { p_room: G.id, p_user: p.id, p_role: 'admin' })); C.toast(`${p.username} ist jetzt Gruppen-Admin`); setTimeout(openMembers, 0); },
+      })));
       li.append(btn('ghost sm danger', 'Entfernen', () => confirmSheet({
         title: `${p.username} entfernen?`, text: `${p.username} wird aus „${G.room?.name || 'Gruppe'}“ entfernt. Die Person kann über einen Einladungslink oder (bei öffentlichen Gruppen) selbst wieder beitreten.`, ok: 'Entfernen',
         onOk: async () => { await rpc('admin_remove_member', { p_room: G.id, p_user: p.id }); C.toast(`${p.username} entfernt`); pollGroup(); },
@@ -1061,6 +1187,26 @@ async function openMembers() {
 }
 function renameGroup() {
   const G = A?.group; if (!G?.room) return;
+  if (G.room.avatar_path) {   // mit Gruppenbild: erst wählen, was geändert werden soll
+    return C.openModal(box => {
+      box.append(C.mk('h3', null, 'Gruppe bearbeiten'));
+      const g = C.mk('div', 'sgrp'); box.append(g);
+      g.append(actRow('edit', 'Umbenennen', G.room.name || '', () => renameOnly(G)));
+      g.append(actRow('image', 'Gruppenbild entfernen', 'Bild wird auch aus dem Speicher gelöscht', () => confirmSheet({
+        title: 'Gruppenbild entfernen?', ok: 'Entfernen',
+        text: `Das Bild von „${G.room.name || 'Gruppe'}“ wird für alle Mitglieder entfernt und aus dem Speicher gelöscht.`,
+        onOk: async () => {
+          const r = await mig22(() => rpc('admin_clear_group_avatar', { p_room: G.id }));
+          const failed = await removeFiles('avatars', r?.paths);
+          G.room.avatar_path = null; drawGroup(G, false);
+          C.toast(failed ? 'Gruppenbild entfernt, die Datei konnte nicht gelöscht werden' : 'Gruppenbild entfernt');
+        },
+      }), true));
+    });
+  }
+  renameOnly(G);
+}
+function renameOnly(G) {
   confirmSheet({
     title: 'Gruppe umbenennen', text: 'Der neue Name ist sofort für alle Mitglieder sichtbar.', ok: 'Speichern', danger: false,
     input: { value: G.room.name || '', label: 'Gruppenname', maxLength: 40, placeholder: 'Gruppenname' },

@@ -89,9 +89,9 @@ const svgUrl = p => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http
 export function createClient() {
   return {
     auth: {
-      getSession: async () => ({ data: { session: M().me ? { user: { id: M().me } } : null } }),
+      getSession: async () => ({ data: { session: M().me ? { user: { id: M().me }, access_token: M().accessToken } : null } }),
       onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
-      signOut: async () => ({}),
+      signOut: async o => { log('signOut', o); return {}; },
       signUp: async o => { log('signUp', o); return { data: { session: null, user: null }, error: null }; },
     },
     from: t => new Q(t),

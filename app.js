@@ -553,6 +553,7 @@ async function startApp(user, consent) {
   renderMe();
   checkFragen(true);   // Fragen vom Admin (migration-21.sql): offene sofort als Vollbild
   setBanned(!!p.banned_at);
+  checkForcedLogout(p.logout_at);
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
   await roomsP;
@@ -731,6 +732,22 @@ function setBanned(on) {
   document.body.classList.toggle('banned', S.banned);
   $('#banbar').classList.toggle('hidden', !S.banned);
   inp.disabled = S.banned;
+}
+// Vom Admin auf allen Geräten abgemeldet (migration-22.sql): profiles.logout_at liegt nach der Ausstellung des Zugangs-Tokens.
+// Nach einer neuen Anmeldung ist das Token jünger, dann passiert nichts.
+let _forcedOut = false;
+async function checkForcedLogout(at) {
+  if (!at || _forcedOut) return;
+  try {
+    const { data: { session } } = await S.sb.auth.getSession();
+    const tok = session?.access_token; if (!tok) return;
+    const iat = JSON.parse(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).iat * 1000;
+    if (!iat || iat >= new Date(at).getTime()) return;
+  } catch { return; }
+  _forcedOut = true;
+  toast('Du wurdest vom Admin abgemeldet. Bitte melde dich neu an.');
+  dropListCache();
+  setTimeout(async () => { try { await S.sb.auth.signOut({ scope: 'local' }); } catch {} location.reload(); }, 1500);
 }
 const isBanError = e => /konto ist gesperrt/i.test(String(e?.message || e || ''));
 
@@ -2216,7 +2233,7 @@ function subDb() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, p => {
       const row = p.new; const cur = S.users.get(row.id); if (!cur) return;
       S.users.set(row.id, { ...cur, ...row });
-      if (row.id === S.me.id) { S.profile = S.users.get(row.id); if ('banned_at' in row) setBanned(!!row.banned_at); }
+      if (row.id === S.me.id) { S.profile = S.users.get(row.id); if ('banned_at' in row) setBanned(!!row.banned_at); checkForcedLogout(row.logout_at); }
       refreshUserViews(row.id);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, p => applyRoomRow(p.new))
