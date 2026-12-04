@@ -22,6 +22,7 @@ const S = {
   online: new Set(), seen: new Map(), hideOnline: false, unread: new Map(), preview: new Map(), mentions: new Set(),
   replyTo: null, editing: null, typers: new Map(), filter: '',
   siteAdmin: false, banned: false, tab: 'chats',
+  priv: null,   // migration-24.sql: { policy, blocked: Set, hidden: Set (haben mich blockiert), requests: [] } oder null
   theme: lsGet('theme', 'system'), accent: lsGet('accent', 'violet'), sound: lsGet('sound', '1') === '1', notif: lsGet('notif', '0') === '1', pushOn: false,
 };
 
@@ -90,6 +91,10 @@ const ICONS = {
   flip: '<path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2l.8.8"/><polyline points="15.2 10 15.2 12.4 12.8 12.4"/><path d="M15 14.5a3 3 0 0 1-5.2 2l-.8-.8"/><polyline points="8.8 18 8.8 15.6 11.2 15.6"/>',
   hangup: '<path d="M3.6 14.4c4.6-4.3 12.2-4.3 16.8 0 .6.6.6 1.5 0 2.1l-1.7 1.6c-.5.5-1.3.5-1.9.1l-2-1.4c-.4-.3-.6-.7-.6-1.2v-1.8c-2-.6-4.4-.6-6.4 0v1.8c0 .5-.2.9-.6 1.2l-2 1.4c-.6.4-1.4.4-1.9-.1l-1.7-1.6c-.6-.6-.6-1.5 0-2.1z" fill="currentColor" stroke="none"/>',
   flag: '<path d="M4 22V4"/><path d="M4 4h12l-2 4 2 4H4"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  belloff: '<path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="2" y1="2" x2="22" y2="22"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  block: '<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
@@ -199,7 +204,8 @@ function roomTitle(r) {
 }
 function otherOf(r) { return r.kind === 'dm' ? S.users.get(r.members.find(m => m !== S.me.id)) : null; }
 function updateTitle() {
-  const n = [...S.unread.values()].reduce((a, b) => a + b, 0); document.title = (n ? `(${n}) ` : '') + 'Chat';
+  let n = 0; S.unread.forEach((c, id) => { if (!S.rooms.get(id)?.muted) n += c; });   // stumme Chats zählen nicht mit
+  document.title = (n ? `(${n}) ` : '') + 'Chat';
   const tb = $('#tab-badge'); tb.textContent = n > 99 ? '99+' : String(n); tb.classList.toggle('hidden', !n);
 }
 function previewText(m) {
@@ -624,9 +630,11 @@ async function applyChatList(data, seq) {
   const rooms = new Map(), reads = new Map(), unread = new Map(), ment = new Set();
   data.rooms.forEach(x => {
     const r = x.room; if (!r?.id) return;
-    const room = { ...r, last_read: x.last_read, role: x.role, members: [], roles: new Map(), lastTs: r.created_at };
+    const room = { ...r, last_read: x.last_read, role: x.role, members: [], roles: new Map(), lastTs: r.created_at, muted: !!x.muted, req: x.req || null };
     const rd = new Map();
     (x.members || []).forEach(m => { if (!room.members.includes(m.user_id)) room.members.push(m.user_id); room.roles.set(m.user_id, m.role); rd.set(m.user_id, m.last_read); });
+    // Eigene offene Chat-Anfrage (migration-24.sql): die angefragte Person ist noch kein Mitglied, gehört aber in den Chat
+    if (room.req?.to && !room.members.includes(room.req.to)) room.members.push(room.req.to);
     reads.set(r.id, rd);
     rooms.set(r.id, room);
     unread.set(r.id, Number(x.unread) || 0);
@@ -640,6 +648,7 @@ async function applyChatList(data, seq) {
   S.mentions.clear();
   data.rooms.forEach(x => { if (ment.has(x.room?.id) && x.ment.some(b => mentionsMe(b, S.profile?.username))) S.mentions.add(x.room.id); });
   S.rooms = rooms; S.reads = reads;
+  setPriv(data.privacy);
   RD.forEach((ts, id) => { const r = rooms.get(id); if (r) { r.last_read = ts; if (!reads.has(id)) reads.set(id, new Map()); reads.get(id).set(S.me.id, ts); } });
   S.unread.clear(); unread.forEach((n, id) => S.unread.set(id, n));
   RD.forEach((ts, id) => S.unread.set(id, 0));
@@ -664,6 +673,7 @@ function readListCache(uid) {
       S.unread.set(r.id, r.unread || 0);
     });
     (c.mentions || []).forEach(id => S.mentions.add(id));
+    S.priv = parsePriv(c.priv);
     updateTitle();
     return true;
   } catch { return false; }
@@ -674,6 +684,7 @@ function saveListCache() {
     const ids = new Set([S.me.id]); S.rooms.forEach(r => r.members.forEach(u => ids.add(u)));
     lsSet(LC_KEY, JSON.stringify({
       uid: S.me.id, at: Date.now(), profile: S.profile, mentions: [...S.mentions],
+      priv: S.priv && { policy: S.priv.policy, blocked: [...S.priv.blocked], hidden: [...S.priv.hidden], requests: S.priv.requests },
       users: [...ids].map(id => S.users.get(id)).filter(Boolean),
       rooms: [...S.rooms.values()].map(r => ({ ...r, roles: [...r.roles], reads: [...(S.reads.get(r.id) || [])], pv: S.preview.get(r.id) || null, unread: S.unread.get(r.id) || 0 })),
     }));
@@ -883,7 +894,7 @@ function renderRoomsNow() {
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
     .sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
-  if (!f) onlineStrip(box);
+  if (!f) { reqEntry(box); onlineStrip(box); }
   const add = (title, arr) => { if (!arr.length) return; box.append(mk('div', 'sect', title)); arr.forEach(r => box.append(roomItem(r))); };
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
@@ -900,6 +911,202 @@ function onlineStrip(box) {
     b.append(onlineDot(avatar(u), u.id), mk('span', null, u.username)); b.onclick = () => openProfile(u.id); row.append(b);
   });
   w.append(row); box.append(w);
+}
+/* ---------- Chat-Anfragen, Blockieren, Stummschalten (migration-24.sql) ---------- */
+function parsePriv(p) {
+  if (!p || typeof p !== 'object') return null;
+  return { policy: p.policy || 'all', blocked: new Set(p.blocked || []), hidden: new Set(p.hidden || []), requests: Array.isArray(p.requests) ? p.requests : [] };
+}
+function setPriv(p) {
+  S.priv = parsePriv(p);
+  if (S.priv?.hidden.size) S.online = new Set([...S.online].filter(id => !S.priv.hidden.has(id)));
+  if (REQ.draw && $('#box').contains(REQ.el)) REQ.draw();
+}
+// Eintrag „Chat-Anfragen“ oben in der Chatliste (kein Zähler im Tab, kein Ton, kein Push)
+function reqEntry(box) {
+  const list = S.priv?.requests || []; if (!list.length) return;
+  const it = mk('div', 'ri req-entry'); it.setAttribute('role', 'button'); it.tabIndex = 0;
+  const av = mk('div', 'avatar req-ic'); av.append(ico('inbox'));
+  const names = list.map(q => S.users.get(q.from)?.username || '…');
+  const mid = mk('div', 'grow'), top = mk('div', 'rtop'), bot = mk('div', 'rbot');
+  top.append(mk('div', 't', 'Chat-Anfragen'));
+  bot.append(mk('div', 'p', names.length === 1 ? `${names[0]} möchte dir schreiben` : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` und ${names.length - 2} weitere` : ''} möchten dir schreiben`),
+    mk('div', 'badge muted', list.length > 99 ? '99+' : list.length));
+  mid.append(top, bot); it.append(av, mid);
+  it.onclick = openRequests; it.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openRequests(); } };
+  box.append(it);
+}
+const REQ = { draw: null, el: null, t: 0 };
+function openRequests() {
+  closePops();
+  openModal(box => {
+    const wrap = mk('div', 'rqs'); box.append(wrap);
+    const draw = () => {
+      wrap.replaceChildren();
+      wrap.append(mk('h3', null, 'Chat-Anfragen'));
+      wrap.append(mk('p', 'hint', 'Personen, mit denen du noch keinen Chat hast. Erst wenn du annimmst, erscheint der Chat in deiner Liste und sie sehen, dass du ihre Nachrichten gelesen hast.'));
+      const list = S.priv?.requests || [];
+      if (!list.length) wrap.append(mk('p', 'rq-none', 'Keine offenen Anfragen.'));
+      list.forEach(q => wrap.append(reqCard(q)));
+    };
+    REQ.el = wrap; REQ.draw = draw; draw();
+  });
+}
+function reqCard(q) {
+  const u = S.users.get(q.from), name = u?.username || '…';
+  const c = mk('div', 'rq'), head = mk('div', 'rq-head'), av = avatar(u, 'sm');
+  if (u) makeClk(av, () => openProfile(u.id));
+  const g = mk('div', 'grow'); g.append(mk('b', null, name), mk('small', null, 'möchte dir schreiben · ' + fmtList(q.updated_at || q.created_at)));
+  head.append(av, g); c.append(head);
+  const ms = mk('div', 'rq-msgs');
+  (q.messages || []).forEach(m => ms.append(mk('div', 'rq-b', m.body)));
+  if (!(q.messages || []).length) ms.append(mk('div', 'rq-empty', 'Noch keine Nachricht'));
+  c.append(ms);
+  const row = mk('div', 'rq-btns');
+  const ok = mk('button', 'gold', 'Annehmen'), no = mk('button', 'ghost', 'Ablehnen'), bl = mk('button', 'ghost danger', 'Blockieren');
+  [ok, no, bl].forEach(b => { b.type = 'button'; });
+  const busy = on => [ok, no, bl].forEach(b => { b.disabled = on; });
+  const drop = () => { S.priv.requests = S.priv.requests.filter(x => x.id !== q.id); renderRooms(); if (REQ.draw) REQ.draw(); };
+  ok.onclick = async () => {
+    busy(true);
+    const { data, error } = await S.sb.rpc('accept_chat_request', { p_id: q.id });
+    if (error) { busy(false); return toast(error.message); }
+    drop(); closeModal(); await loadRooms(); renderRooms(); openRoom(data); toast(`Du und ${name} könnt jetzt chatten`);
+  };
+  no.onclick = () => confirmSheet(`Anfrage von ${name} ablehnen?`, `Der Chat und die Nachrichten werden gelöscht. ${name} kann dir 30 Tage lang keine neue Anfrage schicken.`, 'Ablehnen', async () => {
+    const { error } = await S.sb.rpc('decline_chat_request', { p_id: q.id, p_block: false });
+    if (error) return toast(error.message);
+    drop(); toast('Anfrage abgelehnt'); openRequests();
+  }, openRequests);
+  bl.onclick = () => confirmBlock(u || { id: q.from, username: name }, openRequests, async () => {
+    const { error } = await S.sb.rpc('decline_chat_request', { p_id: q.id, p_block: true });
+    if (error) return error.message;
+    S.priv.blocked.add(q.from); drop(); return null;
+  });
+  row.append(ok, no, bl); c.append(row);
+  return c;
+}
+// Kleine Rückfrage als Sheet (statt confirm(), das in der Home-Bildschirm-App blockieren kann)
+function confirmSheet(title, text, label, fn, back) {
+  openModal(box => {
+    box.append(mk('h3', null, title), mk('p', null, text));
+    const row = mk('div', 'row cf-btns'), yes = mk('button', 'gold danger-fill', label), no = mk('button', 'ghost', 'Abbrechen');
+    yes.type = 'button'; no.type = 'button';
+    yes.onclick = async () => { yes.disabled = true; await fn(); yes.disabled = false; };
+    no.onclick = () => (back ? back() : closeModal());
+    row.append(yes, no); box.append(row);
+  });
+}
+function confirmBlock(u, back, run) {
+  confirmSheet(`${u.username} blockieren?`,
+    `${u.username} kann dir dann keine Nachrichten und keine Anfragen mehr schicken, dich nicht zu Gruppen hinzufügen und sieht nicht, wann du online bist. In gemeinsamen Gruppen bleibt alles wie bisher. Du kannst das jederzeit in den Einstellungen aufheben.`,
+    'Blockieren', async () => {
+      const err = run ? await run() : await blockUser(u.id);
+      if (err) return toast(err);
+      toast(`${u.username} ist blockiert`);
+      await loadRooms(); renderRooms(); if (S.active) { renderHeader(); updateSub(); }
+      back ? back() : closeModal();
+    }, back);
+}
+async function blockUser(id) {
+  const { error } = await S.sb.rpc('block_user', { p_user: id });
+  if (error) return error.message;
+  S.priv?.blocked.add(id); if (S.priv) S.priv.requests = S.priv.requests.filter(q => q.from !== id);
+  return null;
+}
+async function unblockUser(id) {
+  const { error } = await S.sb.rpc('unblock_user', { p_user: id });
+  if (error) { toast(error.message); return false; }
+  S.priv?.blocked.delete(id); toast(`${S.users.get(id)?.username || 'Person'} ist nicht mehr blockiert`);
+  if (S.active) { renderHeader(); updateSub(); }
+  return true;
+}
+async function setMuted(r, on) {
+  const { error } = await S.sb.rpc('set_room_muted', { p_room: r.id, p_muted: on });
+  if (error) { toast(error.message); return false; }
+  r.muted = on; updateTitle(); renderRooms(); if (S.active === r.id) renderHeader();
+  toast(on ? 'Stumm geschaltet: kein Ton und keine Mitteilungen' + (r.kind === 'group' ? ' (außer @-Erwähnungen)' : '') : 'Mitteilungen wieder an');
+  return true;
+}
+// Zeile „Stumm schalten“ für die Chat-Info
+function muteRow(r, again) {
+  const li = mk('div', 'li mg-entry'); li.setAttribute('role', 'button'); li.tabIndex = 0;
+  const g = mk('div', 'grow'); g.append(mk('b', null, r.muted ? 'Stummschaltung aufheben' : 'Stumm schalten'), mk('span', 'stat', r.muted ? 'Kein Ton und keine Mitteilungen für diesen Chat' : 'Keine Mitteilungen und kein Ton, der Chat bleibt in der Liste'));
+  li.append(ico(r.muted ? 'bell' : 'belloff'), g);
+  const go = async () => { if (await setMuted(r, !r.muted)) again(); };
+  li.onclick = go; li.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } };
+  return li;
+}
+// Hinweis über dem Eingabefeld: eigene offene Anfrage, blockiert, oder wurde blockiert
+function updateReqBar() {
+  const r = S.rooms.get(S.active), bar = $('#reqbar'), o = r && otherOf(r);
+  let mode = '';
+  if (r?.kind === 'dm' && o && S.priv) mode = S.priv.blocked.has(o.id) ? 'blocked' : S.priv.hidden.has(o.id) ? 'blockedme' : r.req ? 'pending' : '';
+  document.body.classList.toggle('dm-locked', mode === 'blocked' || mode === 'blockedme');
+  document.body.classList.toggle('dm-pending', mode === 'pending');
+  bar.replaceChildren(); bar.classList.toggle('hidden', !mode); bar.dataset.mode = mode;
+  if (!mode) return;
+  const txt = mk('span', 'grow');
+  if (mode === 'pending') {
+    txt.append(mk('b', null, 'Anfrage gesendet. '), document.createTextNode(`${o.username} sieht deine Nachrichten erst, wenn die Anfrage angenommen wird. Bis dahin gehen nur Textnachrichten, höchstens 5.`));
+    const b = mk('button', 'ghost sm', 'Zurückziehen'); b.type = 'button';
+    b.onclick = () => confirmSheet('Anfrage zurückziehen?', `Der Chat mit ${o.username} und deine Nachrichten darin werden gelöscht.`, 'Zurückziehen', async () => {
+      const { error } = await S.sb.rpc('withdraw_chat_request', { p_room: r.id });
+      if (error) return toast(error.message);
+      S.rooms.delete(r.id); closeChatView(); closeModal(); renderRooms(); toast('Anfrage zurückgezogen');
+    });
+    bar.append(txt, b);
+  } else if (mode === 'blocked') {
+    txt.append(document.createTextNode(`Du hast ${o.username} blockiert. Ihr könnt euch hier nicht schreiben.`));
+    const b = mk('button', 'ghost sm', 'Entsperren'); b.type = 'button';
+    b.onclick = async () => { b.disabled = true; await unblockUser(o.id); b.disabled = false; };
+    bar.append(txt, b);
+  } else {
+    txt.append(document.createTextNode('Du kannst in diesem Chat keine Nachrichten mehr senden.'));
+    bar.append(txt);
+  }
+}
+function closeChatView() {
+  S.active = null; $('#chat').classList.add('hidden'); $('#empty').classList.remove('hidden'); document.body.classList.remove('in-chat');
+  updateReqBar();
+}
+// Live: neue Anfrage, neue Nachricht in einer Anfrage, angenommen oder abgelehnt → Liste neu laden (gebündelt)
+function onReqChange(p) {
+  if (!S.priv || !S.me) return;
+  const row = p.new?.id ? p.new : p.old || {};
+  const mineOut = [...S.rooms.values()].find(r => r.req?.id === row.id);
+  const relevant = row.to_user === S.me.id || row.from_user === S.me.id || mineOut || S.priv.requests.some(q => q.id === row.id);
+  if (!relevant) return;   // Löschungen kommen ohne Zugriffsprüfung bei allen an (nur mit id)
+  const declined = mineOut && p.eventType === 'UPDATE' && row.status === 'declined';
+  clearTimeout(REQ.t);
+  REQ.t = setTimeout(async () => {
+    const had = S.active;
+    await loadRooms(); renderRooms();
+    if (had && !S.rooms.has(had)) closeChatView();
+    else if (S.active) { renderHeader(); updateSub(); }
+    if (declined) toast(`${S.users.get(mineOut.req.to)?.username || 'Die Person'} hat deine Anfrage nicht angenommen`);
+  }, 250);
+}
+const POLICY_TEXT = {
+  all: 'Alle können dir schreiben. Wer noch kein Kontakt ist, schickt zuerst eine Anfrage, die du annimmst oder ablehnst.',
+  contacts: 'Nur Personen, mit denen du schon einen Chat hast oder in einer privaten Gruppe bist. Andere können dich nicht anschreiben.',
+  none: 'Niemand kann einen neuen Chat mit dir beginnen. Bestehende Chats und Gruppen bleiben, wie sie sind.',
+};
+function openBlockedList() {
+  openModal(box => {
+    box.append(mk('h3', null, 'Blockierte Personen'));
+    const ids = [...(S.priv?.blocked || [])];
+    if (!ids.length) box.append(mk('p', null, 'Du hast niemanden blockiert. Blockieren kannst du im Profil einer Person oder in der Info eines Privatchats.'));
+    ids.forEach(id => {
+      const u = S.users.get(id), li = mk('div', 'li'); li.style.cursor = 'default';
+      li.append(avatar(u, 'sm')); const g = mk('div', 'grow'); g.append(mk('b', null, u?.username || '…')); li.append(g);
+      const b = mk('button', 'ghost sm', 'Entsperren'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; if (await unblockUser(id)) li.remove(); else b.disabled = false; };
+      li.append(b); box.append(li);
+    });
+    const back = mk('button', 'ghost', 'Zurück zu den Einstellungen'); back.type = 'button'; back.style.marginTop = '14px';
+    back.onclick = () => $('#btn-set').click(); box.append(back);
+  });
 }
 // Zeit in der Chatliste: heute = Uhrzeit, gestern, diese Woche = Wochentag, sonst Datum
 function fmtList(t) {
@@ -919,12 +1126,14 @@ function roomItem(r) {
   const mid = mk('div', 'grow');
   const pv = S.preview.get(r.id);
   const top = mk('div', 'rtop'); top.append(mk('div', 't', roomTitle(r)));
+  if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff r-mute'); top.append(mi); }
   if (pv) top.append(mk('span', 'rtime', fmtList(pv.created_at)));
   let ptxt = r.kind === 'group' ? (r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe') : (o?.status || 'Direktnachricht');
   if (pv) ptxt = (pv.user_id === S.me.id ? 'Du: ' : '') + previewText(pv);
+  if (r.req) ptxt = 'Anfrage gesendet' + (pv ? ' · ' + ptxt : '');
   const bot = mk('div', 'rbot'); bot.append(mk('div', 'p', ptxt));
   if (unread && S.mentions.has(r.id)) bot.append(mk('div', 'badge at', '@'));   // du wurdest erwähnt
-  if (unread) bot.append(mk('div', 'badge', unread > 99 ? '99+' : unread));
+  if (unread) bot.append(mk('div', 'badge' + (r.muted ? ' muted' : ''), unread > 99 ? '99+' : unread));
   mid.append(top, bot);
   it.append(av, mid);
   it.onclick = () => openRoom(r.id);
@@ -973,6 +1182,8 @@ function renderHeader() {
   const av = roomAvatar(r); av.id = 'ch-av'; makeClk(av, open);
   $('#ch-av').replaceWith(av);
   const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
+  if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff t-mute'); mi.setAttribute('aria-label', 'stumm'); t.append(mi); }
+  updateReqBar();
   const at = r.kind === 'group' ? 'Fotos, Umfrage oder Spiel' : 'Fotos oder Spiel'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
   updateSub();
 }
@@ -2066,7 +2277,11 @@ async function ingest(m, live) {
   if (m.sound_id) await loadSoundInfos([m.sound_id]).catch(() => {});
   addIncoming(m, false);
   if (reading(m.room_id)) markRead(m.room_id);
-  else if (live) { S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); if (S.rooms.get(m.room_id)?.kind === 'group' && mentionsMe(m.body, S.profile?.username)) S.mentions.add(m.room_id); updateTitle(); renderRooms(); beep(); notify(m); }
+  else if (live) {
+    const r = S.rooms.get(m.room_id), at = r?.kind === 'group' && mentionsMe(m.body, S.profile?.username);
+    S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); if (at) S.mentions.add(m.room_id); updateTitle(); renderRooms();
+    if (!r?.muted || at) { beep(); notify(m); }   // stumm geschaltet: kein Ton, kein Hinweis (außer @-Erwähnung)
+  }
 }
 const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
 
@@ -2106,14 +2321,14 @@ async function subPr() {
 }
 const showOnline = () => !S.hideOnline && !S.banned;
 function setOnline(ids) {
-  const now = new Date().toISOString(), next = new Set(ids);
+  const now = new Date().toISOString(), next = new Set(ids.filter(id => !S.priv?.hidden.has(id)));   // wer mich blockiert hat: kein Online-Status
   S.online.forEach(id => { if (!next.has(id)) S.seen.set(id, now); });   // gerade gegangen: „zuletzt online“ = jetzt
   const same = next.size === S.online.size && [...next].every(id => S.online.has(id));
   S.online = next;
   if (same) return;
   usersOf([...next]).then(() => { renderRooms(); updateSub(); });
 }
-const isOnline = id => !!id && id !== S.me?.id && S.online.has(id);
+const isOnline = id => !!id && id !== S.me?.id && S.online.has(id) && !S.priv?.hidden.has(id);
 const SEEN = { ok: true, at: 0, t: 0 };
 async function loadSeen() {
   if (!SEEN.ok || !S.me) return;
@@ -2149,6 +2364,7 @@ async function setHideOnline(on) {
 // short: kürzer für die Kopfzeile auf dem Handy („zuletzt heute 14:32“)
 function seenText(id, short) {
   if (isOnline(id)) return 'online';
+  if (S.priv?.hidden.has(id)) return '';
   const t = S.seen.get(id); if (!t) return '';
   const d = new Date(t), mins = (Date.now() - d) / 60000, pre = short ? 'zuletzt ' : 'zuletzt online ', um = short ? ' ' : ' um ';
   if (mins < 1) return pre + 'gerade eben';
@@ -2164,8 +2380,10 @@ function subDb() {
   clearTimeout(RT.timer);
   const old = RT.db; RT.db = null;
   if (old) try { S.sb.removeChannel(old); } catch {}
-  const ch = RT.db = S.sb.channel('db-' + (++RT.n))
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => ingest(p.new, true))
+  const ch = RT.db = S.sb.channel('db-' + (++RT.n));
+  // Chat-Anfragen (migration-24.sql) nur, wenn es die Tabelle gibt: ein Abo auf eine fehlende Tabelle stört den ganzen Kanal
+  if (S.priv) ch.on('postgres_changes', { event: '*', schema: 'public', table: 'chat_requests' }, p => onReqChange(p));
+  ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => ingest(p.new, true))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, p => {
       const n = p.new; const m = findMsg(n.id); if (!m) return;
       m.body = n.body; m.edited_at = n.edited_at;
@@ -2349,7 +2567,7 @@ async function catchUpRoom(rid) {
 const INFO = { room: null, draw: null };   // offenes Gruppen-Info (für Live-Updates von Name und Bild)
 const PF = { id: null };   // Person, deren Profil gerade offen ist (für Live-Updates des Namens)
 function openModal(build) {
-  INFO.room = null; INFO.draw = null; PF.id = null;
+  INFO.room = null; INFO.draw = null; PF.id = null; REQ.draw = null;
   const box = $('#box'); box.replaceChildren(); box.className = 'box'; box.scrollTop = 0;
   // Schließen-Knopf, der beim Scrollen oben stehen bleibt (bei hohen Sheets bleibt sonst kein abgedunkelter Rand zum Antippen)
   const bar = mk('div', 'mbar'), x = mk('button', 'icon pfx'); x.type = 'button'; x.title = 'Schließen'; x.setAttribute('aria-label', 'Schließen'); x.append(ico('close')); x.onclick = closeModal;
@@ -2357,7 +2575,7 @@ function openModal(build) {
   build(box);
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { INFO.room = null; INFO.draw = null; PF.id = null; $('#modal').classList.add('hidden'); }
+function closeModal() { INFO.room = null; INFO.draw = null; PF.id = null; REQ.draw = null; $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePops(); document.querySelector('.lightbox')?.remove(); } });
 
@@ -2591,6 +2809,12 @@ async function openProfile(id) {
       };
       const rp = mk('button', 'ghost danger lg-rep', 'Person melden'); rp.type = 'button'; rp.onclick = () => openReport('user', id, u.username);
       w.append(b, rp);
+      if (S.priv) {
+        const bl = S.priv.blocked.has(id), bb = mk('button', 'ghost danger lg-rep', bl ? 'Blockierung aufheben' : 'Blockieren'); bb.type = 'button';
+        bb.onclick = async () => { if (bl) { if (await unblockUser(id)) openProfile(id); } else confirmBlock(u, () => openProfile(id)); };
+        w.append(bb);
+        if (bl) w.insertBefore(mk('p', 'pf-meta', 'Du hast diese Person blockiert.'), b);
+      }
     }
   });
 }
@@ -2670,12 +2894,18 @@ function openInfo() {
     md.append(ico('image'), mt, ico('chev')); md.onclick = () => openMediaView('photos');
     md.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openMediaView('photos'); } };
     box.append(md);
+    if (S.priv && !r.req) box.append(muteRow(r, openInfo));
     if (r.kind === 'dm') {
       const o = otherOf(r); const li = mk('div', 'li'); li.append(avatar(o, 'sm'));
       const g = mk('div', 'grow'); g.append(mk('b', null, o?.username || '?')); if (o?.status) g.append(mk('span', 'stat', o.status));
       const st = seenText(o?.id); onlineDot(li.firstChild, o?.id);
       li.append(g, mk('span', st === 'online' ? 'online' : 'seen', st === 'online' ? '● online' : st || 'offline')); box.append(li);
       if (o) li.onclick = () => openProfile(o.id);
+      if (o && S.priv) {
+        const bl = S.priv.blocked.has(o.id), b = mk('button', 'ghost danger leave', bl ? `${o.username} entsperren` : `${o.username} blockieren`); b.type = 'button';
+        b.onclick = async () => { if (bl) { if (await unblockUser(o.id)) openInfo(); } else confirmBlock(o, openInfo); };
+        box.append(b);
+      }
       return;
     }
     box.append(mk('p', null, r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe'));
@@ -2789,6 +3019,18 @@ $('#btn-set').onclick = () => openModal(box => {
     const err = await setHideOnline(hide);
     if (err) toast(err); else toast(hide ? 'Andere sehen nicht mehr, wann du online bist' : 'Andere sehen wieder, wann du online bist');
   }), 'Andere sehen, ob du gerade online bist und wann zuletzt. Ausgeschaltet wird beides nicht gezeigt und nichts gespeichert.');
+  if (S.priv) {
+    const rp = row(gp, 'Wer darf mich anschreiben?', null, POLICY_TEXT[S.priv.policy], 'stack pol-row');
+    rp.append(seg([['all', 'Alle'], ['contacts', 'Kontakte'], ['none', 'Niemand']], S.priv.policy, async k => {
+      const before = S.priv.policy; S.priv.policy = k; rp.querySelector('small').textContent = POLICY_TEXT[k];
+      const { error } = await S.sb.rpc('set_dm_policy', { p_policy: k });
+      if (error) { S.priv.policy = before; toast('Speichern fehlgeschlagen: ' + error.message); $('#btn-set').click(); }
+    }));
+    const n = S.priv.blocked.size;
+    const br = row(gp, 'Blockierte Personen', ico('chev'), n ? `${n} ${n === 1 ? 'Person' : 'Personen'}` : 'Niemand', 'clk');
+    br.setAttribute('role', 'button'); br.tabIndex = 0;
+    br.onclick = openBlockedList; br.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openBlockedList(); } };
+  } else if (S.siteAdmin) row(gp, 'Chat-Anfragen und Blockieren', null, 'Noch nicht eingerichtet: migration-24.sql im Supabase SQL Editor ausführen.');
 
   const g2 = group('Aussehen');
   const r1 = row(g2, 'Design', null, null, 'stack');

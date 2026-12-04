@@ -525,6 +525,29 @@ Tests: `tests/sql/run.sh` (enthält `tests/sql/50-umfragen-tests.sql`) und `node
 vibriert im Browser nicht, Android schon), Aufnahme mit dem echten Mikrofon auf iPhone/iPad (Pegel und Wellenform), Abspieltempo und
 Sperrbildschirm-Steuerung in Safari, die Tastatur zusammen mit der @-Vorschlagsliste, Push-Nachricht bei Erwähnung.
 
+## Chat-Anfragen, Blockieren, Stummschalten (`migration-24.sql`)
+
+Bei vielen Nutzern kann nicht mehr jede Person jede andere einfach anschreiben:
+
+- **Chat-Anfragen:** Wer jemandem zum ersten Mal privat schreibt und kein Kontakt ist, schickt eine Anfrage. Kontakt heißt:
+  schon ein Privatchat oder eine gemeinsame **private** Gruppe (öffentliche Gruppen wie „Allgemein“ zählen nicht).
+  Bis zum Annehmen gehen höchstens 5 Textnachrichten (keine Fotos, Sprachnachrichten, Spiele, Anrufe). Die angefragte
+  Person ist noch kein Mitglied: kein Push, kein Ton, kein Zähler im Tab, nur der Eintrag „Chat-Anfragen“ oben in der
+  Chatliste. Annehmen macht einen normalen Chat daraus. Ablehnen löscht den Chat; 30 Tage keine neue Anfrage derselben
+  Person. Höchstens 10 neue Anfragen pro Person und Tag. Wer selbst anfragt, kann die Anfrage zurückziehen.
+  Schreibt die angefragte Person zurück (Profil → Nachricht schreiben), gilt die Anfrage als angenommen.
+  Bestehende Privatchats bleiben unverändert.
+- **Wer darf mich anschreiben?** (Einstellungen → Privatsphäre): Alle (über Anfrage), Kontakte, Niemand. Bestehende Chats bleiben.
+- **Blockieren** (Profil, Info eines Privatchats, oder direkt bei einer Anfrage): keine Nachrichten (auch nicht im alten
+  Privatchat), keine Anfragen, nicht zu Gruppen hinzufügen, kein Online-Status. Liste mit Entsperren unter
+  Einstellungen → Privatsphäre → Blockierte Personen.
+- **Stumm schalten** (Info eines Chats): kein Push, kein Ton, grauer Zähler, zählt nicht im Tab mit. @-Erwähnungen und Anrufe kommen trotzdem.
+- Site-Admins dürfen immer direkt schreiben und können nicht blockiert werden. Alles wird in der Datenbank erzwungen.
+
+Einrichten: `migration-24.sql` im SQL Editor ausführen. Damit stumme Chats keinen Push mehr bekommen, zusätzlich
+`supabase functions deploy send-push --no-verify-jwt` (ohne das kommt der Push in stummen Chats weiter, alles andere geht).
+Test: `node tests/smoke/privacy.mjs`, `tests/sql/56-privacy-tests.sql`.
+
 ## Aussehen
 
 Modernes, helles Design (System-Schrift, keine externen Schriften). Unter *Einstellungen → Aussehen* gibt es:
