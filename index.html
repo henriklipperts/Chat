@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- Sicherheit: Content-Security-Policy. Erlaubt nur eigene Skripte (supabase-js liegt in vendor/) und Verbindungen zu Supabase.
      Bilder dürfen von https-Seiten kommen (Link-Vorschau). frame-ancestors/HSTS gehen per Meta-Tag nicht (GitHub Pages setzt keine eigenen Header). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.supabase.co; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.supabase.co; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://www.tiktok.com https://www.instagram.com https://player.vimeo.com; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Chat</title>
@@ -141,7 +141,7 @@
   <nav id="tabbar" role="tablist" aria-label="Bereiche">
     <button type="button" role="tab" id="tab-chats" data-tab="chats" data-tico="chat" aria-selected="true"><span>Chats</span><b id="tab-badge" class="hidden"></b></button>
     <button type="button" role="tab" id="tab-sb" data-tab="sb" data-tico="pads" aria-selected="false"><span>Soundboard</span></button>
-    <button type="button" role="tab" id="tab-vid" data-tab="vid" data-tico="film" aria-selected="false"><span>Videos</span></button>
+    <button type="button" role="tab" id="tab-vid" data-tab="vid" data-tico="film" aria-selected="false"><span>Videos</span><b id="tab-vid-badge" class="hidden"></b></button>
     <button type="button" role="tab" id="tab-games" data-tab="games" data-tico="game" aria-selected="false"><span>Spiele</span></button>
   </nav>
 </div>

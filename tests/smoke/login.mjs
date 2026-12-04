@@ -47,7 +47,7 @@ function setup(sc) {
     rpc: {
       is_site_admin: () => window.__MOCK.me === ADMIN,
       username_free: a => !profiles.some(p => p.username.toLowerCase() === a.p.toLowerCase()),
-      legal_status: () => ({ version: '2026-12-04', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) }),
+      legal_status: () => ({ version: '2026-12-04b', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) }),
       accept_terms: () => new Date().toISOString(),
       my_unread_counts: () => [],
       ...(sc.noMig ? {} : {

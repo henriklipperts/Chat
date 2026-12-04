@@ -50,7 +50,7 @@ function setup(o) {
     db: { profiles, rooms, room_members, messages, reactions: [], room_pins: [], call_settings: [{ id: 1, max_people: 8 }] },
     rpc: {
       is_site_admin: () => false,
-      legal_status: () => ({ version: '2026-12-04' }),
+      legal_status: () => ({ version: '2026-12-04b' }),
       my_unread_counts: () => rooms.map(r => ({ room_id: r.id, n: 3 })),
       my_chat_list: () => {
         // gleiche Daten wie migration-19.sql (für die Nachher-Messung)

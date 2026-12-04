@@ -1,9 +1,14 @@
 // Videos-Tab: kurze Videos der Nutzer im Vollbild-Feed (hochwischen fürs nächste Video).
 // Wird von app.js erst geladen, wenn der Tab "Videos" geöffnet wird.
-// Sicherheit hängt NICHT an diesem Code: Grenzen, Sperren und Rechte prüft die Datenbank (migration-9.sql).
+// Sicherheit hängt NICHT an diesem Code: Grenzen, Sperren und Rechte prüft die Datenbank (migration-9.sql, migration-25.sql).
+//
+// Link-Videos (YouTube, TikTok, Instagram, Vimeo, migration-25.sql): nur Link und Vorschaubild sind gespeichert, abgespielt
+// wird im offiziellen Player der Plattform (iframe). Nur das gerade sichtbare Video hat einen Player (Akku, Datenverkehr).
 //
 // Datenverkehr sparen (Gratis-Plan): Jede Datei wird pro Gerät nur einmal geladen und im Cache API
 // zwischengespeichert (vid-media-v1, vid-poster-v1). Es wird nur das aktuelle und das nächste Video geladen.
+
+import { SOURCES, parseVideoLink, thumbFor, embedUrl, playerMessage, controllable, feedScore } from './video-links.js';
 
 let C = null;      // Kontext aus app.js
 let V = null;      // Zustand des Tabs
@@ -32,6 +37,13 @@ const VICONS = {
   camera: '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor"/>',
 };
 function vico(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -131,7 +143,29 @@ export async function show(ctx, root) {
   if (!V || V.root !== root) init(root);
   V.visible = true;
   if (!V.loaded || Date.now() - V.loadedAt > 5 * 60e3) load();
-  else currentFeed()?.resume();
+  else { currentFeed()?.resume(); refreshCounts(); }
+}
+async function ensure(ctx, root) {
+  C = ctx;
+  await loadCss();
+  if (!V || V.root !== root) { init(root); V.visible = false; }
+}
+// Aus dem Chat: Video-Link (YouTube usw.) in den Feed posten
+export async function postLink(ctx, root, url) {
+  await ensure(ctx, root);
+  if (!V.loaded) await load();
+  openLinkPost(url);
+}
+// Mitteilungen (Glocke), z. B. aus einer Push-Mitteilung (#videos=notifs)
+export async function openNotifications(ctx, root) {
+  await show(ctx, root);
+  openNotifs();
+}
+// Einstellungen → Mitteilungen → Videos
+export async function openPrefs(ctx) {
+  C = ctx;
+  await loadCss();
+  prefsSheet();
 }
 export function hide() {
   if (!V) return;
@@ -149,17 +183,21 @@ function init(root) {
   V = {
     root, mode: 'feed', all: new Map(), order: [], seen: loadSeen(), muted: true,
     loaded: false, loadedAt: 0, visible: true, main: null, player: null,
+    ext: null, following: new Set(), counts: { new_videos: 0, activity: 0 },
   };
   root.replaceChildren();
   root.classList.add('vid-root');
   const head = C.mk('header', 'vf-head');
   const seg = C.mk('div', 'vf-seg'); seg.setAttribute('role', 'tablist');
-  V.segBtns = [['feed', 'Für dich'], ['saved', 'Gespeichert'], ['mine', 'Meine']].map(([k, t]) => {
+  V.segBtns = [['feed', 'Für dich'], ['follow', 'Folge ich'], ['mine', 'Ich']].map(([k, t]) => {
     const b = C.mk('button', '', t); b.type = 'button'; b.dataset.k = k; b.setAttribute('role', 'tab');
-    b.onclick = () => setMode(k); seg.append(b); return b;
+    if (k === 'follow') { V.followDot = C.mk('b', 'vf-dot hidden'); b.append(V.followDot); }
+    b.onclick = () => setMode(k === 'mine' && V.mode === 'saved' ? 'saved' : k); seg.append(b); return b;
   });
-  const up = vbtn('vf-up', 'plus', 'Video hochladen', openUpload);
-  head.append(seg, up);
+  const up = vbtn('vf-up', 'plus', 'Video hinzufügen', openAdd);
+  const bell = vbtn('vf-bell', 'bell', 'Mitteilungen', openNotifs);
+  V.bellBadge = C.mk('b', 'vf-badge hidden'); bell.append(V.bellBadge);
+  head.append(bell, seg, up);
   V.body = C.mk('div', 'vf-body');
   root.append(head, V.body);
   document.addEventListener('visibilitychange', () => { if (!V?.visible) return; if (document.hidden) currentFeed()?.pause(); else currentFeed()?.resume(); });
@@ -172,27 +210,30 @@ function init(root) {
   });
   setMode('feed', true);
 }
-const currentFeed = () => V.player || (V.mode === 'feed' ? V.main : null);
+const isFeedMode = k => k === 'feed' || k === 'follow';
+const currentFeed = () => V.player || (isFeedMode(V.mode) ? V.main : null);
 
 async function load() {
   const first = !V.loaded;
   if (first) V.body.replaceChildren(C.mk('p', 'vf-note', 'Lade Videos…'));
-  const { data, error } = await C.sb.rpc('video_feed', {});
+  const [{ data, error }] = await Promise.all([C.sb.rpc('video_feed', {}), loadFollowing(), refreshCounts()]);
   if (error) {
     if (first) { const p = C.mk('div', 'vf-empty'); p.append(C.mk('p', null, 'Videos konnten nicht geladen werden.'), C.mk('small', null, errText(error))); const b = C.mk('button', 'ghost', 'Nochmal versuchen'); b.type = 'button'; b.onclick = load; p.append(b); V.body.replaceChildren(p); }
     return;
   }
   const ids = new Set();
-  for (const v of data || []) { ids.add(v.id); V.all.set(v.id, Object.assign(V.all.get(v.id) || {}, v)); }
+  if (data?.length) V.ext = 'kind' in data[0];
+  for (const v of data || []) { ids.add(v.id); V.all.set(v.id, Object.assign(V.all.get(v.id) || {}, v, { following: v.following ?? V.following.has(v.user_id) })); }
   for (const id of [...V.all.keys()]) if (!ids.has(id)) V.all.delete(id);
-  // Reihenfolge: zufällig, ungesehene zuerst. Bei erneutem Laden bleibt die bisherige Reihenfolge,
-  // neue Videos kommen direkt hinter das aktuelle (keine Wiederholung in einer Sitzung).
+  // Reihenfolge "Für dich": ungesehene zuerst, darin beliebte und neue Videos vorn (Likes, Kommentare, Alter, gefolgt).
+  // Bei erneutem Laden bleibt die bisherige Reihenfolge, neue Videos kommen direkt hinter das aktuelle
+  // (keine Wiederholung in einer Sitzung). Gesehenes merkt sich das Gerät (vid-seen); der Feed ist nie leer.
   const fresh = [...ids].filter(id => !V.order.includes(id));
-  const unseen = shuffle(fresh.filter(id => !V.seen.has(id))), seen = shuffle(fresh.filter(id => V.seen.has(id)));
+  const unseen = rank(fresh.filter(id => !V.seen.has(id))), seen = rank(fresh.filter(id => V.seen.has(id)));
   if (!V.order.length) V.order = [...unseen, ...seen];
   else {
     V.order = V.order.filter(id => ids.has(id));
-    const at = V.main ? V.main.index() + 1 : 0;
+    const at = V.main && V.mode === 'feed' ? V.main.index() + 1 : 0;
     V.order.splice(at, 0, ...unseen); V.order.push(...seen);
   }
   const want = pendingId; pendingId = null;
@@ -208,24 +249,122 @@ function jumpTo(id) {
   V.order = [id, ...V.order.filter(x => x !== id)];
   closePlayer(); setMode('feed', true);
 }
+function rank(ids) {
+  const now = Date.now(), sc = new Map();
+  for (const id of ids) {
+    const v = V.all.get(id);
+    sc.set(id, feedScore({ likes: v.like_count, comments: v.comment_count, ageH: (now - new Date(v.created_at).getTime()) / 36e5, following: v.following })
+      * (0.85 + Math.random() * 0.3));   // etwas Abwechslung bei ähnlichen Werten
+  }
+  return ids.sort((a, b) => sc.get(b) - sc.get(a));
+}
+// Wem folge ich? (migration-25.sql; ohne sie bleibt die Liste leer)
+async function loadFollowing() {
+  const { data, error } = await C.sb.from('follows').select('followee_id').eq('follower_id', C.me.id);
+  if (error) return;
+  V.following = new Set((data || []).map(r => r.followee_id));
+}
+// Rote Zahlen: Glocke (Likes, Kommentare, Follower) und "Folge ich" (neue Videos). Summe auch am Videos-Tab.
+async function refreshCounts() {
+  if (!V) return;
+  const { data, error } = await C.sb.rpc('video_badge', {});
+  if (error) { if (V.ext == null) V.ext = false; return; }
+  V.ext = true;
+  V.counts = { new_videos: Number(data?.new_videos) || 0, activity: Number(data?.activity) || 0 };
+  paintCounts();
+}
+function paintCounts() {
+  const n = V.counts.activity, f = V.counts.new_videos;
+  V.bellBadge.textContent = n > 99 ? '99+' : String(n); V.bellBadge.classList.toggle('hidden', !n);
+  V.followDot.textContent = f > 99 ? '99+' : String(f); V.followDot.classList.toggle('hidden', !f);
+  C.setVidBadge?.(n + f);
+}
 
 function setMode(k, force) {
-  if (V.mode === k && !force) { if (k === 'feed') V.main?.resume(); return; }
+  if (V.mode === k && !force) { if (isFeedMode(k)) V.main?.resume(); return; }
   V.mode = k;
-  V.root.dataset.mode = k;
-  V.segBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  V.root.dataset.mode = isFeedMode(k) ? 'feed' : k;
+  const seg = k === 'saved' ? 'mine' : k;
+  V.segBtns.forEach(b => { const on = b.dataset.k === seg; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   V.main?.destroy(); V.main = null;
   closePlayer();
   V.body.replaceChildren();
   if (!V.loaded) return;
   if (k === 'feed') {
-    if (!V.order.length) return V.body.append(emptyState('Noch keine Videos', 'Lade das erste hoch: Tippe oben rechts auf +.', true));
+    if (!V.order.length) return V.body.append(emptyState('Noch keine Videos', 'Füge das erste hinzu: Tippe oben rechts auf +. Ein Link von YouTube Shorts oder TikTok geht am schnellsten.', true));
     V.main = createFeed(V.body, V.order, 0, { endCard: true });
-  } else drawGrid(k);
+  } else if (k === 'follow') drawFollow();
+  else drawGrid(k);
+}
+/* ---------- Folge ich ---------- */
+function drawFollow() {
+  if (V.ext === false) { V.root.dataset.mode = 'follow'; return V.body.append(emptyState('Folgen ist noch nicht eingerichtet', 'Der Admin muss dafür migration-25.sql ausführen.')); }
+  if (V.counts.new_videos) {
+    C.sb.rpc('video_notifs_read', { p_kinds: ['new_video'] }).then(() => { V.counts.new_videos = 0; paintCounts(); }, () => {});
+  }
+  const ids = [...V.all.values()].filter(v => V.following.has(v.user_id)).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(v => v.id);
+  if (ids.length) {
+    // ungesehene zuerst, jeweils neueste vorn
+    const order = [...ids.filter(id => !V.seen.has(id)), ...ids.filter(id => V.seen.has(id))];
+    V.main = createFeed(V.body, order, 0, { endCard: true, follow: true });
+    return;
+  }
+  // Noch niemandem gefolgt (oder keine Videos): Vorschläge (helle/dunkle Ansicht wie das Raster, nicht der schwarze Feed)
+  V.root.dataset.mode = 'follow';
+  const wrap = C.mk('div', 'vg-wrap vfo-wrap');
+  wrap.append(emptyState(V.following.size ? 'Noch keine Videos' : 'Du folgst noch niemandem',
+    V.following.size ? 'Die Leute, denen du folgst, haben noch nichts gepostet.' : 'Folge Leuten, dann siehst du ihre Videos hier zuerst und bekommst eine Mitteilung bei neuen Videos.'));
+  const authors = new Map();
+  V.all.forEach(v => { if (v.user_id !== C.me.id) authors.set(v.user_id, (authors.get(v.user_id) || 0) + 1 + Number(v.like_count || 0)); });
+  const list = [...authors.entries()].filter(([u]) => !V.following.has(u)).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  if (list.length) {
+    wrap.append(C.mk('h4', 'vfo-h', 'Vorschläge'));
+    const ul = C.mk('div', 'vfo-list');
+    list.forEach(([u]) => ul.append(personRow(u)));
+    wrap.append(ul);
+  }
+  V.body.append(wrap);
+}
+function personRow(uid, extra) {
+  const u = C.users.get(uid), r = C.mk('div', 'vfo-row');
+  const who = C.mk('button', 'vfo-who'); who.type = 'button';
+  const n = [...V.all.values()].filter(v => v.user_id === uid).length;
+  const t = C.mk('div', 'grow'); t.append(C.mk('b', null, u?.username || 'Unbekannt'), C.mk('small', null, extra || (n === 1 ? '1 Video' : `${n} Videos`)));
+  who.append(C.avatar(u || { username: '?' }, 'sm'), t); who.onclick = () => openUser(uid);
+  r.append(who);
+  if (uid !== C.me.id) r.append(followBtn(uid));
+  return r;
+}
+function followBtn(uid, big) {
+  const b = C.mk('button', (big ? '' : 'sm ') + 'vf-follow'); b.type = 'button';
+  const paint = () => { const on = V.following.has(uid); b.textContent = on ? 'Gefolgt' : 'Folgen'; b.classList.toggle('on', on); b.classList.toggle('gold', !on); b.classList.toggle('ghost', on); b.setAttribute('aria-pressed', String(on)); };
+  paint(); b.onclick = async e => { e.stopPropagation(); b.disabled = true; await setFollow(uid, !V.following.has(uid)); b.disabled = false; paint(); };
+  return b;
+}
+async function setFollow(uid, on) {
+  if (bannedStop()) return false;
+  if (V.ext === false) { C.toast('Folgen geht erst, wenn der Admin migration-25.sql ausgeführt hat'); return false; }
+  const name = C.users.get(uid)?.username || 'dieser Person';
+  if (on) V.following.add(uid); else V.following.delete(uid);
+  V.all.forEach(v => { if (v.user_id === uid) v.following = on; });
+  repaintFollow(uid);
+  const { error } = on ? await C.sb.from('follows').insert({ follower_id: C.me.id, followee_id: uid })
+                       : await C.sb.from('follows').delete().eq('follower_id', C.me.id).eq('followee_id', uid);
+  if (error && !(on && /duplicate/i.test(error.message))) {
+    if (on) V.following.delete(uid); else V.following.add(uid);
+    V.all.forEach(v => { if (v.user_id === uid) v.following = !on; });
+    repaintFollow(uid);
+    fail(error, on ? 'Folgen fehlgeschlagen' : 'Entfolgen fehlgeschlagen'); return false;
+  }
+  C.toast(on ? `Du folgst jetzt ${name}` : `Du folgst ${name} nicht mehr`);
+  return true;
+}
+function repaintFollow(uid) {
+  document.querySelectorAll(`.vf-fol[data-u="${CSS.escape(uid)}"]`).forEach(b => b.classList.toggle('hidden', V.following.has(uid)));
 }
 function emptyState(title, text, withUpload) {
   const d = C.mk('div', 'vf-empty'); d.append(vico('film'), C.mk('b', null, title), C.mk('p', null, text));
-  if (withUpload) { const b = C.mk('button', 'gold', 'Video hochladen'); b.type = 'button'; b.onclick = openUpload; d.append(b); }
+  if (withUpload) { const b = C.mk('button', 'gold', 'Video hinzufügen'); b.type = 'button'; b.onclick = openAdd; d.append(b); }
   return d;
 }
 
@@ -234,28 +373,67 @@ function drawGrid(k) {
   const list = [...V.all.values()].filter(v => k === 'saved' ? v.saved : v.user_id === C.me.id)
     .sort((a, b) => k === 'saved' ? new Date(b.saved_at) - new Date(a.saved_at) : new Date(b.created_at) - new Date(a.created_at));
   const wrap = C.mk('div', 'vg-wrap');
+  wrap.append(meHead());
+  const sub = C.mk('div', 'vg-sub'); sub.setAttribute('role', 'tablist');
+  [['mine', 'Meine Videos'], ['saved', 'Gespeichert']].forEach(([kk, t]) => {
+    const b = C.mk('button', kk === k ? 'on' : '', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(kk === k));
+    b.onclick = () => setMode(kk); sub.append(b);
+  });
+  wrap.append(sub);
   if (k === 'mine') {
     const n = list.length, info = C.mk('div', 'vg-info');
     info.append(C.mk('span', null, n === 1 ? '1 Video' : `${n} Videos`));
-    const b = C.mk('button', 'ghost sm', 'Hochladen'); b.type = 'button'; b.onclick = openUpload; info.append(b);
+    const b = C.mk('button', 'ghost sm', 'Hinzufügen'); b.type = 'button'; b.onclick = openAdd; info.append(b);
     wrap.append(info);
   }
   if (!list.length) {
     wrap.append(k === 'saved' ? emptyState('Nichts gespeichert', 'Tippe im Feed auf das Lesezeichen, um ein Video hier zu sammeln.')
-                             : emptyState('Noch keine eigenen Videos', `Videos mit höchstens ${LIM.sec} Sekunden. Für alle zusammen gibt es ${LIM.totalMB} MB Speicher.`, true));
+                             : emptyState('Noch keine eigenen Videos', `Lade ein Video hoch (höchstens ${LIM.sec} Sekunden) oder füge einen Link von YouTube Shorts, TikTok, Instagram oder Vimeo ein.`, true));
     V.body.append(wrap); return;
   }
+  wrap.append(gridOf(list)); V.body.append(wrap);
+}
+function gridOf(list) {
   const grid = C.mk('div', 'vg-grid');
   list.forEach((v, i) => {
     const cell = C.mk('button', 'vg-cell'); cell.type = 'button';
-    cell.setAttribute('aria-label', `Video von ${C.users.get(v.user_id)?.username || 'Unbekannt'}${v.description ? ': ' + v.description : ''}`);
-    if (v.poster_path) posterUrl(v.poster_path).then(u => { cell.style.backgroundImage = `url("${u}")`; }, () => {});
+    cell.setAttribute('aria-label', `Video von ${C.users.get(v.user_id)?.username || 'Unbekannt'}${v.description || v.ext_title ? ': ' + (v.description || v.ext_title) : ''}`);
+    setThumb(cell, v);
     const st = C.mk('span', 'vg-stat'); st.append(vico('heart'), document.createTextNode(cnt(v.like_count))); cell.append(st);
-    cell.append(C.mk('span', 'vg-dur', `0:${String(Math.round(v.duration)).padStart(2, '0')}`));
+    cell.append(C.mk('span', 'vg-dur', isLink(v) ? SOURCES[v.source]?.name || 'Link' : `0:${String(Math.round(v.duration)).padStart(2, '0')}`));
     cell.onclick = () => openPlayer(list.map(x => x.id), i);
     grid.append(cell);
   });
-  wrap.append(grid); V.body.append(wrap);
+  return grid;
+}
+const isLink = v => v?.kind === 'link';
+const linkThumb = v => v.ext_thumb || thumbFor(v.source, v.ext_id);
+// Vorschaubild: eigenes Video aus dem Cache, Link-Video direkt vom Bild-Server der Plattform
+function setThumb(el, v) {
+  if (isLink(v)) { const t = linkThumb(v); if (t) el.style.backgroundImage = `url("${t.replace(/"/g, '%22')}")`; else el.classList.add('nothumb', 'src-' + v.source); return; }
+  if (v.poster_path) posterUrl(v.poster_path).then(u => { el.style.backgroundImage = `url("${u}")`; }, () => {});
+}
+// Kopf im Bereich "Ich": Profil mit Zahlen
+function meHead() {
+  const h = C.mk('div', 'vg-me');
+  h.append(C.avatar(C.users.get(C.me.id) || { username: C.me.username || '?' }, 'vg-meav'));
+  const t = C.mk('div', 'grow'); t.append(C.mk('b', null, C.users.get(C.me.id)?.username || 'Ich'));
+  const stats = C.mk('div', 'vg-stats'); t.append(stats); h.append(t);
+  const mine = [...V.all.values()].filter(v => v.user_id === C.me.id), likes = mine.reduce((a, v) => a + Number(v.like_count || 0), 0);
+  const stat = (n, label, fn) => { const b = C.mk(fn ? 'button' : 'span', 'vg-stat2'); if (fn) { b.type = 'button'; b.onclick = fn; } b.append(C.mk('b', null, n == null ? '–' : cnt(n)), C.mk('small', null, label)); stats.append(b); return b; };
+  const fo = stat(null, 'Follower', () => openFollowList(C.me.id, 'followers'));
+  stat(V.following.size, 'Folge ich', () => openFollowList(C.me.id, 'following'));
+  stat(likes, 'Likes');
+  followCounts(C.me.id).then(c => { if (c) fo.querySelector('b').textContent = cnt(c.followers); });
+  return h;
+}
+async function followCounts(uid) {
+  const [a, b] = await Promise.all([
+    C.sb.from('follows').select('*', { count: 'exact', head: true }).eq('followee_id', uid),
+    C.sb.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', uid),
+  ]);
+  if (a.error || b.error) return null;
+  return { followers: a.count || 0, following: b.count || 0 };
 }
 function openPlayer(ids, start) {
   closePlayer();
@@ -274,7 +452,7 @@ function closePlayer(fromPop) {
   window.removeEventListener('popstate', onPlayerPop);
   V.player.destroy(); V.player.host.remove(); V.player = null;
   if (!fromPop && history.state?.vidPlayer) history.back();
-  if (V.mode !== 'feed') { V.body.replaceChildren(); drawGrid(V.mode); }
+  if (!isFeedMode(V.mode)) { V.body.replaceChildren(); drawGrid(V.mode); }
 }
 
 /* ---------- Der Feed ---------- */
@@ -289,11 +467,18 @@ function createFeed(host, ids, start, opts) {
   if (opts.endCard) {
     const end = C.mk('div', 'vf-item vf-end');
     const box = C.mk('div', 'vf-endbox');
-    box.append(vico('film'), C.mk('b', null, 'Du hast alle Videos gesehen'), C.mk('p', null, 'Schau später wieder vorbei oder lade selbst eins hoch.'));
-    const again = C.mk('button', 'ghost', 'Neu mischen'); again.type = 'button';
-    again.onclick = () => { V.order = shuffle([...V.order]); setMode('feed', true); };
-    const up = C.mk('button', 'gold', 'Video hochladen'); up.type = 'button'; up.onclick = openUpload;
-    box.append(again, up); end.append(box); feed.append(end);
+    if (opts.follow) {
+      box.append(vico('film'), C.mk('b', null, 'Das war alles von den Leuten, denen du folgst'), C.mk('p', null, 'Im Bereich „Für dich“ gibt es mehr.'));
+      const fy = C.mk('button', 'gold', 'Zu „Für dich“'); fy.type = 'button'; fy.onclick = () => setMode('feed');
+      box.append(fy);
+    } else {
+      box.append(vico('film'), C.mk('b', null, 'Du hast alle Videos gesehen'), C.mk('p', null, 'Schau später wieder vorbei oder füge selbst eins hinzu, z. B. einen Link von YouTube Shorts.'));
+      const again = C.mk('button', 'ghost', 'Neu mischen'); again.type = 'button';
+      again.onclick = () => { V.order = shuffle([...V.order]); setMode('feed', true); };
+      const up = C.mk('button', 'gold', 'Video hinzufügen'); up.type = 'button'; up.onclick = openAdd;
+      box.append(again, up);
+    }
+    end.append(box); feed.append(end);
   }
 
   // Aktives Video = das, das zu mindestens 60 % sichtbar ist
@@ -313,7 +498,7 @@ function createFeed(host, ids, start, opts) {
   requestAnimationFrame(() => { if (start > 0 && items[start]) feed.scrollTop = items[start].el.offsetTop; });
 
   function buildItem(id) {
-    const v = V.all.get(id), el = C.mk('div', 'vf-item'); el.dataset.id = id;
+    const v = V.all.get(id), el = C.mk('div', 'vf-item' + (isLink(v) ? ' ext src-' + v.source : '')); el.dataset.id = id;
     const frame = C.mk('div', 'vf-frame' + (v.width && v.height && v.width > v.height ? ' land' : ''));
     const poster = C.mk('div', 'vf-poster');
     const tap = C.mk('div', 'vf-tap');
@@ -325,7 +510,15 @@ function createFeed(host, ids, start, opts) {
     // Rechte Leiste
     const rail = C.mk('div', 'vf-rail');
     const u = C.users.get(v.user_id);
-    const av = C.avatar(u || { username: '?' }, 'vf-av'); av.title = u?.username || '';
+    const av = C.mk('button', 'vf-avb'); av.type = 'button'; av.title = u?.username || ''; av.setAttribute('aria-label', 'Profil von ' + (u?.username || 'Unbekannt'));
+    av.append(C.avatar(u || { username: '?' }, 'vf-av'));
+    av.onclick = e => { e.stopPropagation(); openUser(v.user_id); };
+    if (v.user_id !== C.me.id && V.ext !== false) {
+      const fol = C.mk('span', 'vf-fol' + (V.following.has(v.user_id) ? ' hidden' : '')); fol.dataset.u = v.user_id;
+      fol.setAttribute('role', 'button'); fol.setAttribute('aria-label', 'Folgen'); fol.title = 'Folgen'; fol.append(vico('plus'));
+      fol.onclick = e => { e.stopPropagation(); setFollow(v.user_id, true); };
+      av.append(fol);
+    }
     const likeB = railBtn('heart', 'Gefällt mir', cnt(v.like_count), () => toggleLike(id));
     const comB = railBtn('comment', 'Kommentare', cnt(v.comment_count), () => openComments(id));
     const saveB = railBtn('bookmark', 'Speichern', v.saved ? 'Gespeichert' : 'Speichern', () => toggleSave(id));
@@ -336,11 +529,21 @@ function createFeed(host, ids, start, opts) {
 
     // Unten: Name und Beschreibung
     const meta = C.mk('div', 'vf-meta');
-    meta.append(C.mk('b', 'vf-user', u?.username || 'Unbekannt'));
+    const un = C.mk('button', 'vf-user', u?.username || 'Unbekannt'); un.type = 'button'; un.onclick = e => { e.stopPropagation(); openUser(v.user_id); };
+    meta.append(un);
+    if (isLink(v) && v.ext_title && v.ext_title !== v.description) meta.append(C.mk('p', 'vf-title', v.ext_title));
     if (v.description) {
       const d = C.mk('p', 'vf-desc', v.description);
       d.onclick = e => { e.stopPropagation(); d.classList.toggle('open'); };
       meta.append(d);
+    }
+    if (isLink(v)) {
+      const src = SOURCES[v.source] || { name: 'Link', open: 'Original öffnen' };
+      const a = C.mk('a', 'vf-open'); a.href = v.ext_url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+      a.append(vico('external'), C.mk('span', null, src.open)); a.onclick = e => e.stopPropagation();
+      const chip = C.mk('span', 'vf-src', 'Video von ' + src.name);
+      meta.append(chip, a);
+      it.ext = true;
     }
     meta.append(C.mk('small', 'vf-when', fmtRel(v.created_at)));
 
@@ -352,6 +555,11 @@ function createFeed(host, ids, start, opts) {
       last = now; t = setTimeout(() => { last = 0; toggleMute(); }, 260);
     };
     frame.append(poster, tap, heart, muteInd, rail, meta, prog);
+    if (isLink(v) && !controllable(v.source)) {
+      const pl = C.mk('button', 'vf-play'); pl.type = 'button'; pl.append(vico('play'), C.mk('span', null, 'Hier abspielen'));
+      pl.onclick = e => { e.stopPropagation(); const i = items.indexOf(it); if (i >= 0) { if (active !== i) activate(i); loadFrame(it, v, true); } };
+      frame.append(pl);
+    }
     el.append(frame);
     paintItem(it);
     return it;
@@ -363,6 +571,7 @@ function createFeed(host, ids, start, opts) {
   }
   function loadPoster(it) {
     const v = V.all.get(it.id);
+    if (isLink(v)) { if (!it.posterLoaded) { it.posterLoaded = true; setThumb(it.poster, v); } return; }
     if (it.posterLoaded || !v?.poster_path) return;
     it.posterLoaded = true;
     posterUrl(v.poster_path).then(u => { it.poster.style.backgroundImage = `url("${u}")`; }, () => { it.posterLoaded = false; });
@@ -375,6 +584,14 @@ function createFeed(host, ids, start, opts) {
     const it = items[i], v = V.all.get(it.id);
     if (!v) return;
     loadPoster(it); if (items[i + 1]) loadPoster(items[i + 1]);
+    // Weit entfernte Videos und Player aus dem DOM nehmen (Arbeitsspeicher, besonders auf iOS)
+    items.forEach((x, j) => { if (j !== i) unloadFrame(x); });
+    if (isLink(v)) {
+      // Link-Video: Player der Plattform nur für das sichtbare Video. Instagram startet man selbst ("Hier abspielen").
+      it.seenT = setTimeout(() => { if (!dead && active === i) markSeen(it.id); }, 2500);
+      if (controllable(v.source) && !paused && V.visible && !document.hidden) loadFrame(it, v);
+      return;
+    }
     if (!it.video) {
       const vid = document.createElement('video');
       vid.className = 'vf-video'; vid.playsInline = true; vid.setAttribute('playsinline', ''); vid.setAttribute('webkit-playsinline', '');
@@ -413,23 +630,57 @@ function createFeed(host, ids, start, opts) {
   function deactivate() {
     const it = items[active];
     if (it?.video) { it.video.pause(); try { it.video.currentTime = 0; } catch {} it.el.classList.remove('playing'); }
+    if (it) { clearTimeout(it.seenT); unloadFrame(it); }
     active = -1;
+  }
+  function loadFrame(it, v, manual) {
+    if (it.ifr || dead) return;
+    const f = document.createElement('iframe');
+    f.className = 'vf-embed'; f.title = (SOURCES[v.source]?.name || 'Video') + '-Video';
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.setAttribute('allowfullscreen', '');
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    f.src = embedUrl(v.source, v.ext_id, location.origin);
+    f.onload = () => {
+      if (it.ifr !== f) return;
+      it.el.classList.remove('loading'); it.el.classList.add('playing');
+      // Ton wie im übrigen Feed (stumm, bis man tippt); Player brauchen einen Moment
+      [300, 1200].forEach(ms => setTimeout(() => { if (it.ifr === f) sendCmd(it, V.muted ? 'mute' : 'unmute'); }, ms));
+    };
+    it.el.classList.add('loading');
+    it.el.classList.toggle('free', !controllable(v.source));   // Instagram: Bedienung im Player selbst
+    it.poster.after(f); it.ifr = f;
+    if (manual) markSeen(it.id);
+  }
+  function unloadFrame(it) {
+    if (!it?.ifr) return;
+    it.ifr.src = 'about:blank'; it.ifr.remove(); it.ifr = null;
+    it.el.classList.remove('playing', 'loading', 'free');
+  }
+  function sendCmd(it, cmd) {
+    const v = V.all.get(it.id), msg = v && playerMessage(v.source, cmd);
+    if (msg && it.ifr?.contentWindow) try { it.ifr.contentWindow.postMessage(msg, '*'); } catch {}
   }
   return {
     el: feed,
     index: () => Math.max(0, active),
     count: () => items.length,
-    pause() { paused = true; items[active]?.video?.pause(); },
-    resume() { paused = false; const v = items[active]?.video; if (v && v.src && V.visible) play(v); else if (active < 0 && items.length) { const i = Math.round(feed.scrollTop / (feed.clientHeight || 1)); if (items[i]) activate(i); } },
+    // Pause (Tab gewechselt, App im Hintergrund): Player von Link-Videos ganz entfernen, dann läuft sicher nichts weiter
+    pause() { paused = true; const it = items[active]; it?.video?.pause(); if (it) unloadFrame(it); },
+    resume() {
+      paused = false; const it = items[active], v = it?.video;
+      if (v && v.src && V.visible) play(v);
+      else if (it && it.ext && V.visible) { const vv = V.all.get(it.id); if (vv && controllable(vv.source)) loadFrame(it, vv); }
+      else if (active < 0 && items.length) { const i = Math.round(feed.scrollTop / (feed.clientHeight || 1)); if (items[i]) activate(i); }
+    },
     step(d) { const i = Math.max(0, Math.min(items.length - (opts.endCard ? 0 : 1), (active < 0 ? Math.round(feed.scrollTop / (feed.clientHeight || 1)) : active) + d)); const el = items[i]?.el || feed.lastElementChild; feed.scrollTo({ top: el.offsetTop, behavior: 'smooth' }); },
     repaint(id) { items.filter(x => x.id === id).forEach(paintItem); },
     remove(id) {
       const k = items.findIndex(x => x.id === id); if (k < 0) return;
-      const [it] = items.splice(k, 1); io.unobserve(it.el); near.unobserve(it.el); it.video?.pause(); it.el.remove();
+      const [it] = items.splice(k, 1); io.unobserve(it.el); near.unobserve(it.el); it.video?.pause(); unloadFrame(it); it.el.remove();
       if (k === active) { active = -1; setTimeout(() => this.resume(), 50); } else if (k < active) active--;
     },
-    syncMute() { const v = items[active]?.video; if (v) { v.muted = V.muted; if (!V.muted && v.paused && !paused) play(v); } items.forEach(paintMute); },
-    destroy() { dead = true; io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } }); feed.remove(); },
+    syncMute() { const it = items[active], v = it?.video; if (v) { v.muted = V.muted; if (!V.muted && v.paused && !paused) play(v); } if (it?.ifr) sendCmd(it, V.muted ? 'mute' : 'unmute'); items.forEach(paintMute); },
+    destroy() { dead = true; io.disconnect(); near.disconnect(); items.forEach(x => { if (x.video) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } unloadFrame(x); }); feed.remove(); },
   };
 }
 function paintItem(it) {
@@ -486,13 +737,60 @@ async function toggleSave(id) {
   if (error && !/duplicate/i.test(error.message)) { v.saved = !on; repaintAll(id); return fail(error, 'Speichern fehlgeschlagen'); }
   C.toast(on ? 'Gespeichert' : 'Nicht mehr gespeichert');
 }
-async function share(id) {
-  const url = location.origin + location.pathname + '#video=' + id;
+const videoLink = id => location.origin + location.pathname + '#video=' + id;
+function share(id) {
+  const v = V.all.get(id); if (!v) return;
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Teilen'));
+    const list = C.mk('div', 'vf-menu');
+    if (C.rooms && C.sendText) list.append(menuBtn('In einen Chat senden', () => sendToChat(id), false, 'chat'));
+    list.append(menuBtn(navigator.share ? 'Teilen …' : 'Link kopieren', () => { C.closeModal(); systemShare(id); }, false, 'share'));
+    if (isLink(v)) list.append(menuBtn(SOURCES[v.source]?.open || 'Original öffnen', () => { C.closeModal(); window.open(v.ext_url, '_blank', 'noopener'); }, false, 'external'));
+    box.append(list);
+  });
+}
+async function systemShare(id) {
+  const url = videoLink(id);
   const v = V.all.get(id), who = C.users.get(v?.user_id)?.username;
   try {
-    if (navigator.share) { await navigator.share({ title: 'Video' + (who ? ' von ' + who : ''), text: v?.description || '', url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'Video' + (who ? ' von ' + who : ''), text: v?.description || v?.ext_title || '', url }); return; }
   } catch (e) { if (e?.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); C.toast('Link kopiert'); } catch { C.toast(url); }
+}
+// Video als Nachricht in Chats schicken. Im Chat erscheint es als Karte (app.js erkennt #video=<id>).
+function sendToChat(id) {
+  if (bannedStop()) return;
+  const v = V.all.get(id); if (!v) return;
+  const chosen = new Set();
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'In einen Chat senden'));
+    const q = C.mk('input'); q.type = 'search'; q.placeholder = 'Chat suchen…'; q.autocomplete = 'off'; q.setAttribute('aria-label', 'Chat suchen');
+    const list = C.mk('div', 'fw-list vs-list'), go = C.mk('button', 'gold', 'Senden'); go.type = 'button';
+    box.append(q, list, go);
+    const rooms = [...C.rooms().values()].sort((a, b) => new Date(b.lastTs || 0) - new Date(a.lastTs || 0));
+    const upd = () => { go.disabled = !chosen.size; go.textContent = chosen.size > 1 ? `An ${chosen.size} Chats senden` : 'Senden'; };
+    const draw = () => {
+      const f = q.value.trim().toLowerCase(); list.replaceChildren();
+      rooms.filter(r => !f || C.roomTitle(r).toLowerCase().includes(f)).forEach(r => {
+        const li = C.mk('label', 'li fw-row'), cb = C.mk('input'); cb.type = 'checkbox'; cb.checked = chosen.has(r.id);
+        cb.onchange = () => { if (cb.checked) { if (chosen.size >= 5) { cb.checked = false; return C.toast('Höchstens 5 Chats auf einmal'); } chosen.add(r.id); } else chosen.delete(r.id); upd(); };
+        const t = C.mk('div', 'grow'); t.append(C.mk('b', null, C.roomTitle(r)), C.mk('span', 'stat', r.kind === 'group' ? 'Gruppe' : 'Privatchat'));
+        li.append(C.roomAvatar(r, 'sm'), t, cb); list.append(li);
+      });
+      if (!list.childElementCount) list.append(C.mk('p', null, 'Kein Chat gefunden.'));
+    };
+    q.addEventListener('input', draw); draw(); upd();
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Wird gesendet…';
+      const who = C.users.get(v.user_id)?.username || 'jemandem';
+      const label = (v.description || v.ext_title || `Video von ${who}`).replace(/\s+/g, ' ').slice(0, 120);
+      const body = `🎬 ${label}\n${videoLink(id)}`;
+      let ok = 0;
+      for (const rid of chosen) { try { await C.sendText(rid, body); ok++; } catch (e) { fail(e, 'Senden fehlgeschlagen'); if (C.isBanError(e)) break; } }
+      C.closeModal();
+      if (ok) C.toast(ok === 1 ? 'Im Chat gesendet' : `An ${ok} Chats gesendet`);
+    };
+  });
 }
 
 /* ---------- Mehr: Melden, Löschen ---------- */
@@ -502,14 +800,18 @@ function openMore(id) {
   C.openModal(box => {
     box.append(C.mk('h3', null, 'Video'));
     const list = C.mk('div', 'vf-menu');
+    if (isLink(v)) list.append(menuBtn(SOURCES[v.source]?.open || 'Original öffnen', () => { C.closeModal(); window.open(v.ext_url, '_blank', 'noopener'); }));
     if (!mine) list.append(menuBtn('Video melden', () => openReport(id, null)));
     if (mine) list.append(menuBtn('Video löschen', () => confirmDelete(id, false), true));
     else if (admin) list.append(menuBtn('Als Admin löschen', () => confirmDelete(id, true), true));
-    list.append(menuBtn('Link kopieren', async () => { C.closeModal(); try { await navigator.clipboard.writeText(location.origin + location.pathname + '#video=' + id); C.toast('Link kopiert'); } catch { C.toast('Kopieren nicht möglich'); } }));
+    list.append(menuBtn('Link kopieren', async () => { C.closeModal(); try { await navigator.clipboard.writeText(videoLink(id)); C.toast('Link kopiert'); } catch { C.toast('Kopieren nicht möglich'); } }));
     box.append(list);
   });
 }
-function menuBtn(text, fn, danger) { const b = C.mk('button', 'ghost vf-mbtn' + (danger ? ' danger' : ''), text); b.type = 'button'; b.onclick = fn; return b; }
+function menuBtn(text, fn, danger, icon) {
+  const b = C.mk('button', 'ghost vf-mbtn' + (danger ? ' danger' : '')); b.type = 'button'; b.onclick = fn;
+  if (icon) b.append(vico(icon)); b.append(C.mk('span', null, text)); return b;
+}
 
 function openReport(videoId, commentId) {
   if (bannedStop()) return;
@@ -530,7 +832,7 @@ function openReport(videoId, commentId) {
 function confirmDelete(id, asAdmin) {
   C.openModal(box => {
     box.append(C.mk('h3', null, 'Video löschen?'));
-    box.append(C.mk('p', null, 'Das Video wird mit allen Likes und Kommentaren gelöscht. Das lässt sich nicht rückgängig machen.'));
+    box.append(C.mk('p', null, isLink(V.all.get(id)) ? 'Der Link wird mit allen Likes und Kommentaren aus dem Feed entfernt. Das Original auf der Plattform bleibt.' : 'Das Video wird mit allen Likes und Kommentaren gelöscht. Das lässt sich nicht rückgängig machen.'));
     const b = C.mk('button', 'gold danger-fill', 'Löschen'); b.type = 'button';
     b.onclick = async () => {
       b.disabled = true;
@@ -551,11 +853,11 @@ async function deleteVideo(id, asAdmin) {
     const { error } = await C.sb.from('videos').delete().eq('id', id).eq('user_id', C.me.id);
     if (error) throw error;
   }
-  C.sb.storage.from('videos').remove(paths).catch?.(() => {});
+  if (paths.length) C.sb.storage.from('videos').remove(paths).catch?.(() => {});
   V.all.delete(id); V.order = V.order.filter(x => x !== id);
   V.main?.remove(id); V.player?.remove(id);
   if (V.player && !V.player.count()) closePlayer();
-  else if (V.mode !== 'feed' && !V.player) { V.body.replaceChildren(); drawGrid(V.mode); }
+  else if (!isFeedMode(V.mode) && !V.player) { V.body.replaceChildren(); drawGrid(V.mode); }
 }
 
 /* ---------- Kommentare (Bottom-Sheet im Chat-Stil) ---------- */
@@ -642,6 +944,270 @@ async function openComments(videoId) {
     };
     reload();
   });
+}
+
+/* ---------- Hinzufügen: Link oder Upload ---------- */
+function openAdd() {
+  if (bannedStop()) return;
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Video hinzufügen'));
+    const row = C.mk('div', 'vu-pick');
+    const l = C.mk('button', 'ghost'); l.type = 'button'; l.append(vico('link'), C.mk('span', null, 'Link einfügen'), C.mk('small', null, 'YouTube Shorts, TikTok, Instagram, Vimeo'));
+    l.onclick = () => openLinkPost('');
+    const u = C.mk('button', 'ghost'); u.type = 'button'; u.append(vico('film'), C.mk('span', null, 'Video hochladen'), C.mk('small', null, `Eigenes Video, bis ${LIM.sec} Sekunden`));
+    u.onclick = openUpload;
+    row.append(l, u); box.append(row);
+    if (V.ext === false) { l.disabled = true; box.append(C.mk('p', 'hint', 'Links gehen erst, wenn der Admin migration-25.sql ausgeführt hat.')); }
+  });
+}
+
+// Link-Vorschau (Titel, Bild, Ziel nach Weiterleitungen) über die Edge Function link-preview
+async function linkMeta(url) {
+  try {
+    const p = C.sb.functions?.invoke('link-preview', { body: { url } });
+    if (!p) return null;
+    const { data, error } = await Promise.race([p, new Promise(r => setTimeout(() => r({ error: 'timeout' }), 9000))]);
+    if (error || !data?.ok) return null;
+    const str = (v, n) => typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, n) : '';
+    const https = v => { try { const u = new URL(v); return u.protocol === 'https:' ? u.href : ''; } catch { return ''; } };
+    return { title: str(data.title, 200), image: https(data.image), final: https(data.final_url) };
+  } catch { return null; }
+}
+// Vorschaubilder nur von den Bild-Servern der Plattformen (wie video_thumb_ok in migration-25.sql)
+const THUMB_OK = /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|ggpht\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|ibyteimg\.com|cdninstagram\.com|fbcdn\.net|vimeocdn\.com)\//i;
+
+function openLinkPost(prefill) {
+  if (bannedStop()) return;
+  if (V.ext === false) return C.toast('Links gehen erst, wenn der Admin migration-25.sql ausgeführt hat');
+  let cur = null, meta = null, seq = 0;
+  C.openModal(box => {
+    box.classList.add('vl-box');
+    box.append(C.mk('h3', null, 'Link einfügen'));
+    box.append(C.mk('p', 'hint', 'Kopiere in YouTube, TikTok, Instagram oder Vimeo den Link (Teilen → Link kopieren) und füge ihn hier ein. Das Video bleibt dort und wird im Feed mit dem offiziellen Player abgespielt.'));
+    const row = C.mk('div', 'vl-row');
+    const inp = C.mk('input', 'vl-url'); inp.type = 'url'; inp.inputMode = 'url'; inp.autocomplete = 'off'; inp.placeholder = 'https://youtube.com/shorts/…'; inp.setAttribute('aria-label', 'Video-Link');
+    const paste = C.mk('button', 'ghost', 'Einfügen'); paste.type = 'button';
+    paste.onclick = async () => { try { const t = await navigator.clipboard.readText(); if (t) { inp.value = t.trim(); check(); } } catch { C.toast('Einfügen nicht erlaubt. Tippe lange ins Feld und wähle „Einsetzen“.'); inp.focus(); } };
+    if (!navigator.clipboard?.readText) paste.classList.add('hidden');
+    row.append(inp, paste);
+    const prev = C.mk('div', 'vl-prev hidden');
+    const msg = C.mk('p', 'vl-msg hidden');
+    const desc = C.mk('textarea', 'vu-desc'); desc.maxLength = LIM.desc; desc.rows = 2; desc.placeholder = 'Beschreibung (optional)'; desc.setAttribute('aria-label', 'Beschreibung');
+    const count = C.mk('small', 'vu-count', `0 / ${LIM.desc}`);
+    desc.oninput = () => { count.textContent = `${desc.value.length} / ${LIM.desc}`; };
+    const go = C.mk('button', 'gold', 'Posten'); go.type = 'button'; go.disabled = true;
+    box.append(row, msg, prev, desc, count, go);
+    const say = (t, bad) => { msg.textContent = t || ''; msg.classList.toggle('hidden', !t); msg.classList.toggle('bad', !!bad); };
+
+    function drawPrev() {
+      prev.replaceChildren(); prev.classList.toggle('hidden', !cur);
+      if (!cur) return;
+      const th = C.mk('div', 'vl-th src-' + cur.source);
+      const t = meta?.image && THUMB_OK.test(meta.image) ? meta.image : thumbFor(cur.source, cur.id);
+      if (t) th.style.backgroundImage = `url("${t.replace(/"/g, '%22')}")`;
+      th.append(vico('play'));
+      const tx = C.mk('div', 'grow');
+      tx.append(C.mk('span', 'vl-src', SOURCES[cur.source].name + (cur.short ? ' Shorts' : '')), C.mk('b', null, meta?.title || (meta === null ? 'Lade Vorschau…' : 'Ohne Titel')));
+      prev.append(th, tx);
+    }
+    async function check() {
+      const my = ++seq, val = inp.value.trim();
+      cur = null; meta = undefined; go.disabled = true; drawPrev(); say('');
+      if (!val) return;
+      let pv = parseVideoLink(val);
+      if (!pv) return say('Das ist kein unterstützter Video-Link. Es gehen YouTube (auch Shorts), TikTok, Instagram und Vimeo.', true);
+      if (pv.resolve) {
+        say('Kurzlink wird geprüft…');
+        const m = await linkMeta(pv.url); if (my !== seq) return;
+        const real = m?.final && parseVideoLink(m.final);
+        if (!real || real.resolve) return say('Dieser Kurzlink ließ sich nicht öffnen. Öffne das Video in TikTok im Browser und kopiere den langen Link (tiktok.com/@name/video/…).', true);
+        pv = real; meta = m; say('');
+      }
+      cur = pv;
+      const dupe = [...V.all.values()].find(v => isLink(v) && v.source === pv.source && v.ext_id === pv.id);
+      if (dupe) {
+        say('Dieses Video ist schon im Feed.');
+        const b = C.mk('button', 'ghost sm', 'Ansehen'); b.type = 'button'; b.onclick = () => { C.closeModal(); show(C, V.root).then(() => jumpTo(dupe.id)); };
+        msg.append(' ', b); drawPrev(); return;
+      }
+      go.disabled = false;
+      if (meta === undefined) { meta = null; drawPrev(); const m = await linkMeta(pv.url); if (my !== seq) return; meta = m || { title: '' }; }
+      drawPrev();
+    }
+    let t = 0;
+    inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(check, 250); });
+    inp.addEventListener('paste', () => setTimeout(check, 0));
+    go.onclick = async () => {
+      if (!cur || bannedStop()) return;
+      go.disabled = true; go.textContent = 'Wird gepostet…';
+      const thumb = meta?.image && THUMB_OK.test(meta.image) ? meta.image : thumbFor(cur.source, cur.id);
+      const row = { id: crypto.randomUUID(), kind: 'link', source: cur.source, ext_id: cur.id, ext_url: cur.url, ext_title: meta?.title || null, ext_thumb: thumb || null,
+                    description: desc.value.trim().slice(0, LIM.desc), user_id: C.me.id };
+      const { data, error } = await C.sb.from('videos').insert(row).select('id').single();
+      go.textContent = 'Posten';
+      if (error) {
+        go.disabled = false;
+        if (/schon im Feed|duplicate|videos_link_once/i.test(error.message)) { await load(); return say('Dieses Video ist schon im Feed.', true); }
+        if (C.isMissingColumn?.(error) || /column .*kind|schema cache/i.test(error.message)) return say('Links gehen erst, wenn der Admin migration-25.sql ausgeführt hat.', true);
+        return fail(error, 'Posten fehlgeschlagen');
+      }
+      C.closeModal(); C.toast('Im Feed gepostet');
+      await load();
+      if (V.visible && data?.id) jumpTo(data.id);
+    };
+    if (prefill) { inp.value = prefill; check(); } else setTimeout(() => inp.focus(), 50);
+  });
+}
+
+/* ---------- Mitteilungen (Glocke) ---------- */
+const NOTIF_TEXT = {
+  like: (who, n) => n > 1 ? `Dein Video gefällt ${who} und ${n - 1} ${n === 2 ? 'weiteren Person' : 'weiteren'}` : `Dein Video gefällt ${who}`,
+  comment: (who, n) => n > 1 ? `${who} und ${n - 1} ${n === 2 ? 'weitere Person haben' : 'weitere haben'} dein Video kommentiert` : `${who} hat dein Video kommentiert`,
+  reply: (who, n) => n > 1 ? `${who} und ${n - 1} ${n === 2 ? 'weitere Person haben' : 'weitere haben'} auf deinen Kommentar geantwortet` : `${who} hat auf deinen Kommentar geantwortet`,
+  follow: (who, n) => n > 1 ? `${who} und ${n - 1} ${n === 2 ? 'weitere Person folgen' : 'weitere folgen'} dir jetzt` : `${who} folgt dir jetzt`,
+  new_video: who => `${who} hat ein neues Video gepostet`,
+};
+function openNotifs() {
+  if (V.ext === false) return C.toast('Mitteilungen gehen erst, wenn der Admin migration-25.sql ausgeführt hat');
+  C.openModal(box => {
+    box.classList.add('vn-box');
+    const h = C.mk('div', 'vn-head'); h.append(C.mk('h3', null, 'Mitteilungen'));
+    const gear = vbtn('icon vn-gear', 'gear', 'Push-Einstellungen für Videos', () => prefsSheet()); h.append(gear);
+    const list = C.mk('div', 'vn-list'); list.append(C.mk('p', 'vf-note', 'Lade…'));
+    box.append(h, list);
+    (async () => {
+      const { data, error } = await C.sb.from('video_notifications').select('id,kind,video_id,actor_ids,actor_count,comment_id,body,created_at,updated_at,read_at')
+        .eq('user_id', C.me.id).order('updated_at', { ascending: false }).limit(60);
+      if (error) { list.replaceChildren(C.mk('p', 'vf-note bad', errText(error))); return; }
+      const rows = data || [];
+      await Promise.all([...new Set(rows.flatMap(r => r.actor_ids || []))].map(u => C.userOf(u).catch(() => null)));
+      list.replaceChildren();
+      if (!rows.length) list.append(emptyState('Noch keine Mitteilungen', 'Hier siehst du, wenn jemand deine Videos liked, kommentiert oder dir folgt.'));
+      rows.forEach(r => list.append(notifRow(r)));
+      if (rows.some(r => !r.read_at)) {
+        const { error: e2 } = await C.sb.rpc('video_notifs_read', { p_kinds: null });
+        if (!e2) { V.counts = { new_videos: 0, activity: 0 }; paintCounts(); }
+      }
+    })();
+  });
+}
+function notifRow(r) {
+  const actor = r.actor_ids?.[0], u = C.users.get(actor), n = Math.max(1, Number(r.actor_count) || 1);
+  const row = C.mk('button', 'vn-row' + (r.read_at ? '' : ' unread')); row.type = 'button';
+  row.append(C.avatar(u || { username: '?' }, 'sm'));
+  const t = C.mk('div', 'grow');
+  t.append(C.mk('span', 'vn-text', (NOTIF_TEXT[r.kind] || (w => w))(u?.username || 'Jemand', n)));
+  if (r.body && (r.kind === 'comment' || r.kind === 'reply')) t.append(C.mk('span', 'vn-body', `„${r.body}“`));
+  t.append(C.mk('small', null, fmtRel(r.updated_at || r.created_at)));
+  row.append(t);
+  const v = r.video_id && V.all.get(r.video_id);
+  if (r.kind === 'follow' && actor) {
+    if (!V.following.has(actor) && actor !== C.me.id) { const fb = followBtn(actor); fb.textContent = 'Zurückfolgen'; row.append(fb); }
+    row.onclick = () => openUser(actor);
+  } else {
+    if (v) { const th = C.mk('span', 'vn-th'); setThumb(th, v); row.append(th); }
+    row.onclick = () => {
+      if (!r.video_id || !V.all.has(r.video_id)) return C.toast('Dieses Video gibt es nicht mehr');
+      C.closeModal(); show(C, V.root).then(() => { jumpTo(r.video_id); if (r.kind === 'comment' || r.kind === 'reply') setTimeout(() => openComments(r.video_id), 350); });
+    };
+  }
+  return row;
+}
+
+/* ---------- Push-Einstellungen für Videos ---------- */
+async function prefsSheet() {
+  const { data, error } = await C.sb.rpc('video_get_prefs', {});
+  C.openModal(box => {
+    box.append(C.mk('h3', null, 'Mitteilungen für Videos'));
+    if (error) { box.append(C.mk('p', 'hint bad', /video_get_prefs|PGRST202|function/i.test(error.message || '') ? 'Geht erst, wenn der Admin migration-25.sql ausgeführt hat.' : errText(error))); return; }
+    box.append(C.mk('p', 'hint', 'Push-Mitteilungen aufs Gerät (wenn unter Einstellungen → Mitteilungen die Hinweise an sind). In der App unter der Glocke siehst du immer alles. Mehrere Likes oder Kommentare zum selben Video kommen gebündelt als eine Mitteilung.'));
+    const g = C.mk('div', 'sgrp');
+    const p = { ...data };
+    [['likes', 'Likes auf meine Videos'], ['comments', 'Kommentare und Antworten'], ['follows', 'Neue Follower'], ['new_videos', 'Neue Videos von Leuten, denen ich folge']].forEach(([k, label]) => {
+      const r = C.mk('div', 'srow'), t = C.mk('div', 'grow'); t.append(C.mk('span', null, label));
+      const b = C.mk('button', 'sw'); b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-label', label); b.append(C.mk('span', 'knob'));
+      const set = v => { b.classList.toggle('on', !!v); b.setAttribute('aria-checked', v ? 'true' : 'false'); };
+      set(p[k] !== false);
+      b.onclick = async () => {
+        const nv = !(p[k] !== false); set(nv); b.disabled = true;
+        const { data: d2, error: e2 } = await C.sb.rpc('video_set_prefs', { p: { [k]: nv } });
+        b.disabled = false;
+        if (e2) { set(!nv); return fail(e2, 'Speichern fehlgeschlagen'); }
+        Object.assign(p, d2 || { [k]: nv });
+      };
+      r.append(t, b); g.append(r);
+    });
+    box.append(g);
+  });
+}
+
+/* ---------- Profil einer Person (Videos, Follower) ---------- */
+async function openUser(uid) {
+  await C.userOf(uid).catch(() => null);
+  const u = C.users.get(uid), mine = uid === C.me.id;
+  const list = [...V.all.values()].filter(v => v.user_id === uid).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  C.openModal(box => {
+    box.classList.add('vp-box');
+    const head = C.mk('div', 'vp-head');
+    head.append(C.avatar(u || { username: '?' }, 'vp-av'));
+    const t = C.mk('div', 'grow'); t.append(C.mk('h3', null, u?.username || 'Unbekannt'));
+    const stats = C.mk('div', 'vg-stats');
+    const stat = (n, label, fn) => { const b = C.mk(fn ? 'button' : 'span', 'vg-stat2'); if (fn) { b.type = 'button'; b.onclick = fn; } b.append(C.mk('b', null, n == null ? '–' : cnt(n)), C.mk('small', null, label)); stats.append(b); return b; };
+    stat(list.length, list.length === 1 ? 'Video' : 'Videos');
+    const fo = stat(null, 'Follower', () => openFollowList(uid, 'followers'));
+    const fg = stat(null, 'Folgt', () => openFollowList(uid, 'following'));
+    stat(list.reduce((a, v) => a + Number(v.like_count || 0), 0), 'Likes');
+    t.append(stats); head.append(t); box.append(head);
+    followCounts(uid).then(c => { if (c) { fo.querySelector('b').textContent = cnt(c.followers); fg.querySelector('b').textContent = cnt(c.following); } });
+    if (!mine && V.ext !== false) {
+      const fb = followBtn(uid, true);
+      const orig = fb.onclick; fb.onclick = async e => { await orig(e); followCounts(uid).then(c => { if (c) fo.querySelector('b').textContent = cnt(c.followers); }); };
+      box.append(fb);
+    }
+    if (list.length) {
+      const g = gridOf(list); g.classList.add('vp-grid');
+      g.querySelectorAll('.vg-cell').forEach((c, i) => { c.onclick = () => { C.closeModal(); show(C, V.root).then(() => openPlayer(list.map(x => x.id), i)); }; });
+      box.append(g);
+    } else box.append(C.mk('p', 'vf-note', 'Noch keine Videos.'));
+  });
+}
+async function openFollowList(uid, which) {
+  if (V.ext === false) return;
+  const col = which === 'followers' ? 'follower_id' : 'followee_id', by = which === 'followers' ? 'followee_id' : 'follower_id';
+  const { data, error } = await C.sb.from('follows').select(`${col},created_at`).eq(by, uid).order('created_at', { ascending: false }).limit(500);
+  if (error) return fail(error, 'Laden fehlgeschlagen');
+  const ids = (data || []).map(r => r[col]);
+  await Promise.all(ids.map(u => C.userOf(u).catch(() => null)));
+  const name = uid === C.me.id ? null : C.users.get(uid)?.username;
+  C.openModal(box => {
+    box.append(C.mk('h3', null, which === 'followers' ? (name ? `Follower von ${name}` : 'Deine Follower') : (name ? `${name} folgt` : 'Du folgst')));
+    const l = C.mk('div', 'vfo-list');
+    ids.forEach(id => l.append(personRow(id)));
+    if (!ids.length) l.append(C.mk('p', 'vf-note', which === 'followers' ? 'Noch keine Follower.' : 'Noch niemandem gefolgt.'));
+    box.append(l);
+  });
+}
+
+/* ---------- Karte im Chat für geteilte Videos (#video=<id>) ---------- */
+const cardMemo = new Map();
+export async function chatCard(ctx, slot, id) {
+  C = C || ctx;
+  await loadCss();
+  if (!cardMemo.has(id)) cardMemo.set(id, ctx.sb.rpc('video_feed', { p_id: id }).then(({ data, error }) => (error ? undefined : data?.[0] || null)));
+  const v = await cardMemo.get(id);
+  if (v === undefined) { cardMemo.delete(id); return; }   // Fehler: der Link bleibt als Text stehen
+  const card = ctx.mk('button', 'vcard' + (v ? '' : ' gone')); card.type = 'button';
+  if (!v) { card.append(ctx.mk('span', 'vcard-t', 'Dieses Video gibt es nicht mehr')); card.disabled = true; slot.replaceChildren(card); return; }
+  await ctx.userOf(v.user_id).catch(() => null);
+  const th = ctx.mk('span', 'vcard-th'); th.append(vico('play'));
+  if (isLink(v)) { const t = linkThumb(v); if (t) th.style.backgroundImage = `url("${t.replace(/"/g, '%22')}")`; }
+  else if (v.poster_path) posterUrl(v.poster_path).then(u => { th.style.backgroundImage = `url("${u}")`; }, () => {});
+  const tx = ctx.mk('span', 'vcard-tx');
+  tx.append(ctx.mk('small', null, isLink(v) ? `${SOURCES[v.source]?.name || 'Video'} · im Videos-Tab` : 'Video im Videos-Tab'),
+    ctx.mk('b', null, v.description || v.ext_title || 'Video'), ctx.mk('span', null, `von ${ctx.users.get(v.user_id)?.username || 'Unbekannt'} · ♥ ${cnt(v.like_count)}`));
+  card.append(th, tx);
+  card.onclick = e => { e.stopPropagation(); location.hash = 'video=' + v.id; };
+  slot.replaceChildren(card);
 }
 
 /* ---------- Hochladen ---------- */

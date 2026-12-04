@@ -98,6 +98,15 @@ export function createClient() {
       updateUser: async o => { log('updateUser', o); await wait(); return M().updateUser ? M().updateUser(o) : { data: { user: { id: M().me } }, error: null }; },
     },
     from: t => new Q(t),
+    // Edge Functions: M().functions[name](body) antwortet, sonst „nicht ausgeliefert“ (404)
+    functions: {
+      invoke: async (name, o) => {
+        log('fn', name, o?.body); await wait();
+        const h = M().functions?.[name];
+        if (!h) return { data: null, error: { message: 'not found', context: { status: 404 } } };
+        try { return { data: await h(o?.body || {}), error: null }; } catch (e) { return { data: null, error: { message: e.message } }; }
+      },
+    },
     rpc: async (name, args) => {
       log('rpc', name, args);
       await wait();

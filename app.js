@@ -2,6 +2,7 @@ import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
+import { parseVideoLink, ownVideoId } from './video-links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
@@ -435,6 +436,7 @@ if ('serviceWorker' in navigator) {
   // Tipp auf eine Push-Benachrichtigung, während die App schon offen ist
   navigator.serviceWorker.addEventListener('message', e => {
     if (e.data?.type === 'open-room' && S.me && S.rooms.has(e.data.room)) openRoom(e.data.room);
+    if (e.data?.type === 'open-hash' && S.me && /^#(video|videos)=[\w-]+$/.test(e.data.hash || '')) location.hash = e.data.hash;   // Video-Mitteilungen
   });
 }
 const configured = SUPABASE_URL && !SUPABASE_URL.includes('DEIN') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('DEIN');
@@ -448,6 +450,12 @@ function openRoomFromHash() {
 }
 // Geteiltes Video: #video=<id>
 function openVideoFromHash() {
+  if (/#videos=notifs/.test(location.hash)) {   // Push "… gefällt dein Video": Glocke im Videos-Tab öffnen
+    history.replaceState(null, '', location.pathname + location.search);
+    setTab('vid');
+    videosModule().then(mod => mod.openNotifications(videoCtx(), $('#vid'))).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
+    return;
+  }
   const m = location.hash.match(/video=([0-9a-f-]{36})/i); if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
   setTab('vid');
@@ -550,7 +558,7 @@ async function startApp(user, consent) {
   S.hideOnline = lsGet('hide-online:' + user.id, '0') === '1';
   subscribe();
   renderRoomsNow();
-  loadSeen(); touchSeen();
+  loadSeen(); touchSeen(); refreshVidBadge(true);
   // Anrufe (calls.js) erst laden, wenn die Chatliste steht und der Browser kurz Luft hat
   idle(() => callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {}));
   const code = pendingJoin();
@@ -784,8 +792,40 @@ function videosModule() {
 }
 const videoCtx = () => ({
   sb: S.sb, me: S.me, mk, toast, openModal, closeModal, avatar, userOf, users: S.users,
-  isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned,
+  isSiteAdmin: () => S.siteAdmin, isBanned: () => S.banned, isBanError, setBanned, isMissingColumn,
+  rooms: () => S.rooms, roomTitle, roomAvatar, sendText: sendTextTo, setVidBadge,
 });
+// Rote Zahl am Videos-Tab (migration-25.sql): neue Videos von Leuten, denen man folgt, und Likes/Kommentare/Follower.
+// Eine kleine Abfrage beim Start, beim Zurückkommen in die App und alle 3 Minuten bei offener App; ohne Live-Kanal (Akku).
+const VB = { ok: true, t: 0 };
+function setVidBadge(n) {
+  const b = $('#tab-vid-badge'); if (!b) return;
+  b.textContent = n > 99 ? '99+' : String(n); b.classList.toggle('hidden', !n);
+}
+function refreshVidBadge(force) {
+  if (!S.me || !VB.ok || (!force && Date.now() - VB.t < 30000)) return;
+  VB.t = Date.now();
+  S.sb.rpc('video_badge', {}).then(({ data, error }) => {
+    if (error) { if (/video_badge|PGRST202|function/i.test((error.code || '') + (error.message || ''))) VB.ok = false; return; }
+    setVidBadge((Number(data?.new_videos) || 0) + (Number(data?.activity) || 0));
+  }, () => {});
+}
+setInterval(() => { if (!document.hidden) refreshVidBadge(); }, 180000);
+// Text an einen Chat schicken (geteilte Videos), ohne den Chat zu öffnen
+async function sendTextTo(rid, body) {
+  const base = { room_id: rid, user_id: S.me.id, body };
+  let { data, error } = await S.sb.from('messages').insert({ ...base, client_id: crypto.randomUUID() }).select('*, reactions(emoji,user_id)').single();
+  if (error && isMissingColumn(error)) ({ data, error } = await S.sb.from('messages').insert(base).select('*, reactions(emoji,user_id)').single());
+  if (error) throw error;
+  addIncoming(data, true);
+  return data;
+}
+// Karte im Chat für ein geteiltes Video aus dem Videos-Tab
+function videoSlot(id) {
+  const slot = mk('div', 'vcard-slot');
+  videosModule().then(mod => mod.chatCard(videoCtx(), slot, id)).catch(() => {});
+  return slot;
+}
 const TABS = {
   games: () => gamesModule().then(m => m.show()).catch(e => toast('Spiele konnten nicht geladen werden: ' + (e.message || e))),
   sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
@@ -1400,10 +1440,13 @@ function msgEl(m, first, last) {
   else if (poll) b.append(poll);
   else if (m.body && m.media_type !== 'sound') {
     const sys = isSysMsg(m.body), body = mk('div', 'body' + (sys ? ' sys' : ''));
-    if (sys) body.textContent = m.body; else body.append(richText(m.body));
+    const ov = !sys && !m.media_type && !tmp ? ownVideoId(m.body) : null;
+    // Geteiltes Video: Die Karte ersetzt den langen Link im Text
+    if (sys) body.textContent = m.body; else body.append(richText(ov ? (m.body.replace(/\s*\S*#video=[0-9a-f-]{36}\S*/i, '').trim() || '🎬') : m.body));
     b.append(body);
-    const lu = !sys && !m.media_type && !tmp ? previewUrl(m.body) : null;
-    if (lu) {
+    const lu = !sys && !m.media_type && !tmp && !ov ? previewUrl(m.body) : null;
+    if (ov) b.append(videoSlot(ov));
+    else if (lu) {
       const hit = LP.done.get(lu);
       if (hit) b.append(lpCard(lu, hit, settle));
       else if (hit === undefined) lpGet(lu).then(d => { if (d) lpInsert(m, lu, d); });
@@ -1443,6 +1486,11 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
     if (!S.banned && !m.game_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
+    const vl = !S.banned && VB.ok && !m.media_type && !m.game_id && !m.call_id && typeof m.body === 'string' ? parseVideoLink(m.body) : null;
+    if (vl) acts.append(iconBtn('film', 'In Videos posten', ev => {   // YouTube-/TikTok-Link aus dem Chat in den Videos-Feed
+      ev.stopPropagation(); el.classList.remove('sel');
+      videosModule().then(mod => mod.postLink(videoCtx(), $('#vid'), vl.url)).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
+    }));
     if (mine && m.body && !poll && !m.game_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
     if (!mine && !m.game_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
@@ -2300,7 +2348,7 @@ document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
   clearTimeout(RT.sleepT);
   if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); SEEN.t = 0; touchSeen(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
-  touchSeen(); checkFragen();
+  touchSeen(); checkFragen(); refreshVidBadge();
   if (RT.asleep || RT.closing) { wake(); RT.hiddenAt = 0; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
   if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
@@ -2823,6 +2871,10 @@ $('#btn-set').onclick = () => openModal(box => {
     try { await pushSubscribe(); toast('Push-Nachrichten sind aktiv'); }
     catch (err) { toast('Push konnte nicht eingerichtet werden: ' + (err.message || err)); }
   }, !hasN), hasN ? 'Auch bei geschlossener App' : 'Nicht verfügbar. Installiere die App über Teilen → Zum Home-Bildschirm.');
+  const vr = row(g3, 'Videos', ico('chev'), 'Likes, Kommentare, Follower und neue Videos', 'clk');
+  vr.setAttribute('role', 'button'); vr.tabIndex = 0;
+  const openVp = () => videosModule().then(mod => mod.openPrefs(videoCtx())).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
+  vr.onclick = openVp; vr.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openVp(); } };
 
   const gl = group('Rechtliches und Daten');
   [['agb', 'Nutzungsbedingungen'], ['datenschutz', 'Datenschutzerklärung'], ['impressum', 'Impressum'], ['jugendschutz', 'Jugendschutz und Hilfe']].forEach(([k, t]) => {

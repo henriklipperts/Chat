@@ -1,6 +1,8 @@
 // Edge Function send-push
 // Wird vom Datenbank-Trigger "messages_push" bei jeder neuen Nachricht aufgerufen
 // und verschickt Web-Push-Nachrichten an alle anderen Mitglieder des Raums.
+// Außerdem vom Trigger "video_notifications_push" (migration-25.sql): Likes, Kommentare, neue Follower
+// und neue Videos von Leuten, denen man folgt, an genau eine Person (abschaltbar in video_prefs).
 //
 // Deploy:  supabase functions deploy send-push --no-verify-jwt
 // Secrets: WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
@@ -78,8 +80,12 @@ Deno.serve(async (req) => {
     return json(500, { error: "vapid not configured" });
   }
 
-  let payload: { type?: string; record?: MessageRecord };
+  let payload: { type?: string; table?: string; record?: MessageRecord };
   try { payload = await req.json(); } catch { return json(400, { error: "invalid json" }); }
+  if (payload.table === "video_notifications") {
+    if (payload.type !== "INSERT") return json(200, { skipped: "not new" });
+    return await videoPush(payload.record as unknown as VideoNotification);
+  }
   const m = payload.record;
   if (payload.type !== "INSERT" || !m?.room_id || !m.user_id) return json(200, { skipped: "not a new message" });
 
@@ -164,3 +170,55 @@ Deno.serve(async (req) => {
 
   return json(200, { sent, removed, failed });
 });
+
+// ---------- Video-Mitteilungen (migration-25.sql) ----------
+interface VideoNotification {
+  id: number;
+  user_id: string;
+  kind: "like" | "comment" | "reply" | "follow" | "new_video";
+  video_id: string | null;
+  actor_ids: string[] | null;
+  body: string | null;
+}
+const PREF: Record<string, string> = { like: "push_likes", comment: "push_comments", reply: "push_comments", follow: "push_follows", new_video: "push_new_videos" };
+
+async function videoPush(n: VideoNotification): Promise<Response> {
+  if (!n?.user_id || !PREF[n.kind]) return json(200, { skipped: "invalid" });
+  const { data: prefs } = await sb.from("video_prefs").select("*").eq("user_id", n.user_id).maybeSingle();
+  if (prefs && (prefs as Record<string, unknown>)[PREF[n.kind]] === false) return json(200, { skipped: "turned off" });
+  const { data: subs, error: eS } = await sb.from("push_subscriptions").select("endpoint,p256dh,auth").eq("user_id", n.user_id);
+  if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
+  if (!subs?.length) return json(200, { sent: 0 });
+  const actor = n.actor_ids?.[0];
+  const [{ data: who }, { data: video }] = await Promise.all([
+    actor ? sb.from("profiles").select("username,avatar_path").eq("id", actor).maybeSingle() : Promise.resolve({ data: null }),
+    n.video_id ? sb.from("videos").select("description,ext_title").eq("id", n.video_id).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const name = (who as { username?: string } | null)?.username ?? "Jemand";
+  const v = video as { description?: string; ext_title?: string } | null;
+  const what = clip(v?.description || v?.ext_title || "", 80);
+  const text: Record<string, [string, string]> = {
+    like: [`❤️ Dein Video gefällt ${name}`, what || "Tippe, um es anzusehen"],
+    comment: [`💬 ${name} hat dein Video kommentiert`, clip(n.body ?? "")],
+    reply: [`💬 ${name} hat auf deinen Kommentar geantwortet`, clip(n.body ?? "")],
+    follow: [`${name} folgt dir jetzt`, "Videos · Tippe, um zurückzufolgen"],
+    new_video: [`🎬 ${name} hat ein neues Video gepostet`, what || "Tippe, um es anzusehen"],
+  };
+  const [title, body] = text[n.kind];
+  const avatarPath = (who as { avatar_path?: string } | null)?.avatar_path;
+  const icon = avatarPath ? `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/avatars/${avatarPath}` : undefined;
+  const url = n.kind === "follow" || !n.video_id ? "#videos=notifs" : `#video=${n.video_id}`;
+  const msg = JSON.stringify({ title, body, tag: `vid-${n.kind}-${n.video_id ?? "f"}`, url, icon });
+  let sent = 0, removed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, msg, { TTL: 60 * 60 * 24, urgency: "normal" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) { await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); removed++; }
+      else console.error("push failed", code, (e as Error).message);
+    }
+  }));
+  return json(200, { sent, removed, video: true });
+}

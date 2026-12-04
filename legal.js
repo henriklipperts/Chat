@@ -5,7 +5,7 @@
 import { BETREIBER as B } from './config.js';
 
 // Neue Version = alle sehen beim nächsten Start den Zustimmungs-Dialog. Bei inhaltlichen Änderungen hochsetzen.
-export const LEGAL_VERSION = '2026-12-04';
+export const LEGAL_VERSION = '2026-12-04b';
 const STAND = '4. Dezember 2026';
 
 let C = null;   // Hilfen aus app.js: sb, mk, ico, toast, openModal, closeModal, me, profile
@@ -79,7 +79,7 @@ const PAGES = {
       'Konto: Benutzername, Passwort (nur verschlüsselt als Hash gespeichert), Zeitpunkt der Registrierung, freiwillig Profilbild, Status und Avatar-Farbe. Eine E-Mail-Adresse wird nicht abgefragt: Für die Anmeldung legt die App intern eine zufällige Kennung an, an die nie eine Mail geht. Ältere Konten, die noch mit E-Mail-Adresse erstellt wurden, werden bei der nächsten Anmeldung umgestellt; die E-Mail-Adresse wird dabei gelöscht.',
       'Wiederherstellungscode: freiwillig, nur verschlüsselt als Hash gespeichert, dazu die Zahl falscher Eingaben (gegen Ausprobieren). Setzt der Betreiber dein Passwort zurück, wird das im Moderationsprotokoll vermerkt, das Passwort selbst nicht.',
       'Zustimmung: Version der Texte, Zeitpunkt, Altersgruppe (16+ oder 13–15) und ob die Eltern zugestimmt haben.',
-      'Inhalte: Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Antworten, angepinnte Nachrichten, Umfragen und Stimmen, Spiele und Schach-Wertung, Sounds und Favoriten, Videos, Kommentare, Likes und gespeicherte Videos.',
+      'Inhalte: Nachrichten, Fotos, Sprachnachrichten, Reaktionen, Antworten, angepinnte Nachrichten, Umfragen und Stimmen, Spiele und Schach-Wertung, Sounds und Favoriten, Videos und Video-Links, Kommentare, Likes, gespeicherte Videos, wem du folgst und Mitteilungen zu Videos (werden nach 60 Tagen gelöscht).',
       'Nutzungsdaten: in welchen Chats du bist, Zeitpunkte von Nachrichten, bis wohin du gelesen hast (sehen die anderen im Chat als Lesebestätigung), Einladungslinks.',
       'Online-Status: Ob du die App gerade offen hast, wird nur live an andere übertragen. Gespeichert wird ein einziger Zeitpunkt, wann du zuletzt online warst (er wird jeweils überschrieben). In den Einstellungen unter „Online-Status zeigen“ kannst du das ausschalten: Dann sehen andere weder, ob du online bist, noch wann zuletzt, und der Zeitpunkt wird gelöscht und nicht mehr gespeichert. „Schreibt gerade“ wird nur live übertragen, nicht gespeichert.',
       'Videoanrufe: wer wann einen Anruf gestartet hat, beigetreten ist oder abgelehnt hat und wie lange er dauerte. Für den Verbindungsaufbau werden kurzzeitig technische Verbindungsdaten (inkl. IP-Adressen) über die Datenbank ausgetauscht. Bild und Ton gehen verschlüsselt direkt zwischen den Geräten und werden nicht aufgezeichnet oder gespeichert.',
@@ -99,10 +99,11 @@ const PAGES = {
     ]],
     ['h', '4. Wer die Daten bekommt'],
     ['ul', [
-      'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sehen alle angemeldeten Nutzer.',
+      'Andere Nutzer: Mitglieder eines Chats sehen dessen Inhalte. Profil (Name, Bild, Status, Online-Status und „zuletzt online“, sofern du sie nicht verbirgst), Sounds und Videos samt Kommentaren sowie wer wem folgt sehen alle angemeldeten Nutzer.',
       'Betreiber (Site-Admin): sieht zur Moderation Kennzahlen, Nutzerlisten (ohne Anmeldekennung oder E-Mail-Adressen) und Inhalte von Gruppen. Privatchats kann er nicht lesen, das verhindert die Datenbank. Ausnahme: Nachrichten, die jemand meldet. Antworten auf seine Fragen sieht er mit Namen.',
       'Supabase Inc. (USA) betreibt als Auftragsverarbeiter Datenbank, Dateispeicher, Anmeldung und Server-Funktionen. Speicherort der Daten: {supabaseRegion}. Für mögliche Zugriffe aus den USA gelten die EU-Standardvertragsklauseln des Auftragsverarbeitungsvertrags von Supabase.',
       'GitHub Inc. (USA, GitHub Pages) liefert die Dateien der App aus und erhält dabei technische Daten wie die IP-Adresse.',
+      'Video-Links im Videos-Tab (YouTube, TikTok, Instagram, Vimeo): Gespeichert werden nur Link, Titel und die Adresse des Vorschaubilds, nicht das Video. Beim Ansehen lädt die App den offiziellen Player und das Vorschaubild direkt vom jeweiligen Anbieter (Google/YouTube im erweiterten Datenschutzmodus über youtube-nocookie.com, TikTok, Meta/Instagram, Vimeo, teils mit Sitz in den USA oder China). Diese Anbieter erhalten dabei deine IP-Adresse und Gerätedaten und können eigene Cookies oder ähnliche Techniken nutzen; es gelten ihre Datenschutzerklärungen. Ein Player wird erst geladen, wenn das Video im Feed auf dem Bildschirm ist (Instagram erst nach Tippen auf „Hier abspielen“). Für Titel und Vorschaubild ruft der Server (Supabase) die Seite des Links einmal auf.',
       'Videoanrufe: Cloudflare und Google stellen Server bereit, über die Geräte ihre öffentliche Adresse ermitteln (STUN). Klappt keine direkte Verbindung, leitet Cloudflare das verschlüsselte Bild und den Ton weiter (TURN), ohne es lesen zu können.',
       'Push-Nachrichten laufen über den Push-Dienst deines Geräteherstellers (Apple, Google oder Mozilla). Er sieht dabei Absender-Name und Vorschau der Nachricht.',
       'Behörden nur, wenn eine gesetzliche Pflicht besteht.',

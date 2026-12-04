@@ -238,6 +238,8 @@ async function swipe(page, dir = 1) {
   // Teilen-Link (kein navigator.share im Headless-Chromium → Zwischenablage)
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   await c1.locator('.vf-rb[aria-label="Teilen"]').click(); await page.waitForTimeout(200);
+  ok(await page.locator('.vf-mbtn', { hasText: 'In einen Chat senden' }).count() === 1, 'Teilen: In einen Chat senden angeboten');
+  await page.locator('.vf-mbtn', { hasText: /Link kopieren|Teilen/ }).click(); await page.waitForTimeout(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''));
   ok(/#video=a\d000000-/.test(clip), 'Teilen: Link mit #video=<id>');
 
@@ -248,7 +250,9 @@ async function swipe(page, dir = 1) {
   ok(!(await activeVideo(page)).paused, 'Zurück im Tab: spielt weiter');
 
   // Gespeichert
-  await page.click('.vf-seg button[data-k="saved"]');
+  await page.click('.vf-seg button[data-k="mine"]');
+  await page.waitForSelector('.vg-sub');
+  await page.locator('.vg-sub button', { hasText: 'Gespeichert' }).click();
   await page.waitForSelector('.vg-cell');
   ok(await page.locator('.vg-cell').count() === 2, 'Gespeichert: 2 Videos im Raster');
   ok(await page.evaluate(() => [...document.querySelectorAll('#vid video')].length === 0), 'Feed beim Wechsel aufgeräumt');
@@ -261,7 +265,7 @@ async function swipe(page, dir = 1) {
   ok(await page.locator('.vf-player').count() === 0 && await page.locator('.vg-cell').count() === 2, 'Zurück zum Raster');
 
   // Meine
-  await page.click('.vf-seg button[data-k="mine"]');
+  await page.locator('.vg-sub button', { hasText: 'Meine Videos' }).click();
   await page.waitForSelector('.vg-info');
   ok((await page.locator('.vg-info').textContent()).includes('1 Video'), 'Meine: 1 Video');
   // Eigenes Video löschen
@@ -279,6 +283,9 @@ async function swipe(page, dir = 1) {
   // Hochladen: zu lang
   await page.click('.vf-up');
   await page.waitForSelector('.vu-pick');
+  ok(await page.locator('.vu-pick button', { hasText: 'Link einfügen' }).count() === 1, 'Plus: Link einfügen oder hochladen');
+  await page.locator('.vu-pick button', { hasText: 'Video hochladen' }).click();
+  await page.waitForSelector('.vu-pick button >> text=Aus Galerie wählen');
   ok((await page.locator('.box').textContent()).includes('Noch 386 MB von 500 MB'), 'Hochladen: freier Videospeicher angezeigt');
   await shot(page, 'videos-handy-hell-hochladen');
   let fc = page.waitForEvent('filechooser');
@@ -355,7 +362,8 @@ async function swipe(page, dir = 1) {
 {
   const { page, ctx } = await newPage({ full: true, tab: 'vid' }, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
   await page.waitForSelector('.vf-item.playing', { timeout: 8000 });
-  await page.click('.vf-up'); await page.waitForSelector('.box h3');
+  await page.click('.vf-up'); await page.waitForSelector('.vu-pick');
+  await page.locator('.vu-pick button', { hasText: 'Video hochladen' }).click(); await page.waitForTimeout(300);
   ok((await page.locator('.box').textContent()).includes('Speicher für Videos ist voll') && await page.locator('.vu-pick').count() === 0, 'Speicher voll: kein Hochladen, Hinweis');
   await shot(page, 'videos-handy-hell-speicher-voll');
   await ctx.close();

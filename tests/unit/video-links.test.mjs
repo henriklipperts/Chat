@@ -1,0 +1,33 @@
+// Prüft video-links.js (Erkennen von YouTube-, TikTok-, Instagram- und Vimeo-Links).  Aufruf: node tests/unit/video-links.test.mjs
+import { parseVideoLink, ownVideoId, embedUrl, thumbFor, playerMessage, feedScore } from '../../video-links.js';
+let fails = 0;
+const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) fails++; };
+const p = t => parseVideoLink(t);
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+ok(eq(p('schau mal https://youtube.com/shorts/dQw4w9WgXcQ?si=abc'), { source: 'youtube', id: 'dQw4w9WgXcQ', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', short: true }), 'YouTube Shorts mit Tracking-Parameter');
+ok(p('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s')?.id === 'dQw4w9WgXcQ', 'YouTube watch?v=');
+ok(p('https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ')?.id === 'dQw4w9WgXcQ', 'YouTube v= nicht an erster Stelle');
+ok(p('https://youtu.be/dQw4w9WgXcQ')?.url === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtu.be');
+ok(p('m.youtube.com/shorts/dQw4w9WgXcQ')?.source === 'youtube', 'ohne https, m.youtube');
+ok(p('https://youtu.be/dQw4w9WgXcQX') === null, 'zu lange YouTube-Kennung');
+ok(eq(p('https://www.tiktok.com/@max.muster/video/7234567890123456789?is_from_webapp=1'), { source: 'tiktok', id: '7234567890123456789', url: 'https://www.tiktok.com/@max.muster/video/7234567890123456789' }), 'TikTok');
+ok(eq(p('https://vm.tiktok.com/ZMabc123/'), { source: 'tiktok', id: null, url: 'https://vm.tiktok.com/ZMabc123/', resolve: true }), 'TikTok-Kurzlink muss aufgelöst werden');
+ok(p('https://www.instagram.com/reels/C1a2B3c4D5e/?igsh=xyz')?.url === 'https://www.instagram.com/reel/C1a2B3c4D5e/', 'Instagram Reels');
+ok(p('https://www.instagram.com/p/C1a2B3c4D5e/')?.url === 'https://www.instagram.com/p/C1a2B3c4D5e/', 'Instagram Beitrag');
+ok(p('https://vimeo.com/76979871')?.id === '76979871', 'Vimeo');
+ok(p('https://evil.example/youtube.com/shorts/dQw4w9WgXcQ')?.id === 'dQw4w9WgXcQ', 'Kennung wird übernommen, Adresse neu gebaut');
+ok(p('https://evil.example/youtube.com/shorts/dQw4w9WgXcQ').url.startsWith('https://www.youtube.com/'), 'nie die fremde Adresse');
+ok(p('erst https://vimeo.com/76979871 dann https://youtu.be/dQw4w9WgXcQ')?.source === 'vimeo', 'erster Link zählt');
+ok(p('kein Link hier') === null && p('https://example.com/watch?v=dQw4w9WgXcQ') === null, 'andere Seiten: kein Video');
+ok(ownVideoId('https://x.github.io/Chat/#video=A1000000-0000-0000-0000-000000000001') === 'a1000000-0000-0000-0000-000000000001', 'eigener Video-Link');
+ok(ownVideoId('#video=123') === null, 'kaputter eigener Link');
+ok(embedUrl('youtube', 'dQw4w9WgXcQ').startsWith('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&mute=1'), 'YouTube ohne Cookies, stumm');
+ok(embedUrl('tiktok', '7234567890123456789').startsWith('https://www.tiktok.com/player/v1/'), 'TikTok-Player');
+ok(thumbFor('youtube', 'dQw4w9WgXcQ') === 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' && thumbFor('tiktok', '1') === null, 'Vorschaubild');
+ok(JSON.parse(playerMessage('youtube', 'pause')).func === 'pauseVideo' && playerMessage('tiktok', 'mute').type === 'mute' && playerMessage('instagram', 'pause') === null, 'Player-Befehle');
+ok(feedScore({ likes: 10, ageH: 5 }) > feedScore({ likes: 0, ageH: 5 }), 'mehr Likes = weiter vorn');
+ok(feedScore({ likes: 2, ageH: 1 }) > feedScore({ likes: 2, ageH: 200 }), 'neuer = weiter vorn');
+ok(feedScore({ likes: 1, ageH: 3, following: true }) > feedScore({ likes: 1, ageH: 3 }), 'gefolgt = weiter vorn');
+console.log(fails ? `\n${fails} FEHLER` : '\nALLE VIDEO-LINK-TESTS BESTANDEN');
+process.exit(fails ? 1 : 0);

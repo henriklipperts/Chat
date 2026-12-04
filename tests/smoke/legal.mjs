@@ -45,7 +45,7 @@ function setup(sc) {
     rpc: {
       is_site_admin: () => sc.user === 'admin',
       username_free: () => true,
-      legal_status: () => sc.consent === 'none' ? null : sc.consent === 'old' ? { version: '2020-01-01', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) } : { version: '2026-12-04', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) },
+      legal_status: () => sc.consent === 'none' ? null : sc.consent === 'old' ? { version: '2020-01-01', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) } : { version: '2026-12-04b', age_group: '16+', parent_consent: false, accepted_at: iso(9e8) },
       accept_terms: () => new Date().toISOString(),
       report_content: () => 'ok',
       export_my_data: () => ({ konto: { id: me }, nachrichten: [{ text: 'Hör auf damit' }] }),
@@ -108,7 +108,7 @@ const browser = await chromium.launch();
   await page.click('#a-go');
   await page.waitForTimeout(200);
   const su = await page.evaluate(() => window.__calls.find(c => c[0] === 'signUp'));
-  ok(su && su[1].options.data.legal_version === '2026-12-04' && su[1].options.data.age_group === '13-15' && su[1].options.data.parent_consent === true, 'signUp schickt Version, Altersgruppe und Eltern-Zustimmung mit');
+  ok(su && su[1].options.data.legal_version === '2026-12-04b' && su[1].options.data.age_group === '13-15' && su[1].options.data.parent_consent === true, 'signUp schickt Version, Altersgruppe und Eltern-Zustimmung mit');
   await page.click('#auth .lg-links a:has-text("Impressum")');
   await page.waitForSelector('.lg-view:not(.hidden)');
   ok((await page.locator('.lg-text').innerText()).includes('§ 5 Digitale-Dienste-Gesetz'), 'Impressum öffnet sich ohne Anmeldung');
@@ -141,7 +141,7 @@ const browser = await chromium.launch();
   await page.check('.lg-gate #lg-terms'); await page.click('.lg-gate .gold');
   await page.waitForSelector('#app:not(.hidden)');
   const ac = await calls(page, 'accept_terms');
-  ok(ac.length === 1 && ac[0][2].p_version === '2026-12-04' && ac[0][2].p_age === '16+', 'accept_terms mit Version und Alter');
+  ok(ac.length === 1 && ac[0][2].p_version === '2026-12-04b' && ac[0][2].p_age === '16+', 'accept_terms mit Version und Alter');
   ok(await page.locator('.lg-gate').count() === 0, 'Dialog verschwindet');
   await ctx.close();
 }

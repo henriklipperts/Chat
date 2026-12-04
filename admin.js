@@ -923,13 +923,15 @@ function tabVideos(wrap) {
     load: (_, off) => rpc('admin_list_videos', { p_reported: reported, p_limit: PAGE, p_offset: off }),
     item: v => {
       const li = C.mk('div', 'li adm-li'), th = C.mk('div', 'adm-vthumb');
-      if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) th.style.backgroundImage = `url("${u}")`; });
+      const isLink = v.kind === 'link', srcName = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', vimeo: 'Vimeo' }[v.source] || 'Link';
+      if (isLink) { if (/^https:\/\//.test(v.ext_thumb || '')) th.style.backgroundImage = `url("${v.ext_thumb.replace(/"/g, '%22')}")`; }
+      else if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) th.style.backgroundImage = `url("${u}")`; });
       li.append(th);
       const t = C.mk('div', 'grow'), nm = C.mk('b', null, v.username || 'gelöschtes Konto');
       if (Number(v.open_reports)) nm.append(C.mk('span', 'adm-pill bad', `${num(v.open_reports)} gemeldet`));
       t.append(nm);
-      if (v.description) t.append(C.mk('span', 'stat adm-wrap-text', v.description));
-      t.append(C.mk('span', 'stat', `${Math.round(v.duration)} s · ${bytes(v.size_bytes)} · ${num(v.likes)} Likes · ${num(v.comments)} Kommentare · ${fmtRel(v.created_at)}`));
+      if (v.description || v.ext_title) t.append(C.mk('span', 'stat adm-wrap-text', v.description || v.ext_title));
+      t.append(C.mk('span', 'stat', `${isLink ? 'Link · ' + srcName : `${Math.round(v.duration)} s · ${bytes(v.size_bytes)}`} · ${num(v.likes)} Likes · ${num(v.comments)} Kommentare · ${fmtRel(v.created_at)}`));
       li.append(t, chev()); li.onclick = () => openVideoAdmin(v); return li;
     },
   });
@@ -946,10 +948,19 @@ async function openVideoAdmin(v) {
   await Promise.all([...new Set(comments.map(c => c.user_id))].map(async id => { const { data } = await C.sb.from('profiles').select('id,username').eq('id', id).maybeSingle(); if (data) names.set(id, data.username); }));
   C.openModal(box => {
     box.append(C.mk('h3', null, 'Video von ' + (v.username || 'gelöschtem Konto')));
-    const vid = document.createElement('video'); vid.className = 'adm-video'; vid.controls = true; vid.playsInline = true; vid.preload = 'metadata';
-    videoSigned(v.path).then(u => { if (u) vid.src = u; });
-    if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) vid.poster = u; });
-    box.append(vid);
+    if (v.kind === 'link') {
+      // Link-Video (migration-25.sql): nur Vorschaubild und Link zum Original, kein Player im Admin-Bereich
+      const th = C.mk('div', 'adm-vthumb adm-vlink');
+      if (/^https:\/\//.test(v.ext_thumb || '')) th.style.backgroundImage = `url("${v.ext_thumb.replace(/"/g, '%22')}")`;
+      box.append(th);
+      if (v.ext_title) box.append(C.mk('p', 'adm-wrap-text', v.ext_title));
+      const a = C.mk('a', 'ghost adm-open', 'Original öffnen'); a.href = v.ext_url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; box.append(a);
+    } else {
+      const vid = document.createElement('video'); vid.className = 'adm-video'; vid.controls = true; vid.playsInline = true; vid.preload = 'metadata';
+      videoSigned(v.path).then(u => { if (u) vid.src = u; });
+      if (v.poster_path) videoSigned(v.poster_path).then(u => { if (u) vid.poster = u; });
+      box.append(vid);
+    }
     if (v.description) box.append(C.mk('p', 'adm-wrap-text', v.description));
     box.append(C.mk('h4', null, `Offene Meldungen (${reports.length})`));
     if (!reports.length) box.append(C.mk('p', null, 'Keine.'));
