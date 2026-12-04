@@ -435,6 +435,7 @@ if ('serviceWorker' in navigator) {
   // Tipp auf eine Push-Benachrichtigung, während die App schon offen ist
   navigator.serviceWorker.addEventListener('message', e => {
     if (e.data?.type === 'open-room' && S.me && S.rooms.has(e.data.room)) openRoom(e.data.room);
+    if (e.data?.type === 'fragen' && S.me) checkFragen(true);
   });
 }
 const configured = SUPABASE_URL && !SUPABASE_URL.includes('DEIN') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('DEIN');
