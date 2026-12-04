@@ -1,10 +1,11 @@
-// Spiele: Tic Tac Toe, Vier gewinnt und Schach.
+// Spiele: Tic Tac Toe, Vier gewinnt, Schach und Imposter (imposter.js, migration-28.sql).
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
 //   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
 // Wird erst geladen, wenn eine Spiel-Karte erscheint oder der Tab geöffnet wird.
 import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules.js';
 import * as CS from './chess-ui.js';
+import * as IM from './imposter.js';
 import { fromRow, findMove, clonePos, make, uci, replay, outcome, castleText } from './chess-rules.js';
 
 // alle Spielarten (Schach hat eigene Regeln in chess-rules.js)
@@ -27,7 +28,11 @@ export function init(ctx) {
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
     act: { move: chessMove, draw: chessDraw, join, resign, rematch, flag },
   });
+  IM.init(C, { btn, fail, redrawHome: () => { if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine(); } });
 }
+// Akku (app.js): Imposter hat einen eigenen Live-Kanal
+export const pauseLive = () => IM.pauseLive();
+export const resumeLive = () => IM.resumeLive();
 
 /* ---------- Hilfen ---------- */
 const mk = (...a) => C.mk(...a);
@@ -99,6 +104,7 @@ export function boardEl(spec, board, opts = {}) {
 /* ---------- Spiel-Karten im Chat ---------- */
 // app.js ruft fillCard(slot, m) für jede Nachricht mit game_id auf
 export function fillCard(slot, m) {
+  if (m.imp_id) return IM.fillCard(slot, m);
   slot.classList.add('gm-card'); slot.dataset.game = m.game_id;
   const g = G.get(m.game_id);
   if (g) paint(slot, g);
@@ -306,6 +312,7 @@ export function refresh() {
   const ids = new Set([...G.values()].filter(g => g.status === 'active').map(g => g.id));
   document.querySelectorAll('.gm-card[data-game]').forEach(s => { const g = G.get(s.dataset.game); if (!g || g.status === 'active') ids.add(s.dataset.game); });
   ids.forEach(queueFetch);
+  IM.refresh();
 }
 // Echtzeit (aus app.js: postgres_changes auf games)
 export function onGameChange(p) {
@@ -347,6 +354,11 @@ export function openStart(roomId) {
       b.append(tileArt(spec), mk('b', null, spec.title));
       list.append(b);
     }
+    // Imposter: nur in Gruppen (3 bis 10 Leute)
+    const im = btn('gm-tile', null, () => IM.openSettings(roomId, () => fill(box)));
+    im.append(impArt(), mk('b', null, 'Imposter'), mk('small', null, r.kind === 'dm' ? 'nur in Gruppen' : '3 bis 10 Leute'));
+    im.disabled = r.kind === 'dm';
+    list.append(im);
     box.append(list);
     const chessStep = () => {
       box.replaceChildren(mk('h3', null, 'Schach starten'), mk('p', 'hint', 'Wie viel Bedenkzeit hat jede Person für alle ihre Züge zusammen?'));
@@ -382,6 +394,8 @@ async function createGame(room, kind, tc) {
   if (r.error && /chess_create|schema cache|function/i.test(r.error.message || '')) return { error: { message: 'Schach mit Zeitlimit ist noch nicht eingerichtet (migration-15.sql fehlt).' } };
   return r;
 }
+// Vorschaubild für Imposter
+function impArt() { const a = mk('div', 'im-art', '🕵️'); a.setAttribute('aria-hidden', 'true'); return a; }
 // kleines Vorschaubild eines Spiels
 function tileArt(spec) {
   if (spec.chess) return CS.miniBoard();
@@ -446,6 +460,14 @@ function drawHome() {
   const mineBox = mk('div', 'gm-mine'); fr.append(mineBox);
   wrap.append(fr);
 
+  // Imposter (Gruppen, alles getippt)
+  const ip = sec('Imposter');
+  const ib = btn('gold', 'Imposter starten', () => IM.openPick());
+  ib.prepend(impArt());
+  ip.append(mk('p', 'hint', 'Wortspiel für 3 bis 10 Leute in einer Gruppe, ganz ohne Ton: Alle bekommen geheim dasselbe Wort, nur der Imposter kennt bloß die Kategorie. '
+    + 'Reihum tippt jede Person einen kurzen Hinweis, dann stimmt ihr ab, wer der Imposter ist. Wird er erwischt, darf er das Wort raten.'), ib);
+  wrap.append(ip);
+
   // Bestenliste
   const lb = sec('Bestenliste');
   const filt = mk('div', 'gm-filt');
@@ -456,7 +478,7 @@ function drawHome() {
   sel.value = T.scope;
   sel.onchange = () => { T.scope = sel.value; loadLb(); };
   const kinds = mk('div', 'gm-seg');
-  [['all', 'Alle'], ...Object.values(KINDS).map(s => [s.kind, s.title])].forEach(([k, t]) => {
+  [['all', 'Alle'], ...Object.values(KINDS).map(s => [s.kind, s.title]), ['imposter', 'Imposter']].forEach(([k, t]) => {
     const b = btn('chip' + (T.kind === k ? ' on' : ''), t, () => { T.kind = k; C.lsSet('games_lb_kind', k); kinds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); drawLb(); });
     kinds.append(b);
   });
@@ -477,6 +499,7 @@ async function loadMine() {
   // Partien mit abgelaufener Zeit gleich beenden lassen (die Datenbank prüft)
   T.mine.filter(g => g.kind === 'chess' && g.status === 'active' && CS.clockMs(g, g.turn) === 0).forEach(g => flag(g.id, true));
   drawMine();
+  IM.loadMine().then(drawMine).catch(() => {});
 }
 function drawMine() {
   const box = root?.querySelector('.gm-mine'); if (!box || !T.mine) return;
@@ -486,8 +509,9 @@ function drawMine() {
   const list = T.mine.map(g => G.get(g.id) || g).filter(g => g.status === 'active' || g.status === 'waiting');
   list.sort((a, b) => (isMyTurn(b) - isMyTurn(a)) || (new Date(b.updated_at) - new Date(a.updated_at)));
   box.replaceChildren();
-  if (!list.length) return;
-  box.append(mk('div', 'sect', 'Laufende Spiele'));
+  const imp = IM.mineRows(g => C.jumpToGame(g.id, g.room_id));
+  if (!list.length && !imp.length) return;
+  box.append(mk('div', 'sect', 'Laufende Spiele'), ...imp);
   list.forEach(g => {
     const spec = KINDS[g.kind], opp = pieceOf(g) === 1 ? g.player_o : g.player_x, r = C.rooms().get(g.room_id);
     ensureUsers(g, drawMine);
@@ -509,12 +533,13 @@ async function loadLb() {
   const key = T.scope;
   T.lbKey = key; T.lb = null; T.elo = null; drawLb();
   const room = key === 'all' ? null : key;
-  const [{ data, error }, er] = await Promise.all([
+  const [{ data, error }, er, imp] = await Promise.all([
     C.sb.rpc('game_leaderboard', { p_room: room }),
     C.sb.rpc('chess_leaderboard', { p_room: room }),
+    IM.leaderboard(room),
   ]);
   if (T.lbKey !== key) return;
-  T.lb = error ? { err: error.message } : (data || []);
+  T.lb = error ? { err: error.message } : [...(data || []), ...imp];
   T.elo = er.error ? { err: er.error.message } : (er.data || []);
   if (Array.isArray(T.elo)) T.elo.forEach(r => RT.set(r.user_id, r.rating));
   const miss = [...new Set([...(Array.isArray(T.lb) ? T.lb : []), ...(Array.isArray(T.elo) ? T.elo : [])].map(x => x.user_id))].filter(id => id && !C.users.has(id));
@@ -555,7 +580,8 @@ function drawLb() {
     tr.append(mk('span', 'gm-rk', rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : String(rank)), nm, mk('span', null, String(s.wins)), mk('span', null, String(s.draws)), mk('span', null, String(s.losses)), mk('b', null, String(s.points)));
     tbl.append(tr);
   });
-  box.append(tbl, mk('p', 'hint', 'Sieg 3 Punkte, Unentschieden 1 Punkt. Aufgeben zählt als Niederlage. Spiele gegen den Computer zählen hier nicht.'));
+  box.append(tbl, mk('p', 'hint', T.kind === 'imposter' ? 'Sieg 3 Punkte. Gewonnen hat der Imposter, wenn er entkommt oder das Wort errät, sonst alle anderen.'
+    : 'Sieg 3 Punkte, Unentschieden 1 Punkt. Aufgeben zählt als Niederlage. Imposter: Sieg 3 Punkte. Spiele gegen den Computer zählen hier nicht.'));
   if (T.kind === 'chess' && T.elo?.err) box.append(mk('p', 'hint', 'Die Elo-Rangliste ist noch nicht eingerichtet (migration-15.sql fehlt).'));
 }
 // Schach: Rangliste nach Elo

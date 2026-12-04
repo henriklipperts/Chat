@@ -491,6 +491,28 @@ Sonderregeln, Computer) und `node tests/smoke/chess.mjs [--shots ordner]`.
 `game_leaderboard` werden um die Uhr ergänzt. Schon fertige Partien werden einmal nachgerechnet. Ohne die Migration läuft
 Schach wie vorher (ohne Uhr und Elo). Tests: `tests/sql/46-chess-clock-tests.sql` (in `run.sh`), `node tests/smoke/chess-clock.mjs [--shots ordner]`.
 
+### Imposter (stummer Modus, `migration-28.sql`)
+
+Wortspiel für 3 bis 10 Leute in einer Gruppe, alles wird getippt (kein Ton nötig).
+
+- **Start:** Im Gruppenchat ＋ → *Spiel* → *Imposter* oder Tab *Spiele* → *Imposter starten* (Gruppe wählen). Einstellbar:
+  1 bis 3 Runden, 30/45/60/90 Sekunden pro Hinweis, Kategorie (Essen, Tiere, Orte, Schule, Gaming, Sport, Berufe, Zuhause,
+  Feste) oder Zufall. Im Chat erscheint eine Karte, dort tippen die anderen *Mitmachen*; ab 3 Leuten *Los geht's*.
+- **Ablauf:** Alle sehen ihr Wort auf dem eigenen Bildschirm (verdeckt, bis man tippt), der Imposter nur die Kategorie und
+  fängt nie an. Reihum tippt jede Person einen Hinweis (höchstens 80 Zeichen); wer die Zeit verpasst, wird übersprungen.
+  Danach 60 Sekunden Abstimmung (umentscheiden geht). Gleichstand oder falsche Person: Imposter gewinnt. Erwischt: 45 Sekunden
+  zum Raten (Artikel, Groß/klein und einfache Pluralformen egal). Am Ende werden Wort, Imposter und alle Stimmen gezeigt;
+  *Nochmal mit denselben Leuten* startet sofort die nächste Runde.
+- **Schutz:** Wort und Imposter stehen in Tabellen, die niemand lesen kann (`imp_secret`, `imp_votes`); jede Person bekommt
+  nur ihre eigene Rolle (`imp_role`). Hinweise mit Beleidigungen und Hinweise, die das Wort selbst enthalten, lehnt die
+  Datenbank ab. Jeder Hinweis lässt sich melden (Admin-Bereich → Meldungen, als Meldung zur Person mit dem Hinweistext).
+  Höchstens ein laufendes Spiel pro Gruppe; nach 30 Minuten ohne Aktion gilt ein Spiel als liegengeblieben.
+- **Wertung:** Sieg 3 Punkte (Imposter oder alle anderen). Bestenliste im Tab *Spiele* (Filter *Imposter*) und Kategorie
+  *Imposter* in der Rangliste (zählt auch zu *Alle Spiele*).
+
+**Einrichtung:** `migration-28.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar). Tests:
+`tests/sql/60-imposter-tests.sql` (in `run.sh`), `node tests/smoke/imposter.mjs [--shots ordner]`.
+
 ## Videoanrufe
 
 Im Privatchat und in Gruppen: Kamera-Knopf oben im Chat. Bild (und auf Wunsch Ton) gehen **direkt von Gerät zu Gerät** (WebRTC),

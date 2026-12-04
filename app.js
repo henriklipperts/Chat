@@ -885,7 +885,7 @@ let gamesP = null;
 function gamesModule() {
   gamesP ||= import('./games.js').then(mod => {
     mod.init({
-      get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
+      get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
       isBanned: () => S.banned, isBanError, setBanned, rooms: () => S.rooms, roomTitle, activeRoom: () => S.active,
       addIncoming, userSearch, openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); }, jumpToGame,
       keepView,
@@ -898,7 +898,7 @@ function gamesModule() {
 async function jumpToGame(gid, roomId) {
   if (roomId && S.active !== roomId) await openRoom(roomId);
   else if (S.tab !== 'chats') setTab('chats');
-  const m = S.msgs.find(x => x.game_id === gid);
+  const m = S.msgs.find(x => x.game_id === gid || x.imp_id === gid);
   if (m) setTimeout(() => jumpTo(m.id), 60);
 }
 function gameSlot(m) {
@@ -1658,8 +1658,8 @@ function msgEl(m, first, last) {
   } else if (m.media_type === 'audio' && m.media_path) {
     b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(soundChip(m));
-  const poll = !m.game_id && !m.call_id && isPollText(m) ? pollCard(m) : null;
-  if (m.game_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
+  const poll = !m.game_id && !m.imp_id && !m.call_id && isPollText(m) ? pollCard(m) : null;
+  if (m.game_id || m.imp_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
   else if (m.call_id) { b.classList.add('gm-bub', 'cl-bub'); b.append(callSlot(m)); }
   else if (poll) b.append(poll);
   else if (m.body && m.media_type !== 'sound') {
@@ -1709,14 +1709,14 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-    if (!S.banned && !m.game_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
-    const vl = !S.banned && VB.ok && !m.media_type && !m.game_id && !m.call_id && typeof m.body === 'string' ? parseVideoLink(m.body) : null;
+    if (!S.banned && !m.game_id && !m.imp_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
+    const vl = !S.banned && VB.ok && !m.media_type && !m.game_id && !m.imp_id && !m.call_id && typeof m.body === 'string' ? parseVideoLink(m.body) : null;
     if (vl) acts.append(iconBtn('film', 'In Videos posten', ev => {   // YouTube-/TikTok-Link aus dem Chat in den Videos-Feed
       ev.stopPropagation(); el.classList.remove('sel');
       videosModule().then(mod => mod.postLink(videoCtx(), $('#vid'), vl.url)).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
     }));
-    if (mine && m.body && !poll && !m.game_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
-    if (!mine && !m.game_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
+    if (mine && m.body && !poll && !m.game_id && !m.imp_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (!mine && !m.game_id && !m.imp_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
       ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }
@@ -2542,7 +2542,7 @@ async function closeLive() {
   RT.db = null; RT.pr = null; typingCh = null;
   S.online = new Set();   // ohne Verbindung wissen wir nicht, wer online ist
   pausePolls(); pauseFragen();
-  await Promise.all([callsP, soundsP].map(p => p?.then(m => m.pauseLive()).catch(() => {})));
+  await Promise.all([callsP, soundsP, gamesP].map(p => p?.then(m => m.pauseLive()).catch(() => {})));
   // Alle Kanäle schließen und die Verbindung trennen (removeAllChannels trennt am Ende selbst)
   try { await S.sb.removeAllChannels(); } catch {}
 }
@@ -2554,6 +2554,7 @@ async function resumeLive() {
   subscribe();   // nach SUBSCRIBED holt catchUp() alles Verpasste (RT.down)
   if (callsP) callsP.then(m => m.subscribe()).catch(() => {});
   if (soundsP) soundsP.then(m => m.resumeLive()).catch(() => {});
+  if (gamesP) gamesP.then(m => m.resumeLive()).catch(() => {});
   resumePolls(S.tab === 'chats' ? S.active : null).catch(() => {});
   resumeFragen();
   return true;
