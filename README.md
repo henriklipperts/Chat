@@ -528,13 +528,16 @@ Unter *Einstellungen → Einführungen* lässt sich jede Tour nochmal ansehen.
 
 - **Videos per Link** (`tour-videos.js`): Ankündigung → Videos-Tab → ＋ → *Link einfügen* → Feld → *Posten* →
   Für dich / Folge ich / Ich → Folgen und Teilen → Ton → Mitteilungen.
+- **Imposter** (`tour-imposter.js`, Bilder in `tour-imposter.css`, nach der Video-Tour): Ankündigung → Regeln → Spiele-Tab →
+  *Imposter starten* → Gruppe → Einstellungen → *Spiel starten* (nur gezeigt, es wird kein Spiel angelegt) → Einladung.
+  Ohne Gruppe mit 3 Leuten ein Hinweis statt Gruppenwahl. Kommt nicht, solange man selbst gerade spielt.
 - **Eigene Tour:** neue Datei mit `registerTour({ id, title, order, steps })` (Aufbau oben in `tour.js`), in `app.js` bei
   `TOUR_FILES` eintragen und in `sw.js` aufnehmen. Neue Version einer Tour = neue `id`.
 - **Gesehen:** `tour_seen` (nur über `tour_seen_list()` / `tour_seen_mark()`), damit die Tour auf allen Geräten nur einmal kommt.
   Ohne Migration merkt sich jedes Gerät das selbst.
 
 **Einrichtung:** `migration-29.sql` im SQL Editor ausführen (mehrfach ausführbar). Tests: `tests/sql/61-tour-tests.sql`
-(in `run.sh`), `node tests/smoke/tour.mjs [--shots ordner]`.
+(in `run.sh`), `node tests/smoke/tour.mjs [--shots ordner]`, `node tests/smoke/tour-imposter.mjs [--shots ordner]`.
 
 ## Videoanrufe
 

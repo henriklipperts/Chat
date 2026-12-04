@@ -1214,4 +1214,4 @@ html[data-theme=dark] .im-res.crew{background:rgba(74,222,128,.13)}
 .im-setl{font-size:13px;font-weight:650;color:var(--mut)}
 .im-groups{display:flex;flex-direction:column;gap:2px}
 .gm-tile .im-art{background:var(--card)}
-.box .hint + .im-set{margin-top:12px}
+.box .hint + .im-sets{margin-top:12px}

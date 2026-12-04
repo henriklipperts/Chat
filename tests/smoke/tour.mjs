@@ -101,6 +101,9 @@ function setup(sc) {
   // Touren (tour.js): an, kurze Wartezeit, „gesehen“ auf dem Server (fehlt bei noMig29)
   window.__MOCK.tours = true; window.__tourDelayMs = 150;
   window.__seenSrv = window.__seenSrv || [...(sc.seen || [])];
+  // Die Imposter-Tour (tour-imposter.js, eigener Test tour-imposter.mjs) kommt nach dieser; hier gilt sie als gesehen
+  if (!window.__seenSrv.includes('imposter-1')) window.__seenSrv.push('imposter-1');
+  try { const k = 'tour-seen:' + me, l = JSON.parse(localStorage.getItem(k) || '[]'); if (!l.includes('imposter-1')) localStorage.setItem(k, JSON.stringify([...l, 'imposter-1'])); } catch {}
   if (!sc.noMig29) {
     window.__MOCK.rpc.tour_seen_list = () => [...window.__seenSrv];
     window.__MOCK.rpc.tour_seen_mark = a => { if (!window.__seenSrv.includes(a.p_tour)) window.__seenSrv.push(a.p_tour); return null; };
@@ -143,12 +146,19 @@ async function step(page, t, ms = 4000) {   // warten, bis die Karte diesen Tite
   while (Date.now() < end) { const x = await title(page); if (x && x.includes(t) && !(await page.locator('.tour.busy').count())) return true; await page.waitForTimeout(80); }
   console.log('   (Titel war: ' + (await title(page)) + ')'); return false;
 }
-// Markierung liegt auf dem Ziel?
-const holeOn = async (page, sel) => { await page.waitForTimeout(350); return page.evaluate(sel => {
-  const h = document.querySelector('.tour-hole'), t = document.querySelector(sel); if (!h || !t || document.querySelector('.tour.nohole')) return false;
-  const a = h.getBoundingClientRect(), b = t.getBoundingClientRect();
-  return a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
-}, sel); };
+// Markierung liegt auf dem Ziel? (Sheets fahren erst hoch und die Markierung folgt alle 250 ms, daher kurz nachprüfen)
+async function holeOn(page, sel) {
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(i ? 250 : 350);
+    const on = await page.evaluate(sel => {
+      const h = document.querySelector('.tour-hole'), t = document.querySelector(sel); if (!h || !t || document.querySelector('.tour.nohole')) return false;
+      const a = h.getBoundingClientRect(), b = t.getBoundingClientRect();
+      return a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
+    }, sel);
+    if (on) return true;
+  }
+  return false;
+}
 const next = page => card(page).locator('.tour-next').click();
 
 // ================= Handy, hell: ganze Tour, Tippen aufs Ziel =================

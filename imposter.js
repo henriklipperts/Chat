@@ -477,9 +477,10 @@ export function openSettings(roomId, back) {
       });
       w.append(s); return w;
     };
-    box.append(seg('Runden', [[1, '1'], [2, '2'], [3, '3']], 'rounds', Number));
-    box.append(seg('Zeit pro Hinweis', [[30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s']], 'secs', Number));
-    const catBox = mk('div'); box.append(catBox);
+    const sets = mk('div', 'im-sets'); box.append(sets);   // eigener Rahmen, damit die Tour (tour-imposter.js) alle Einstellungen markieren kann
+    sets.append(seg('Runden', [[1, '1'], [2, '2'], [3, '3']], 'rounds', Number));
+    sets.append(seg('Zeit pro Hinweis', [[30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s']], 'secs', Number));
+    const catBox = mk('div'); sets.append(catBox);
     const list = await loadCats();
     if (st.cat && !list.includes(st.cat)) st.cat = '';
     catBox.replaceWith(seg('Kategorie', [['', 'Zufall'], ...list.map(c => [c, c])], 'cat', String));
@@ -505,7 +506,7 @@ export function openPick() {
   C.openModal(function fill(box) {
     box.replaceChildren(mk('h3', null, '🕵️ Imposter: Gruppe wählen'));
     box.append(mk('p', 'hint', 'Imposter spielt ihr in einer Gruppe mit 3 bis 10 Leuten. In welcher Gruppe soll die Einladung erscheinen?'));
-    if (!groups.length) { box.append(mk('p', null, 'Du bist in keiner Gruppe mit mindestens 3 Leuten. Erstelle zuerst eine Gruppe (Chats → Neue Gruppe).')); return; }
+    if (!groups.length) { box.append(mk('p', 'im-nogroup', 'Du bist in keiner Gruppe mit mindestens 3 Leuten. Erstelle zuerst eine Gruppe (Chats → Neue Gruppe).')); return; }
     const list = mk('div', 'im-groups');
     groups.forEach(r => {
       const b = btn('gm-row', null, () => openSettings(r.id, () => fill(box)));

@@ -129,7 +129,7 @@ const CTX = {
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
 /* Einführungs-Touren (tour.js): jede Tour in einer eigenen Datei, hier eintragen. Kommen nach Zustimmung und Fragen, je Nutzer einmal. */
-const TOUR_FILES = ['./tour-videos.js'];
+const TOUR_FILES = ['./tour-videos.js', './tour-imposter.js'];
 let callsMod = null;   // für die Tour: läuft gerade ein Anruf? (calls.js wird erst nach dem Start geladen)
 initTour({
   get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),

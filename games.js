@@ -462,7 +462,7 @@ function drawHome() {
 
   // Imposter (Gruppen, alles getippt)
   const ip = sec('Imposter');
-  const ib = btn('gold', 'Imposter starten', () => IM.openPick());
+  const ib = btn('gold im-start', 'Imposter starten', () => IM.openPick());
   ib.prepend(impArt());
   ip.append(mk('p', 'hint', 'Wortspiel für 3 bis 10 Leute in einer Gruppe, ganz ohne Ton: Alle bekommen geheim dasselbe Wort, nur der Imposter kennt bloß die Kategorie. '
     + 'Reihum tippt jede Person einen kurzen Hinweis, dann stimmt ihr ab, wer der Imposter ist. Wird er erwischt, darf er das Wort raten.'), ib);
