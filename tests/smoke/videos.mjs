@@ -155,7 +155,7 @@ async function swipe(page, dir = 1) {
 {
   const { page, ctx, media } = await newPage({ seen: ['a1000000-0000-0000-0000-000000000001'] }, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
   ok(await page.locator('#tab-vid').isVisible(), 'Tab „Videos“ in der Tab-Leiste');
-  ok(!(await page.evaluate(() => performance.getEntriesByType('resource').some(e => /videos\.(js|css)/.test(e.name)))), 'videos.js/videos.css erst beim Öffnen geladen');
+  ok(!(await page.evaluate(() => performance.getEntriesByType('resource').some(e => /\/videos\.(js|css)/.test(e.name)))), 'videos.js/videos.css erst beim Öffnen geladen');
   await page.click('#tab-vid');
   await page.waitForSelector('.vf-item.playing', { timeout: 8000 });
   ok(await page.evaluate(() => document.body.dataset.tab === 'vid' && document.querySelector('link[href="videos.css"]') != null), 'Tab offen, Stylesheet geladen');

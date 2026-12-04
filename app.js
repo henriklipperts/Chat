@@ -6,6 +6,7 @@ import { parseVideoLink, ownVideoId } from './video-links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
+import { initTour, runTours, startTour, tours as tourList } from './tour.js';
 import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
 import { initLogin, openChangePassword, newRecoveryCode, hasRecoveryCode } from './login.js';
 import { initLegal, openLegal, legalFromHash, legalLinks, consentFields, signupMeta, checkConsent, openReport, downloadMyData, openDelete, placeholdersOpen } from './legal.js';
@@ -127,6 +128,18 @@ const CTX = {
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
+/* Einführungs-Touren (tour.js): jede Tour in einer eigenen Datei, hier eintragen. Kommen nach Zustimmung und Fragen, je Nutzer einmal. */
+const TOUR_FILES = ['./tour-videos.js'];
+let callsMod = null;   // für die Tour: läuft gerade ein Anruf? (calls.js wird erst nach dem Start geladen)
+initTour({
+  get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
+  setTab: t => { if (S.tab !== t) setTab(t); }, tab: () => S.tab, busy: () => !!callsMod?.busy?.() || !!S.banned,
+});
+let toursP = null;
+function startTours() {
+  toursP ||= Promise.all(TOUR_FILES.map(f => import(f).catch(() => null)));
+  toursP.then(() => runTours()).catch(() => {});
+}
 initLegal({
   get sb() { return S.sb; }, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
   profile: () => S.profile, isSiteAdmin: () => S.siteAdmin,
@@ -558,6 +571,7 @@ async function startApp(user, consent) {
   if (!cached) show('#app');
   renderMe();
   checkFragen(true);   // Fragen vom Admin (migration-21.sql): offene sofort als Vollbild
+  startTours();        // Neues in der App zeigen (tour.js), erst wenn Fragen und Zustimmung durch sind
   setBanned(!!p.banned_at);
   checkForcedLogout(p.logout_at);
   if (!cached) setTab(lsGet('tab', 'chats'), false);
@@ -863,6 +877,7 @@ const TABS_HIDE = {
 let callsP = null;
 function callsModule() {
   callsP ||= import('./calls.js').then(mod => {
+    callsMod = mod;
     mod.init({
       get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, userOf, roomTitle,
       rooms: () => S.rooms, activeRoom: () => (S.tab === 'chats' ? S.active : null), isBanned: () => S.banned, isBanError, setBanned,
@@ -3131,6 +3146,16 @@ $('#btn-set').onclick = () => openModal(box => {
   vr.setAttribute('role', 'button'); vr.tabIndex = 0;
   const openVp = () => videosModule().then(mod => mod.openPrefs(videoCtx())).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
   vr.onclick = openVp; vr.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openVp(); } };
+
+  const tl = tourList().filter(t => t.title);
+  if (tl.length) {
+    const gt = group('Einführungen');
+    tl.forEach(t => {
+      const tr = row(gt, t.title, ico('chev'), 'Nochmal ansehen', 'clk'); tr.setAttribute('role', 'button'); tr.tabIndex = 0;
+      const play = () => { closeModal(); startTour(t.id, { replay: true }); };
+      tr.onclick = play; tr.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); play(); } };
+    });
+  }
 
   const gl = group('Rechtliches und Daten');
   [['agb', 'Nutzungsbedingungen'], ['datenschutz', 'Datenschutzerklärung'], ['impressum', 'Impressum'], ['jugendschutz', 'Jugendschutz und Hilfe']].forEach(([k, t]) => {
