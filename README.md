@@ -518,6 +518,23 @@ Wortspiel für 3 bis 10 Leute in einer Gruppe, alles wird getippt (kein Ton nöt
 **Einrichtung:** `migration-28.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar). Tests:
 `tests/sql/60-imposter-tests.sql` (in `run.sh`), `node tests/smoke/imposter.mjs [--shots ordner]`.
 
+### Schere, Stein, Papier (zu zweit im Chat, `migration-30.sql`)
+
+- **Start:** Im Chat ＋ → *Spiel* → *Schere, Stein, Papier* → *Eine Runde* oder *Best of 3* (wer zuerst 2 Runden gewinnt),
+  oder Tab *Spiele* → *Jemanden herausfordern*. Privatchat: sofort los; Gruppe: wer zuerst *Mitspielen* tippt.
+- **Ablauf:** Beide tippen geheim ✊ ✋ ✌️. Man sieht nur, dass der andere schon gewählt hat. Haben beide gewählt, deckt die
+  Datenbank auf (kurze Schnick-Schnack-Schnuck-Animation, Punktestand, Verlauf). Gleiche Wahl: Runde wird wiederholt,
+  nach 15 Runden ohne Entscheidung unentschieden. Aufgeben und Revanche (gleiche Rundenzahl) wie bei den anderen Spielen.
+- **Schutz:** Die Wahl steht in `rps_picks`, die niemand lesen kann; nur `rps_pick()` deckt auf, `rps_my_pick()` gibt nur die
+  eigene Wahl zurück (nach Neuladen). In `games` stehen nur aufgedeckte Runden (`rps_rounds`) und wer gewählt hat (`rps_ready`).
+- **Wertung:** Sieg 3 Punkte, Unentschieden 1 Punkt (Bestenliste, Filter *Schere, Stein, Papier*), in der Rangliste bei
+  *Alle Spiele* und als eigene Kategorie (`rank_merge_rps`). Gegen den Computer (Leicht/Mittel/Schwer) nur auf diesem Gerät.
+- **Rangliste erweitern:** `rank_board()` ruft seit `migration-30.sql` jede Funktion `public.rank_merge_<name>(res jsonb)` auf.
+
+**Einrichtung:** `migration-30.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar; nach erneutem
+Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rps-tests.sql` (in `run.sh`),
+`node tests/smoke/rps.mjs [--shots ordner]`.
+
 ### Snake (Solo, `migration-31.sql`)
 
 - **Start:** Tab *Spiele* → *Snake spielen*. Feld 18 × 18, 1 Punkt pro Apfel, mit jedem Apfel etwas schneller (150 ms bis 70 ms pro Schritt).
