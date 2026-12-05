@@ -1,0 +1,327 @@
+// Snake: Solo-Spiel im Tab „Spiele“ (von games.js erst beim Öffnen geladen).
+// Gespielt wird nur auf diesem Gerät. Nach jeder Runde mit Punkten gehen Punkte und Dauer an die Datenbank
+// (snake_submit, migration-31.sql); daraus entstehen die Snake-Bestenliste und die Kategorie „Snake“ in der Rangliste.
+// Steuerung: Wischen auf dem Spielfeld, Pfeil-Knöpfe darunter, Pfeiltasten oder WASD. Leertaste/P = Pause.
+// Die Spielregeln (newGame, turn, step) brauchen kein DOM und werden in tests/unit/snake.test.mjs geprüft.
+
+export const COLS = 18, ROWS = 18;
+export const MAX_SCORE = COLS * ROWS - 3;
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const OPP = { up: 'down', down: 'up', left: 'right', right: 'left' };
+
+/* ---------- Regeln ---------- */
+// Geschwindigkeit: 150 ms pro Schritt, mit jedem Apfel etwas schneller, nie unter 70 ms
+export const tickMs = score => Math.max(70, 150 - score * 2.5);
+
+export function newGame(rnd = Math.random) {
+  const y = ROWS >> 1;
+  const g = { snake: [[5, y], [4, y], [3, y]], dir: 'right', queue: [], food: null, score: 0, over: false, steps: 0 };
+  g.food = placeFood(g, rnd);
+  return g;
+}
+export function placeFood(g, rnd = Math.random) {
+  const used = new Set(g.snake.map(([x, y]) => y * COLS + x));
+  const free = [];
+  for (let i = 0; i < COLS * ROWS; i++) if (!used.has(i)) free.push(i);
+  if (!free.length) return null;
+  const i = free[Math.floor(rnd() * free.length)];
+  return [i % COLS, Math.floor(i / COLS)];
+}
+// Richtungswunsch merken (höchstens 2 im Voraus, damit schnelle Doppel-Wischer klappen). Umkehren geht nicht.
+export function turn(g, d) {
+  if (!DIRS[d] || g.over) return false;
+  const last = g.queue.length ? g.queue[g.queue.length - 1] : g.dir;
+  if (d === last || d === OPP[last] || g.queue.length >= 2) return false;
+  g.queue.push(d);
+  return true;
+}
+// Ein Schritt. Rückgabe: 'eat' | 'die' | 'win' | 'move'
+export function step(g, rnd = Math.random) {
+  if (g.over) return 'die';
+  if (g.queue.length) g.dir = g.queue.shift();
+  const [dx, dy] = DIRS[g.dir], [hx, hy] = g.snake[0];
+  const nx = hx + dx, ny = hy + dy;
+  const eat = g.food && nx === g.food[0] && ny === g.food[1];
+  // der Schwanz rückt weiter, außer beim Fressen: dorthin darf der Kopf also
+  const body = eat ? g.snake : g.snake.slice(0, -1);
+  g.steps++;
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || body.some(([x, y]) => x === nx && y === ny)) { g.over = true; return 'die'; }
+  g.snake.unshift([nx, ny]);
+  if (!eat) { g.snake.pop(); return 'move'; }
+  g.score++;
+  g.food = placeFood(g, rnd);
+  if (!g.food) { g.over = true; return 'win'; }
+  return 'eat';
+}
+
+/* ---------- Anzeige ---------- */
+let C = null, H = null;           // Hilfen aus app.js / games.js
+let S = null;                     // laufende Ansicht
+const BEST_KEY = 'snake_best';
+
+let cssP = null;
+function loadCss() {
+  cssP ||= new Promise(res => {
+    if (document.querySelector('link[href="snake.css"]')) return res();
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'snake.css';
+    l.onload = l.onerror = () => res(); document.head.append(l);
+    setTimeout(res, 3000);
+  });
+  return cssP;
+}
+
+export const localBest = ctx => Number((ctx || C)?.lsGet(BEST_KEY, '0')) || 0;
+
+// Snake in wrap zeichnen. h: { btn, back(), fail(err) }
+export async function mount(ctx, wrap, h) {
+  C = ctx; H = h;
+  unmount();
+  await loadCss();
+  const mk = (...a) => C.mk(...a);
+  const st = { g: newGame(), mode: 'ready', t0: 0, played: 0, acc: 0, last: 0, raf: 0, sent: false, best: localBest() };
+  S = st;
+
+  const top = mk('div', 'gm-aitop');
+  const back = H.btn('icon acc', null, () => H.back()); back.append(C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
+  const tt = mk('div', 'grow'); tt.append(mk('b', null, 'Snake'), mk('small', null, 'Friss Äpfel, aber nicht dich selbst'));
+  const pauseB = H.btn('icon sn-pause', null, () => st.mode === 'run' ? pause() : st.mode === 'pause' ? resume() : null);
+  pauseB.setAttribute('aria-label', 'Pause'); pauseB.textContent = '⏸';
+  top.append(back, tt, pauseB);
+
+  const score = mk('div', 'sn-score');
+  const sNow = mk('div', 'gm-stat'), sBest = mk('div', 'gm-stat');
+  sNow.append(mk('b', 'sn-now', '0'), mk('small', null, 'Punkte'));
+  sBest.append(mk('b', 'sn-best', String(st.best)), mk('small', null, 'Bestwert'));
+  score.append(sNow, sBest);
+
+  const board = mk('div', 'sn-board');
+  board.setAttribute('role', 'application');
+  board.setAttribute('aria-label', 'Snake-Spielfeld. Wischen oder Pfeiltasten zum Lenken.');
+  const cv = document.createElement('canvas'); cv.className = 'sn-cv';
+  const ov = mk('div', 'sn-ov');
+  board.append(cv, ov);
+
+  const pad = mk('div', 'sn-pad'); pad.setAttribute('aria-label', 'Steuerung');
+  [['up', '▲', 'Hoch'], ['left', '◀', 'Links'], ['right', '▶', 'Rechts'], ['down', '▼', 'Runter']].forEach(([d, t, l]) => {
+    const b = mk('button', 'sn-key sn-' + d, t); b.type = 'button'; b.setAttribute('aria-label', l); b.dataset.d = d;
+    // pointerdown statt click: reagiert sofort, auch bei schnellem Tippen
+    b.addEventListener('pointerdown', e => { e.preventDefault(); press(d); });
+    b.addEventListener('click', e => { if (e.detail === 0) press(d); });   // Tastatur/Screenreader
+    pad.append(b);
+  });
+
+  const hint = mk('p', 'hint sn-hint', 'Jeder Apfel bringt 1 Punkt, mit jedem wird die Schlange schneller. Dein bester Lauf zählt in der Rangliste.');
+  wrap.append(top, score, board, pad, hint);
+  st.el = { wrap, cv, ov, board, now: sNow.querySelector('b'), best: sBest.querySelector('b'), pauseB, hint };
+
+  // Wischen: ab 22 px Bewegung lenken; danach neu ansetzen, damit man im selben Wisch weiterlenken kann
+  let sw = null;
+  board.addEventListener('pointerdown', e => { sw = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false }; try { board.setPointerCapture(e.pointerId); } catch {} });
+  board.addEventListener('pointermove', e => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+    const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+    sw.x = e.clientX; sw.y = e.clientY; sw.moved = true;
+    press(d);
+  });
+  const endSw = e => { if (sw && e.pointerId === sw.id && !sw.moved && e.type === 'pointerup') tap(); sw = null; };
+  board.addEventListener('pointerup', endSw);
+  board.addEventListener('pointercancel', endSw);
+
+  st.onKey = e => {
+    if (S !== st || !st.el.wrap.isConnected || document.body.dataset.tab !== 'games') return;
+    if (e.target?.closest?.('input,textarea,select,[contenteditable]') || document.querySelector('#modal:not(.hidden)')) return;
+    const k = e.key.toLowerCase();
+    const d = { arrowup: 'up', w: 'up', arrowdown: 'down', s: 'down', arrowleft: 'left', a: 'left', arrowright: 'right', d: 'right' }[k];
+    if (d) { e.preventDefault(); press(d); return; }
+    if (k === ' ' || k === 'p') { e.preventDefault(); if (st.mode === 'run') pause(); else tap(); return; }
+    if (k === 'enter' && st.mode !== 'run') { e.preventDefault(); tap(); }
+  };
+  document.addEventListener('keydown', st.onKey);
+  st.onVis = () => { if (document.hidden) pause(); };
+  document.addEventListener('visibilitychange', st.onVis);
+  st.ro = new ResizeObserver(() => draw());
+  st.ro.observe(board);
+
+  overlay();
+  draw();
+}
+
+export function unmount() {
+  const st = S; if (!st) return;
+  cancelAnimationFrame(st.raf);
+  document.removeEventListener('keydown', st.onKey);
+  document.removeEventListener('visibilitychange', st.onVis);
+  st.ro?.disconnect();
+  if (st.mode === 'run' || st.mode === 'pause') finish(st);   // abgebrochene Runde zählt mit ihren Punkten
+  S = null;
+}
+// Tab verlassen: anhalten
+export function hide() { if (S?.mode === 'run') pause(); }
+
+function press(d) {
+  const st = S; if (!st) return;
+  if (st.mode === 'ready' || st.mode === 'over') { start(); turn(st.g, d); return; }
+  if (st.mode === 'pause') resume();
+  turn(st.g, d);
+}
+function tap() {
+  const st = S; if (!st) return;
+  if (st.mode === 'ready' || st.mode === 'over') start();
+  else if (st.mode === 'pause') resume();
+}
+function start() {
+  const st = S;
+  st.g = newGame(); st.mode = 'run'; st.played = 0; st.sent = false;
+  st.last = performance.now(); st.acc = 0;
+  st.el.now.textContent = '0';
+  overlay(); loop();
+}
+function pause() {
+  const st = S; if (!st || st.mode !== 'run') return;
+  st.played += performance.now() - st.last;
+  st.mode = 'pause'; cancelAnimationFrame(st.raf); overlay(); draw();
+}
+function resume() {
+  const st = S; if (!st || st.mode !== 'pause') return;
+  st.mode = 'run'; st.last = performance.now(); st.acc = 0; overlay(); loop();
+}
+function loop() {
+  const st = S;
+  cancelAnimationFrame(st.raf);
+  const frame = now => {
+    if (S !== st || st.mode !== 'run') return;
+    const dt = Math.min(now - st.last, 250); st.last = now;
+    st.played += dt; st.acc += dt;
+    let r = null;
+    // feste Schritte (auch wenn ein Bild ausfällt), höchstens 3 auf einmal
+    for (let n = 0; n < 3 && st.acc >= tickMs(st.g.score); n++) {
+      st.acc -= tickMs(st.g.score);
+      r = step(st.g);
+      if (r === 'eat') { st.el.now.textContent = String(st.g.score); buzz(8); }
+      if (r === 'die' || r === 'win') break;
+    }
+    if (r === 'die' || r === 'win') { gameOver(r); return; }
+    draw();
+    st.raf = requestAnimationFrame(frame);
+  };
+  st.raf = requestAnimationFrame(frame);
+}
+function buzz(ms) { if (navigator.vibrate) try { navigator.vibrate(ms); } catch {} }
+
+function gameOver(r) {
+  const st = S;
+  st.mode = 'over'; buzz(r === 'win' ? [20, 40, 20] : 40);
+  const rec = st.g.score > st.best;
+  if (rec) { st.best = st.g.score; C.lsSet(BEST_KEY, String(st.best)); st.el.best.textContent = String(st.best); }
+  st.record = rec && st.g.score > 0;
+  overlay(); draw();
+  finish(st);
+}
+// Runde an die Datenbank schicken (einmal pro Runde, nur mit Punkten)
+async function finish(st) {
+  if (st.sent || st.g.score < 1) return;
+  st.sent = true;
+  const score = st.g.score, ms = Math.max(Math.round(st.played), score * 70);
+  const { data, error } = await C.sb.rpc('snake_submit', { p_score: score, p_ms: ms });
+  if (error) {
+    if (/snake_submit|schema cache|function/i.test(error.message || '')) {
+      if (S === st) st.el.hint.textContent = 'Der Bestwert wird nur auf diesem Gerät gespeichert, bis die Rangliste für Snake eingerichtet ist (migration-31.sql fehlt).';
+    } else H.fail(error);
+    return;
+  }
+  const best = Number(data?.best) || 0;
+  if (best > localBest()) C.lsSet(BEST_KEY, String(best));
+  if (S === st && best > st.best) { st.best = best; st.el.best.textContent = String(best); }
+  H.saved?.();
+}
+
+function overlay() {
+  const st = S, ov = st.el.ov, mk = (...a) => C.mk(...a);
+  ov.replaceChildren();
+  ov.hidden = st.mode === 'run';
+  st.el.pauseB.disabled = st.mode !== 'run' && st.mode !== 'pause';
+  st.el.pauseB.textContent = st.mode === 'pause' ? '▶' : '⏸';
+  st.el.pauseB.setAttribute('aria-label', st.mode === 'pause' ? 'Weiter' : 'Pause');
+  if (st.mode === 'run') return;
+  const box = mk('div', 'sn-ovbox');
+  box.setAttribute('aria-live', 'polite');
+  if (st.mode === 'ready') box.append(mk('div', 'sn-big', '🐍'), mk('b', null, 'Bereit?'), mk('small', null, 'Tippen, wischen oder Pfeiltaste zum Starten'));
+  if (st.mode === 'pause') box.append(mk('b', null, 'Pause'), mk('small', null, 'Tippen zum Weiterspielen'));
+  if (st.mode === 'over') {
+    const won = st.g.score >= MAX_SCORE;
+    box.append(mk('div', 'sn-big', won ? '🏆' : st.record ? '🎉' : '💥'),
+      mk('b', null, won ? 'Alles gefressen!' : st.record ? 'Neuer Bestwert!' : 'Vorbei!'),
+      mk('small', null, `${st.g.score} ${st.g.score === 1 ? 'Punkt' : 'Punkte'}`));
+    const again = H.btn('gold sm sn-again', 'Nochmal', () => start());
+    box.append(again);
+  }
+  ov.append(box);
+}
+
+// Zeichnen
+function draw() {
+  const st = S; if (!st) return;
+  const cv = st.el.cv, rect = st.el.board.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = Math.max(1, Math.round(rect.width * dpr)), Hh = Math.max(1, Math.round(rect.height * dpr));
+  if (cv.width !== W || cv.height !== Hh) { cv.width = W; cv.height = Hh; }
+  const x = cv.getContext('2d'); if (!x) return;
+  const cs = getComputedStyle(st.el.board);
+  const col = n => cs.getPropertyValue(n).trim();
+  const c = W / COLS;
+  x.clearRect(0, 0, W, Hh);
+  // Schachbrett-Muster
+  x.fillStyle = col('--sn-a'); x.fillRect(0, 0, W, Hh);
+  x.fillStyle = col('--sn-b');
+  for (let yy = 0; yy < ROWS; yy++) for (let xx = (yy & 1); xx < COLS; xx += 2) x.fillRect(xx * c, yy * c, c, c);
+  const g = st.g;
+  // Apfel
+  if (g.food) {
+    const [fx, fy] = g.food, cx = (fx + .5) * c, cy = (fy + .55) * c;
+    x.fillStyle = col('--sn-apple');
+    x.beginPath(); x.arc(cx, cy, c * .38, 0, Math.PI * 2); x.fill();
+    x.fillStyle = col('--sn-leaf');
+    x.beginPath(); x.ellipse(cx + c * .12, cy - c * .4, c * .14, c * .07, -.6, 0, Math.PI * 2); x.fill();
+  }
+  // Schlange: Körper als runde Kästchen, Verbindungen dazwischen (zum Schwanz hin heller)
+  const body = g.snake, n = body.length;
+  const pad = c * .1, r = c * .3;
+  for (let i = n - 1; i >= 0; i--) {
+    const [sx, sy] = body[i];
+    x.fillStyle = i === 0 ? col('--sn-head') : mix(col('--sn-body'), col('--sn-tail'), n > 1 ? i / (n - 1) : 0);
+    rr(x, sx * c + pad, sy * c + pad, c - 2 * pad, c - 2 * pad, r);
+    // Verbindung zum vorderen Glied (von Mitte zu Mitte)
+    if (i > 0) {
+      const [px, py] = body[i - 1];
+      if (py === sy) x.fillRect(Math.min(sx, px) * c + c / 2, sy * c + pad, c, c - 2 * pad);
+      else x.fillRect(sx * c + pad, Math.min(sy, py) * c + c / 2, c - 2 * pad, c);
+    }
+  }
+  // Augen
+  const [hx, hy] = body[0], d = DIRS[g.dir];
+  const ex = (hx + .5) * c + d[0] * c * .14, ey = (hy + .5) * c + d[1] * c * .14;
+  const px = -d[1] * c * .17, py = d[0] * c * .17;
+  for (const s of [1, -1]) {
+    x.fillStyle = '#fff'; x.beginPath(); x.arc(ex + px * s, ey + py * s, c * .11, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#111'; x.beginPath(); x.arc(ex + px * s + d[0] * c * .04, ey + py * s + d[1] * c * .04, c * .055, 0, Math.PI * 2); x.fill();
+  }
+  if (g.over && st.mode === 'over' && g.score < MAX_SCORE) {
+    x.strokeStyle = col('--sn-apple'); x.lineWidth = Math.max(2, c * .08);
+    x.strokeRect(hx * c + pad, hy * c + pad, c - 2 * pad, c - 2 * pad);
+  }
+}
+function rr(x, a, b, w, h, r) {
+  x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r);
+  x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); x.fill();
+}
+// zwei Farben (#rrggbb) mischen
+function mix(a, b, t) {
+  const p = s => { s = s.replace('#', ''); return [0, 2, 4].map(i => parseInt(s.slice(i, i + 2), 16) || 0); };
+  const A = p(a), B = p(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
+// für Tests (tests/smoke/snake.mjs)
+export const _state = () => S && { mode: S.mode, g: S.g, best: S.best };

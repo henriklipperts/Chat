@@ -90,6 +90,7 @@ const subText = (cat, x, per) => {
   if (!cat.sub || x == null) return '';
   if (cat.sub === 'Siege') return plural(x, 'Sieg', 'Siege');
   if (cat.sub === 'Partien') return plural(x, 'Partie', 'Partien');
+  if (cat.sub === 'Runden') return plural(x, 'Runde', 'Runden');
   return `${x} ${cat.sub}`;
 };
 
@@ -127,7 +128,7 @@ function draw() {
   cats.forEach(c => wrap.append(catCard(c, per)));
   const at = R.at ? new Date(R.at) : null;
   wrap.append(C.mk('p', 'rk-foot', (per === 'd' ? 'Heute = seit 0 Uhr. ' : per === 'w' ? 'Woche = seit Montag 0 Uhr. ' : '') +
-    'Alle Mitglieder sehen alle Ranglisten. Spiele: Sieg 3 Punkte, Unentschieden 1 Punkt.' + (at ? ` Stand: ${at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.` : '')));
+    'Alle Mitglieder sehen alle Ranglisten. Spiele: Sieg 3 Punkte, Unentschieden 1 Punkt. Snake: bester Lauf im Zeitraum.' + (at ? ` Stand: ${at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.` : '')));
   sc.scrollTop = keep;
 }
 

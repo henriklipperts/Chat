@@ -1,4 +1,4 @@
-// Spiele: Tic Tac Toe, Vier gewinnt, Schach und Imposter (imposter.js, migration-28.sql).
+// Spiele: Tic Tac Toe, Vier gewinnt, Schach, Imposter (imposter.js, migration-28.sql) und Snake (snake.js, migration-31.sql).
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
 //   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
@@ -33,6 +33,23 @@ export function init(ctx) {
 // Akku (app.js): Imposter hat einen eigenen Live-Kanal
 export const pauseLive = () => IM.pauseLive();
 export const resumeLive = () => IM.resumeLive();
+// Tab verlassen (app.js TABS_HIDE): Snake anhalten
+export function hide() { snakeP?.then(m => m.hide()).catch(() => {}); }
+
+/* ---------- Snake (snake.js, erst beim Öffnen geladen) ---------- */
+let snakeP = null;
+const snakeMod = () => (snakeP ||= import('./snake.js').catch(e => { snakeP = null; throw e; }));
+function leaveSnake() { snakeP?.then(m => m.unmount()).catch(() => {}); }
+const snakeBest = () => Number(C.lsGet('snake_best', '0')) || 0;
+function drawSnake() {
+  T.view = 'snake';
+  const sc = root.querySelector('.gm-scroll'); sc.replaceChildren(); sc.scrollTop = 0;
+  const wrap = mk('div', 'gm-wrap gm-ai sn-wrap'); sc.append(wrap);
+  snakeMod().then(m => {
+    if (T.view !== 'snake' || !wrap.isConnected) return;
+    m.mount(C, wrap, { btn, fail, back: () => { T.view = 'home'; drawHome(); }, saved: () => { if (T.kind === 'snake') T.sn = null; } });
+  }).catch(e => { C.toast('Snake konnte nicht geladen werden: ' + (e.message || e)); T.view = 'home'; drawHome(); });
+}
 
 /* ---------- Hilfen ---------- */
 const mk = (...a) => C.mk(...a);
@@ -415,7 +432,9 @@ export function show() {
     const head = mk('div', 'side-head'); head.append(mk('h1', 'side-title', 'Spiele'));
     root.append(head, mk('div', 'gm-scroll'));
   }
-  if (T.view === 'ai') drawAi(); else drawHome();
+  // Snake läuft noch (pausiert): stehen lassen, sonst wäre die Runde weg
+  if (T.view === 'snake' && root.querySelector('.sn-wrap .sn-board')) return;
+  if (T.view === 'ai') drawAi(); else if (T.view === 'snake') drawSnake(); else drawHome();
 }
 
 function sec(title, extra) {
@@ -423,6 +442,7 @@ function sec(title, extra) {
 }
 function drawHome() {
   T.view = 'home';
+  leaveSnake();
   const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
   const wrap = mk('div', 'gm-wrap'); sc.append(wrap);
 
@@ -452,6 +472,15 @@ function drawHome() {
   ai.append(lv, tiles, mk('p', 'hint', 'Ergebnisse gegen den Computer werden nur auf diesem Gerät gezählt.'));
   wrap.append(ai);
 
+  // Snake (allein, Bestwert zählt in der Rangliste)
+  const sn = sec('Snake');
+  const sb = btn('gold sn-start', 'Snake spielen', () => drawSnake());
+  sb.prepend(mk('span', 'sn-art', '🐍'));
+  const best = snakeBest();
+  sn.append(mk('p', 'hint', 'Steuere die Schlange zu den Äpfeln, ohne gegen die Wand oder dich selbst zu stoßen. Wischen, Pfeil-Knöpfe oder Pfeiltasten. '
+    + (best ? `Dein Bestwert: ${best} ${best === 1 ? 'Punkt' : 'Punkte'}.` : 'Dein bester Lauf zählt in der Rangliste.')), sb);
+  wrap.append(sn);
+
   // Mit Freunden
   const fr = sec('Mit Freunden');
   const ch = btn('gold', 'Jemanden herausfordern', challenge);
@@ -478,7 +507,7 @@ function drawHome() {
   sel.value = T.scope;
   sel.onchange = () => { T.scope = sel.value; loadLb(); };
   const kinds = mk('div', 'gm-seg');
-  [['all', 'Alle'], ...Object.values(KINDS).map(s => [s.kind, s.title]), ['imposter', 'Imposter']].forEach(([k, t]) => {
+  [['all', 'Alle'], ...Object.values(KINDS).map(s => [s.kind, s.title]), ['imposter', 'Imposter'], ['snake', 'Snake']].forEach(([k, t]) => {
     const b = btn('chip' + (T.kind === k ? ' on' : ''), t, () => { T.kind = k; C.lsSet('games_lb_kind', k); kinds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); drawLb(); });
     kinds.append(b);
   });
@@ -531,18 +560,20 @@ function drawMine() {
 // Bestenliste
 async function loadLb() {
   const key = T.scope;
-  T.lbKey = key; T.lb = null; T.elo = null; drawLb();
+  T.lbKey = key; T.lb = null; T.elo = null; T.sn = null; drawLb();
   const room = key === 'all' ? null : key;
-  const [{ data, error }, er, imp] = await Promise.all([
+  const [{ data, error }, er, imp, sn] = await Promise.all([
     C.sb.rpc('game_leaderboard', { p_room: room }),
     C.sb.rpc('chess_leaderboard', { p_room: room }),
     IM.leaderboard(room),
+    C.sb.rpc('snake_leaderboard', { p_room: room }),
   ]);
   if (T.lbKey !== key) return;
+  T.sn = sn.error ? { err: sn.error.message } : (sn.data || []);
   T.lb = error ? { err: error.message } : [...(data || []), ...imp];
   T.elo = er.error ? { err: er.error.message } : (er.data || []);
   if (Array.isArray(T.elo)) T.elo.forEach(r => RT.set(r.user_id, r.rating));
-  const miss = [...new Set([...(Array.isArray(T.lb) ? T.lb : []), ...(Array.isArray(T.elo) ? T.elo : [])].map(x => x.user_id))].filter(id => id && !C.users.has(id));
+  const miss = [...new Set([...(Array.isArray(T.lb) ? T.lb : []), ...(Array.isArray(T.elo) ? T.elo : []), ...(Array.isArray(T.sn) ? T.sn : [])].map(x => x.user_id))].filter(id => id && !C.users.has(id));
   if (miss.length) await Promise.all(miss.map(C.userOf)).catch(() => {});
   drawLb();
 }
@@ -552,6 +583,7 @@ function drawLb() {
   if (T.lb == null) { box.append(mk('p', 'hint', 'Lade…')); return; }
   if (T.lb.err) { box.append(mk('p', 'hint', /game_leaderboard|function/i.test(T.lb.err) ? 'Die Bestenliste ist noch nicht eingerichtet (migration-13.sql fehlt).' : 'Bestenliste konnte nicht geladen werden.')); return; }
   if (T.kind === 'chess' && Array.isArray(T.elo)) return drawElo(box);
+  if (T.kind === 'snake') return drawSnakeLb(box);
   const sum = new Map();
   T.lb.filter(x => T.kind === 'all' || x.kind === T.kind).forEach(x => {
     const s = sum.get(x.user_id) || { id: x.user_id, played: 0, wins: 0, losses: 0, draws: 0, points: 0 };
@@ -613,6 +645,48 @@ function drawElo(box) {
   });
   box.append(tbl, mk('p', 'hint', 'Elo-Zahl: Alle starten mit 1200. Wer gegen Stärkere gewinnt, bekommt mehr Punkte, wer gegen Schwächere verliert, verliert mehr. '
     + 'In den ersten 10 Partien ändert sich die Zahl schneller. Zählt in allen Chats, nur Partien gegen echte Personen (Aufgeben und Zeitablauf zählen als Niederlage).'));
+}
+
+// Snake: Bestwerte (ein Lauf pro Person zählt)
+function drawSnakeLb(box) {
+  if (T.sn == null) { box.append(mk('p', 'hint', 'Lade…')); loadSnakeLb(); return; }
+  if (T.sn.err) { box.append(mk('p', 'hint', /snake_leaderboard|function|schema cache/i.test(T.sn.err) ? 'Die Snake-Bestenliste ist noch nicht eingerichtet (migration-31.sql fehlt).' : 'Bestenliste konnte nicht geladen werden.')); return; }
+  const rows = T.sn, me = rows.find(r => r.user_id === C.me.id);
+  const own = mk('div', 'gm-own');
+  [['Bestwert', me?.best ?? snakeBest()], ['Runden', me?.games || 0], ['Platz', me ? rows.filter(r => r.best > me.best).length + 1 : '–']].forEach(([l, v]) => {
+    const c = mk('div', 'gm-stat'); c.append(mk('b', null, String(v)), mk('small', null, l)); own.append(c);
+  });
+  box.append(own);
+  if (!rows.length) { box.append(mk('p', 'hint', 'Noch keine Snake-Runden. Sei die erste Person in der Liste!')); return; }
+  const tbl = mk('div', 'gm-tbl sn-tbl'); tbl.setAttribute('role', 'table'); tbl.setAttribute('aria-label', 'Snake-Bestenliste');
+  const hd = mk('div', 'gm-tr gm-th'); hd.setAttribute('role', 'row');
+  [['#'], ['Name', 'grow'], ['Rd.', null, 'Runden'], ['Best', null, 'Bestwert']].forEach(([t, cls, title]) => {
+    const c = mk('span', cls || null, t); c.setAttribute('role', 'columnheader'); if (title) c.title = title; hd.append(c);
+  });
+  tbl.append(hd);
+  let rank = 0, prev = null;
+  rows.forEach((r, i) => {
+    if (r.best !== prev) rank = i + 1; prev = r.best;
+    const tr = mk('div', 'gm-tr' + (r.user_id === C.me.id ? ' me' : '')); tr.setAttribute('role', 'row');
+    const nm = mk('span', 'grow gm-nm'); const u = C.users.get(r.user_id);
+    if (u) nm.append(C.avatar(u, 'sm'));
+    nm.append(mk('span', null, u?.username || '…'));
+    tr.append(mk('span', 'gm-rk', rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : String(rank)), nm, mk('span', null, String(r.games)), mk('b', null, String(r.best)));
+    tbl.append(tr);
+  });
+  box.append(tbl, mk('p', 'hint', 'Es zählt der beste Lauf jeder Person: 1 Punkt pro Apfel. In der Rangliste gibt es Snake auch als Tages- und Wochenwertung.'));
+}
+// nach einer neuen Runde die Snake-Liste frisch holen
+async function loadSnakeLb() {
+  const key = T.lbKey, room = key === 'all' ? null : key;
+  if (T.snLoading) return; T.snLoading = true;
+  const { data, error } = await C.sb.rpc('snake_leaderboard', { p_room: room });
+  T.snLoading = false;
+  if (T.lbKey !== key) return;
+  T.sn = error ? { err: error.message } : (data || []);
+  const miss = (Array.isArray(T.sn) ? T.sn : []).map(r => r.user_id).filter(id => id && !C.users.has(id));
+  if (miss.length) await Promise.all(miss.map(C.userOf)).catch(() => {});
+  drawLb();
 }
 
 // Herausfordern: Person wählen → Privatchat → Spiel starten
@@ -690,6 +764,7 @@ function finishAi(g, r) {
   else addStat(g.kind, g.level, g.board[g.last] === 1 ? 'w' : 'l');
 }
 function drawAi(drop) {
+  leaveSnake();
   const g = loadAi(); if (!g) { T.view = 'home'; return drawHome(); }
   const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
   if (g.kind === 'chess') {
