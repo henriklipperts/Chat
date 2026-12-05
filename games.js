@@ -1,4 +1,4 @@
-// Spiele: Tic Tac Toe, Vier gewinnt, Schach und Imposter (imposter.js, migration-28.sql).
+// Spiele: Tic Tac Toe, Vier gewinnt, Schach, Schere, Stein, Papier (rps.js, migration-30.sql) und Imposter (imposter.js, migration-28.sql).
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
 //   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
@@ -6,10 +6,11 @@
 import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules.js';
 import * as CS from './chess-ui.js';
 import * as IM from './imposter.js';
+import * as RPS from './rps.js';
 import { fromRow, findMove, clonePos, make, uci, replay, outcome, castleText } from './chess-rules.js';
 
 // alle Spielarten (Schach hat eigene Regeln in chess-rules.js)
-const KINDS = { ...SPECS, chess: { kind: 'chess', title: 'Schach', chess: true } };
+const KINDS = { ...SPECS, chess: { kind: 'chess', title: 'Schach', chess: true }, rps: { kind: 'rps', title: 'Schere, Stein, Papier', rps: true } };
 
 let C = null;                       // Hilfen aus app.js
 const G = new Map();                // Spiel-id → Zeile aus public.games
@@ -27,6 +28,11 @@ export function init(ctx) {
     C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id), get: id => G.get(id), rating,
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
     act: { move: chessMove, draw: chessDraw, join, resign, rematch, flag },
+  });
+  RPS.initRps({
+    C, btn, name, pieceOf, statusText, isBusy: id => busy.has(id), myPick: id => myPick(G.get(id)),
+    rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
+    act: { pick: rpsPick, join, resign, rematch },
   });
   IM.init(C, { btn, fail, redrawHome: () => { if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine(); } });
 }
@@ -54,9 +60,10 @@ function txt(v) {
   if (typeof v === 'string') return v.replace(/[{}"]/g, '').split(',').filter(x => x !== '');
   return v;
 }
-function norm(row) { return row ? { ...row, board: arr(row.board) || [], win_line: arr(row.win_line), history: txt(row.history) } : row; }
+function norm(row) { return row ? { ...row, board: arr(row.board) || [], win_line: arr(row.win_line), history: txt(row.history), rps_rounds: txt(row.rps_rounds) } : row; }
 const pieceOf = (g, id = C.me.id) => id && id === g.player_x ? 1 : id && id === g.player_o ? 2 : 0;
-const isMyTurn = g => g.status === 'active' && pieceOf(g) === g.turn;
+// Schere, Stein, Papier: dran ist, wer in dieser Runde noch nicht gewählt hat (rps_ready, migration-30.sql)
+const isMyTurn = g => g.status === 'active' && (g.kind === 'rps' ? pieceOf(g) > 0 && !(g.rps_ready & pieceOf(g)) : pieceOf(g) === g.turn);
 function fail(error) {
   if (C.isBanError(error)) { C.setBanned(true); C.toast('Dein Konto ist gesperrt'); return; }
   C.toast(error?.message || String(error));
@@ -143,6 +150,7 @@ function statusText(g) {
     if (g.resigned) return loser === me ? 'Du hast aufgegeben' : `${name(loser)} hat aufgegeben`;
     return g.winner === me ? 'Du hast gewonnen! 🎉' : mine ? `${name(g.winner)} hat gewonnen` : `${name(g.winner)} gewinnt`;
   }
+  if (g.kind === 'rps') return RPS.statusText(g) || 'Beide wählen geheim…';
   if (isMyTurn(g)) return 'Du bist dran';
   return `${name(g.turn === 1 ? g.player_x : g.player_o)} ist dran`;
 }
@@ -154,6 +162,7 @@ function playerPill(spec, g, pc) {
 }
 function drawCard(slot, g) {
   if (g.kind === 'chess') { ensureUsers(g, () => paint(slot, G.get(g.id) || g)); return CS.drawChessCard(slot, g, slot.classList.contains('big')); }
+  if (g.kind === 'rps') { ensureUsers(g, () => paint(slot, G.get(g.id) || g)); return RPS.drawCard(slot, g); }
   const spec = SPECS[g.kind]; if (!spec) { slot.replaceChildren(mk('div', 'gm-load', 'Unbekanntes Spiel')); return; }
   ensureUsers(g, () => paint(slot, G.get(g.id) || g));
   const mine = pieceOf(g) > 0, my = isMyTurn(g) && !busy.has(g.id) && !C.isBanned();
@@ -224,6 +233,33 @@ async function chessDraw(id, action) {
   if (error) { fail(error); return reloadGame(id); }
   apply(data, true); redraw(id);
   if (action === 'offer') C.toast('Remis angeboten');
+}
+// Schere, Stein, Papier: geheim wählen (rps_pick). Die eigene Wahl bleibt nur auf diesem Gerät sichtbar, bis aufgedeckt wird.
+const PICKS = new Map();          // Spiel-id → { n: Runde (Anzahl aufgedeckter Runden), k: Wahl }
+const pickAsked = new Set();
+function myPick(g) {
+  if (!g) return null;
+  const n = (g.rps_rounds || []).length, p = PICKS.get(g.id);
+  if (p && p.n === n) return p.k;
+  // nach Neuladen: eigene Wahl beim Server nachfragen (nur die eigene, die des Gegners gibt er nie heraus)
+  const pc = pieceOf(g);
+  if (pc && g.status === 'active' && (g.rps_ready & pc) && !pickAsked.has(g.id + ':' + n)) {
+    pickAsked.add(g.id + ':' + n);
+    C.sb.rpc('rps_my_pick', { p_game: g.id }).then(({ data }) => { if (data) { PICKS.set(g.id, { n, k: data }); redraw(g.id); } }).catch(() => {});
+  }
+  return null;
+}
+async function rpsPick(id, k) {
+  const g = G.get(id); if (!g || busy.has(id) || !isMyTurn(g)) return;
+  const n = (g.rps_rounds || []).length;
+  PICKS.set(id, { n, k });
+  G.set(id, { ...g, rps_ready: (g.rps_ready | pieceOf(g)) }); busy.add(id); redraw(id);
+  if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
+  const { data, error } = await C.sb.rpc('rps_pick', { p_game: id, p_pick: k });
+  busy.delete(id);
+  if (error) { late.delete(id); PICKS.delete(id); G.set(id, g); fail(error); reloadGame(id); }
+  else { apply(data, true); flushLate(id); }
+  redraw(id);
 }
 async function reloadGame(id) {
   const { data } = await C.sb.from('games').select('*').eq('id', id).maybeSingle();
@@ -350,7 +386,7 @@ export function openStart(roomId) {
     };
     for (const spec of Object.values(KINDS)) {
       // Schach: erst Bedenkzeit wählen
-      const b = btn('gm-tile', null, () => spec.chess ? chessStep() : go(spec.kind));
+      const b = btn('gm-tile', null, () => spec.chess ? chessStep() : spec.rps ? rpsStep() : go(spec.kind));
       b.append(tileArt(spec), mk('b', null, spec.title));
       list.append(b);
     }
@@ -360,6 +396,13 @@ export function openStart(roomId) {
     im.disabled = r.kind === 'dm';
     list.append(im);
     box.append(list);
+    const rpsStep = () => {
+      box.replaceChildren(mk('h3', null, 'Schere, Stein, Papier'), mk('p', 'hint', 'Ihr wählt beide geheim. Aufgedeckt wird erst, wenn beide gewählt haben. Bei Gleichstand gibt es eine neue Runde.'));
+      const pick = RPS.bestPicker();
+      const acts = mk('div', 'gm-acts cs-tcacts');
+      acts.append(btn('ghost', 'Zurück', () => fill(box)), btn('gold sm', 'Spiel starten', () => go('rps', { best: pick.value() })));
+      box.append(pick.el, acts);
+    };
     const chessStep = () => {
       box.replaceChildren(mk('h3', null, 'Schach starten'), mk('p', 'hint', 'Wie viel Bedenkzeit hat jede Person für alle ihre Züge zusammen?'));
       const pick = tcPicker();
@@ -389,6 +432,11 @@ function tcPicker() {
 }
 // Spiel anlegen; Schach mit Zeitlimit über chess_create (migration-15.sql)
 async function createGame(room, kind, tc) {
+  if (kind === 'rps') {
+    const r = await C.sb.rpc('rps_create', { p_room: room, p_best: tc?.best || 3 });
+    if (r.error && /rps_create|schema cache|function/i.test(r.error.message || '')) return { error: { message: 'Schere, Stein, Papier ist noch nicht eingerichtet (migration-30.sql fehlt).' } };
+    return r;
+  }
   if (kind !== 'chess' || !tc) return C.sb.rpc('game_create', { p_room: room, p_kind: kind });
   const r = await C.sb.rpc('chess_create', { p_room: room, p_base: tc.base, p_inc: tc.inc });
   if (r.error && /chess_create|schema cache|function/i.test(r.error.message || '')) return { error: { message: 'Schach mit Zeitlimit ist noch nicht eingerichtet (migration-15.sql fehlt).' } };
@@ -399,6 +447,7 @@ function impArt() { const a = mk('div', 'im-art', '🕵️'); a.setAttribute('ar
 // kleines Vorschaubild eines Spiels
 function tileArt(spec) {
   if (spec.chess) return CS.miniBoard();
+  if (spec.rps) return RPS.tileArt();
   const b = emptyBoard(spec);
   if (spec.gravity) [38, 37, 31, 39, 30, 24].forEach((i, k) => b[i] = k % 2 ? 2 : 1); else { b[0] = 1; b[4] = 2; b[8] = 1; b[2] = 2; }
   const el = boardEl(spec, b, {}); el.classList.add('mini'); el.setAttribute('aria-hidden', 'true');
@@ -623,15 +672,16 @@ function challenge() {
     box.append(mk('h3', null, 'Herausfordern'));
     const seg = mk('div', 'gm-seg');
     const pick = tcPicker(); pick.el.hidden = true;
+    const bp = RPS.bestPicker(); bp.el.hidden = true;
     Object.values(KINDS).forEach(s => {
-      const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; pick.el.hidden = kind !== 'chess'; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
+      const b = btn('chip' + (s.kind === kind ? ' on' : ''), s.title, () => { kind = s.kind; pick.el.hidden = kind !== 'chess'; bp.el.hidden = kind !== 'rps'; seg.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); });
       seg.append(b);
     });
-    box.append(seg, pick.el, mk('p', 'hint', 'Wähle eine Person. Das Spiel startet in eurem Privatchat.'));
+    box.append(seg, pick.el, bp.el, mk('p', 'hint', 'Wähle eine Person. Das Spiel startet in eurem Privatchat.'));
     C.userSearch(box, async u => {
       const { data: room, error } = await C.sb.rpc('start_dm', { p_username: u.username });
       if (error) return fail(error);
-      const { data: gid, error: e2 } = await createGame(room, kind, kind === 'chess' ? pick.value() : null);
+      const { data: gid, error: e2 } = await createGame(room, kind, kind === 'chess' ? pick.value() : kind === 'rps' ? { best: bp.value() } : null);
       if (e2) return fail(e2);
       C.closeModal();
       await C.reloadRooms();
@@ -643,16 +693,17 @@ function challenge() {
 
 /* ---------- Gegen den Computer (nur auf diesem Gerät) ---------- */
 const AI_KEY = 'games_ai_cur', ST_KEY = 'games_ai_stats';
-function loadAi() { try { const x = JSON.parse(C.lsGet(AI_KEY, 'null')); return x && (CS.validAi(x) || (SPECS[x.kind] && Array.isArray(x.board))) ? x : null; } catch { return null; } }
+function loadAi() { try { const x = JSON.parse(C.lsGet(AI_KEY, 'null')); return x && (CS.validAi(x) || RPS.validAi(x) || (SPECS[x.kind] && Array.isArray(x.board))) ? x : null; } catch { return null; } }
 function saveAi(x) { C.lsSet(AI_KEY, JSON.stringify(x)); }
 function allStats() { try { return JSON.parse(C.lsGet(ST_KEY, '{}')) || {}; } catch { return {}; } }
 function aiStats(kind, level) { const s = allStats()[kind + ':' + level]; return { w: s?.w || 0, l: s?.l || 0, d: s?.d || 0 }; }
 function addStat(kind, level, k) { const a = allStats(), key = kind + ':' + level; a[key] = { ...aiStats(kind, level), [k]: aiStats(kind, level)[k] + 1 }; C.lsSet(ST_KEY, JSON.stringify(a)); }
 
 // Du spielst immer Rot/X (1), der Computer Gelb/O (2). Wer beginnt, wechselt jede Partie.
-function startAi(kind, level) {
+function startAi(kind, level, best) {
   const prev = loadAi();
   if (kind === 'chess') { saveAi(CS.newAi(level, prev)); T.view = 'ai'; drawAi(); return; }
+  if (kind === 'rps') { const st = RPS.newAi(level, prev); if (best) st.best = best; saveAi(st); T.view = 'ai'; drawAi(); return; }
   const humanFirst = prev && prev.kind === kind ? !prev.humanFirst : true;
   saveAi({ kind, level, board: emptyBoard(SPECS[kind]), turn: humanFirst ? 1 : 2, humanFirst, status: 'active', line: null, last: null });
   T.view = 'ai';
@@ -699,6 +750,15 @@ function drawAi(drop) {
       back: () => { T.view = 'home'; drawHome(); },
       restart: lv => { T.level = lv; C.lsSet('games_level', lv); startAi('chess', lv); },
       redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'chess') drawAi(); },
+    });
+  }
+  if (g.kind === 'rps') {
+    const wrap = mk('div', 'gm-wrap gm-ai rps-ai'); sc.append(wrap);
+    return RPS.drawAi(wrap, g, {
+      load: loadAi, save: saveAi, addStat, stats: aiStats, levels: LEVELS, levelName,
+      back: () => { T.view = 'home'; drawHome(); },
+      restart: (lv, best) => { T.level = lv; C.lsSet('games_level', lv); startAi('rps', lv, best); },
+      redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'rps') drawAi(); },
     });
   }
   const spec = SPECS[g.kind], wrap = mk('div', 'gm-wrap gm-ai'); sc.append(wrap);
