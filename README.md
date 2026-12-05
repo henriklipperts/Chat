@@ -518,6 +518,18 @@ Wortspiel für 3 bis 10 Leute in einer Gruppe, alles wird getippt (kein Ton nöt
 **Einrichtung:** `migration-28.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar). Tests:
 `tests/sql/60-imposter-tests.sql` (in `run.sh`), `node tests/smoke/imposter.mjs [--shots ordner]`.
 
+### Snake (Solo, `migration-31.sql`)
+
+- **Start:** Tab *Spiele* → *Snake spielen*. Feld 18 × 18, 1 Punkt pro Apfel, mit jedem Apfel etwas schneller (150 ms bis 70 ms pro Schritt).
+- **Steuerung:** Wischen auf dem Spielfeld, Pfeil-Knöpfe darunter, Pfeiltasten oder WASD; Leertaste/P oder ⏸ pausiert.
+  Beim Tab-Wechsel oder wenn die App in den Hintergrund geht, pausiert das Spiel von selbst.
+- **Wertung:** Gespielt wird auf dem Gerät (`snake.js`, `snake.css`). Jede Runde mit Punkten geht per `snake_submit` an die
+  Datenbank (grobe Prüfung: höchstens 321 Punkte, mindestens 60 ms pro Punkt, höchstens 30 Runden pro Minute; die Tabelle
+  `snake_scores` kann niemand direkt lesen oder schreiben). Bestenliste im Tab *Spiele* (Filter *Snake*, bester Lauf pro Person)
+  und Kategorie *Snake* in der Rangliste (bester Lauf heute / Woche / gesamt, über `rank_merge_snake`, das `rank_board` aus
+  `migration-30.sql` von selbst aufruft). Zählt nicht zu *Alle Spiele*. Ohne `migration-31.sql` wird der Bestwert nur lokal gemerkt.
+- **Tests:** `node tests/unit/snake.test.mjs`, `node tests/smoke/snake.mjs`, `tests/sql/63-snake-tests.sql`.
+
 ### Einführungs-Touren („Neu in der App“, `migration-29.sql`)
 
 Kurze Einführung, die jede Person nach dem Öffnen der App **einmal** sieht: Karten mit Text und Bild, die Schritt für Schritt

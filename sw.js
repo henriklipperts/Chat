@@ -3,9 +3,9 @@
 // - Fotos aus Chats (signierte Links von Supabase): einmal geladen, kommen sie danach vom Gerät. Der Schlüssel ist der
 //   Dateipfad ohne das wechselnde Token, Fotos ändern sich unter ihrem Pfad nie. Spart Ladezeit und Datenvolumen
 //   (Supabase-Freikontingent). Höchstens 400 Fotos, die ältesten fliegen raus. Abmelden löscht diesen Speicher (app.js).
-const V = 'chat-v41';
+const V = 'chat-v42';
 const IMG = 'img-v1';
-const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './video-links.js', './games.js', './imposter.js', './game-rules.js', './chess-ui.js', './rps.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './login.js', './fragen.js', './tour.js', './tour.css', './tour-videos.js', './tour-imposter.js', './tour-imposter.css', './rank.js', './rank.css', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
+const ASSETS = ['./', './index.html', './style.css', './extras.css', './app.js', './vendor/supabase.js', './polls.js', './extras.js', './voice.js', './media.js', './admin.js', './emoji.js', './links.js', './sounds.js', './videos.js', './videos.css', './video-links.js', './games.js', './snake.js', './snake.css', './imposter.js', './game-rules.js', './chess-ui.js', './rps.js', './chess-rules.js', './chess-pieces.js', './chess-ai-worker.js', './calls.js', './calls.css', './config.js', './legal.js', './login.js', './fragen.js', './tour.js', './tour.css', './tour-videos.js', './tour-imposter.js', './tour-imposter.css', './rank.js', './rank.css', './legal.css', './theme-init.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

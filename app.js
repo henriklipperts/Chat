@@ -872,6 +872,7 @@ const TABS = {
 // Wird beim Verlassen eines Tabs aufgerufen (z. B. Videos anhalten)
 const TABS_HIDE = {
   vid: () => videosP?.then(m => m.hide()).catch(() => {}),
+  games: () => gamesP?.then(m => m.hide()).catch(() => {}),
 };
 /* ---------- Videoanrufe (calls.js, nach dem Start geladen, damit eingehende Anrufe klingeln) ---------- */
 let callsP = null;

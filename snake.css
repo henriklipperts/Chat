@@ -1,0 +1,34 @@
+/* Snake (snake.js) */
+.sn-wrap{gap:12px;padding-top:2px}
+.sn-pause{font-size:18px;width:40px;height:40px}
+.sn-score{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sn-score .gm-stat{padding:6px 4px}
+.sn-board{
+  --sn-a:#B8E08A;--sn-b:#AAD67A;--sn-apple:#E5343F;--sn-leaf:#2F8F3A;
+  --sn-head:#3B5BDB;--sn-body:#4C6EF5;--sn-tail:#91A7FF;
+  position:relative;align-self:center;aspect-ratio:1;
+  width:min(100%,460px,calc(var(--app-h) - 390px - var(--safe-t) - var(--safe-b)));min-width:min(100%,240px);
+  border-radius:var(--r-m);overflow:hidden;box-shadow:var(--shadow-s);
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer
+}
+html[data-theme=dark] .sn-board{--sn-a:#25402A;--sn-b:#2C4A31;--sn-apple:#FF5A64;--sn-leaf:#5CCB6A;--sn-head:#748FFC;--sn-body:#5C7CFA;--sn-tail:#364FC7}
+.sn-cv{display:block;width:100%;height:100%}
+.sn-ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,14,20,.38);backdrop-filter:blur(1.5px);-webkit-backdrop-filter:blur(1.5px)}
+.sn-ov[hidden]{display:none}
+.sn-ovbox{display:flex;flex-direction:column;align-items:center;gap:4px;padding:16px 22px;border-radius:var(--r-m);background:var(--card);color:var(--ink);box-shadow:var(--shadow-m);text-align:center;max-width:80%}
+.sn-ovbox b{font-size:19px}
+.sn-ovbox small{color:var(--mut);font-size:13px}
+.sn-big{font-size:34px;line-height:1.1}
+.sn-again{margin-top:8px}
+.sn-pad{
+  align-self:center;display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,52px);gap:6px;
+  grid-template-areas:". up ." "left down right";touch-action:manipulation;user-select:none;-webkit-user-select:none
+}
+.sn-key{border:0;border-radius:var(--r-s);background:var(--card2);color:var(--ink);font-size:20px;box-shadow:var(--shadow-s);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.sn-key:active{background:rgb(var(--accent-rgb)/.22);transform:scale(.96)}
+.sn-up{grid-area:up}.sn-left{grid-area:left}.sn-down{grid-area:down}.sn-right{grid-area:right}
+.sn-hint{text-align:center;margin:0}
+/* Kachel im Spiele-Tab */
+.sn-art{font-size:22px;line-height:1}
+@media (hover:hover) and (pointer:fine){ .sn-pad{grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,42px)} }
+@media (max-height:760px){ .sn-hint{display:none} .sn-board{width:min(100%,460px,calc(var(--app-h) - 340px - var(--safe-t) - var(--safe-b)))} }
