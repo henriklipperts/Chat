@@ -8,6 +8,7 @@ import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, 
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 import { initTour, runTours, startTour, tours as tourList } from './tour.js';
 import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
+import { initStreaks, readCache as readStreakCache, clearCache as clearStreakCache, load as loadStreaks, badge as streakBadge, text as streakText, onMessage as streakMsg } from './streaks.js';
 import { initLogin, openChangePassword, newRecoveryCode, hasRecoveryCode } from './login.js';
 import { initLegal, openLegal, legalFromHash, legalLinks, consentFields, signupMeta, checkConsent, openReport, downloadMyData, openDelete, placeholdersOpen } from './legal.js';
 
@@ -131,6 +132,13 @@ const CTX = {
   myProfile: () => S.profile,
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
+// Flammen in Privatchats (streaks.js, migration-35.sql)
+initStreaks({
+  get sb() { return S.sb; }, me: () => S.me,
+  redraw: () => { renderRooms(); if (S.active && S.rooms.get(S.active)?.kind === 'dm') renderHeader(); },
+  blocked: rid => { const o = S.rooms.get(rid) && otherOf(S.rooms.get(rid)); return !!(o && S.priv?.blocked.has(o.id)); },
+  otherName: rid => { const r = S.rooms.get(rid); return r ? otherOf(r)?.username : null; },
+});
 initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
 /* Einführungs-Touren (tour.js): jede Tour in einer eigenen Datei, hier eintragen. Kommen nach Zustimmung und Fragen, je Nutzer einmal. */
 const TOUR_FILES = ['./tour-videos.js', './tour-imposter.js'];
@@ -611,7 +619,7 @@ initLogin({
 /* ---------- App laden ---------- */
 async function startApp(user, consent) {
   S.me = user;
-  readCrownCache(user.id);
+  readCrownCache(user.id); readStreakCache(user.id);
   // Schneller Start: Profil, Chatliste, Zustimmung und Admin-Status gleichzeitig laden (vorher nacheinander).
   // Wer schon einmal angemeldet war, sieht die Chatliste vom letzten Mal sofort; sie wird dann aufgefrischt.
   const cached = !consent && readListCache(user.id);
@@ -647,6 +655,7 @@ async function startApp(user, consent) {
   renderRoomsNow();
   loadSeen(); touchSeen(); refreshVidBadge(true);
   idle(() => loadCrowns(true));
+  idle(() => loadStreaks(true));
   // Anrufe (calls.js) erst laden, wenn die Chatliste steht und der Browser kurz Luft hat
   idle(() => callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {}));
   const code = pendingJoin();
@@ -783,6 +792,7 @@ function saveListCache() {
 // Abmelden/Konto löschen: gemerkte Chatliste, Links und zwischengespeicherte Fotos dieses Geräts entfernen
 function dropListCache() {
   try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); } catch {}
+  clearStreakCache();
   try { window.caches?.keys().then(ks => ks.filter(k => k.startsWith('img-')).forEach(k => caches.delete(k))); } catch {}
 }
 addEventListener('pagehide', saveListCache);
@@ -1261,6 +1271,7 @@ function roomItem(r) {
   const mid = mk('div', 'grow');
   const pv = S.preview.get(r.id);
   const top = mk('div', 'rtop'); top.append(mk('div', 't', roomTitle(r)));
+  const fl = r.kind === 'dm' && !r.req && streakBadge(r.id); if (fl) top.append(fl);
   if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff r-mute'); top.append(mi); }
   if (pv) top.append(mk('span', 'rtime', fmtList(pv.created_at)));
   let ptxt = r.kind === 'group' ? (r.is_public ? 'Öffentliche Gruppe' : 'Private Gruppe') : (o?.status || 'Direktnachricht');
@@ -1318,6 +1329,8 @@ function renderHeader() {
   $('#ch-av').replaceWith(av);
   const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
   if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff t-mute'); mi.setAttribute('aria-label', 'stumm'); t.append(mi); }
+  const fl = r.kind === 'dm' && !r.req && streakBadge(r.id, 't-streak');
+  if (fl) { fl.setAttribute('role', 'button'); fl.tabIndex = 0; fl.onclick = ev => { ev.stopPropagation(); toast('🔥 ' + streakText(r.id)); }; t.append(fl); }
   updateReqBar();
   const at = r.kind === 'group' ? 'Fotos, Umfrage oder Spiel' : 'Fotos oder Spiel'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
   updateSub();
@@ -2035,6 +2048,7 @@ async function deliverSplit(t, base) {
 }
 // Vorläufige Nachricht durch die echte ersetzen (Antwort des Servers oder Live-Ereignis, was zuerst kommt)
 function confirmTemp(t, data) {
+  streakMsg(data);
   if (!SQ.items.includes(t)) { if (!findMsg(data.id)) addIncoming(data, true); return; }
   SQ.items = SQ.items.filter(x => x !== t);
   data.reactions ||= [];
@@ -2406,6 +2420,7 @@ const reading = id => S.active === id && !document.hidden && S.tab === 'chats';
 // Neue Nachricht aus dem Live-Kanal oder dem Nachholen nach einer Verbindungspause
 async function ingest(m, live) {
   if (!S.rooms.has(m.room_id)) return;
+  streakMsg(m);
   m.reactions ||= [];
   if (m.user_id === S.me.id) {
     // Eigene Nachricht: gehört sie zu einer vorläufigen (gleiche client_id, ohne migration-12.sql gleicher Inhalt)?
@@ -2679,6 +2694,7 @@ async function catchUp(force) {
   if (gamesP) gamesP.then(m => m.refresh()).catch(() => {});
   if (Date.now() - SEEN.at > 60000) loadSeen();
   checkFragen();
+  loadStreaks();
   await Promise.all([loadRooms().then(() => { renderRooms(); if (S.active) updateSub(); }), S.active ? catchUpRoom(S.active) : null]);
 }
 async function catchUpRoom(rid) {

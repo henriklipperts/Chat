@@ -1348,3 +1348,8 @@ html[data-theme=dark] .rps-side.won{background:rgba(74,222,128,.15)}
 .avatar .crown{position:absolute;top:-11px;right:-8px;font-size:20px;line-height:1;font-weight:400;color:#000;transform:rotate(20deg);pointer-events:none;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.4));z-index:1}
 .avatar.sm .crown{top:-10px;right:-8px;font-size:16px}
 .avatar.xl .crown{top:-18px;right:-4px;font-size:40px}
+
+/* Flammen in Privatchats (streaks.js) */
+.streak{flex:none;font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+.streak.risk{color:var(--mut)}
+.ch-title .t-streak{margin-left:8px;font-size:14px;cursor:pointer}

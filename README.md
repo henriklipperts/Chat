@@ -775,3 +775,20 @@ Beim ersten Ausführen werden die letzten bis zu 12 Wochen rückwirkend ausgewer
 
 `awards.js`/`awards.css` werden erst geladen, wenn ein Profil aufgeht. Ohne `migration-32.sql` bleibt alles wie vorher.
 Tests: `tests/sql/64-awards-tests.sql` (in `run.sh`), `node tests/smoke/awards.mjs [--shots ordner]`.
+
+### Flammen 🔥 in Privatchats (`migration-35.sql`)
+
+Wie bei Snapchat: Ein Tag zählt, wenn **beide** an diesem Tag (deutsche Zeit) mindestens eine Nachricht in den Privatchat
+geschrieben haben (alles zählt: Text, Foto, Sprachnachricht, Sound, Spiel, Anruf). Die Flamme zählt die Tage hintereinander;
+fehlt ein ganzer Tag, beginnt sie wieder bei 0. Gruppen haben keine Flammen, blockierte Personen auch nicht.
+
+- Ab **3 Tagen** steht `12🔥` in der Chatliste (neben der Uhrzeit) und im Chat-Kopf; Tippen im Chat-Kopf erklärt sie.
+- **⌛** daneben, solange heute noch jemand fehlt (die Erklärung sagt, wer). Ab **100 Tagen** zusätzlich 💯.
+- Datenbank: ein Trigger trägt pro Person, Privatchat und Tag eine kleine Zeile in `streak_days` ein (nicht direkt lesbar);
+  `my_streaks()` liefert `{day, s: {Chat: [Tage bis gestern, heute 1=ich|2=andere|3=beide]}}` nur für Chats ab 2 Tagen.
+  Beim ersten Ausführen werden alle bisherigen Privatnachrichten nachgetragen.
+- App: `streaks.js`, eine Abfrage beim Start, nach Standby (höchstens alle 5 Minuten) und am neuen Tag, gemerkt in
+  localStorage `streaks-v1`. Eigene und live ankommende Nachrichten rechnet die App selbst dazu.
+
+Ohne `migration-35.sql` bleibt alles wie vorher.
+Tests: `tests/sql/70-streak-tests.sql` (in `run.sh`), `node tests/smoke/streaks.mjs [--shots ordner]`.
