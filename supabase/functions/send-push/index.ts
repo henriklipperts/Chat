@@ -50,11 +50,12 @@ function clip(s: string, max = 100): string {
 }
 
 // Kommt „@name“ im Text vor? Davor kein Namenszeichen, danach weder Namenszeichen noch „.“ plus Namenszeichen.
+// Namen dürfen seit migration-36.sql Leerzeichen, Emoji und Umlaute enthalten („@Max 🔥“); Namenszeichen sind alle Buchstaben.
 function mentions(text: string, name: string): boolean {
-  const t = text.toLowerCase(), n = "@" + name.toLowerCase(), ch = /[a-z0-9_-]/;
+  const t = text.toLowerCase(), n = "@" + name.toLowerCase(), ch = /[\p{L}\p{N}_-]/u;
   for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
     const before = i === 0 ? "" : t[i - 1], after = t[i + n.length] ?? "", after2 = t[i + n.length + 1] ?? "";
-    if (before && /[a-z0-9_.@-]/.test(before)) continue;
+    if (before && /[\p{L}\p{N}_.@-]/u.test(before)) continue;
     if (ch.test(after) || (after === "." && ch.test(after2))) continue;
     return true;
   }

@@ -421,6 +421,11 @@ async function openUser(id) {
       .forEach(([k, v]) => { const r = C.mk('div', 'srow'); r.append(C.mk('span', 'grow', k), C.mk('b', null, v)); grp.append(r); });
     if (u.banned && u.ban_reason) { const r = C.mk('div', 'srow'); r.append(C.mk('span', 'grow', 'Grund'), C.mk('b', 'adm-wrap-text', u.ban_reason)); grp.append(r); }
     box.append(grp);
+    // Benutzername zum Anmelden (migration-36.sql); fehlt die Migration, bleibt die Zeile weg
+    rpc('admin_login_name', { p_user: u.id }).then(ln => {
+      if (!ln || !grp.isConnected) return;
+      const r = C.mk('div', 'srow adm-login'); r.append(C.mk('span', 'grow', 'Benutzername (Anmelden)'), C.mk('b', null, ln)); grp.insertBefore(r, grp.firstChild);
+    }).catch(() => {});
     box.append(C.mk('h4', null, `Gruppen (${u.groups.length})`));
     if (!u.groups.length) box.append(C.mk('p', null, 'In keiner Gruppe.'));
     u.groups.forEach(g => {
@@ -433,8 +438,8 @@ async function openUser(id) {
     const pg = C.mk('div', 'sgrp'); box.append(pg);
     pg.append(actRow('edit', 'Name ändern', u.username, () => confirmSheet({
       title: 'Name ändern', danger: false, ok: 'Speichern',
-      text: '3 bis 20 Zeichen: Buchstaben, Zahlen, _ . - (keine Leerzeichen oder Umlaute). Der neue Name ist sofort für alle sichtbar. Die Person kann ihn danach 24 Stunden lang nicht selbst ändern.',
-      input: { value: u.username, label: 'Neuer Name', maxLength: 20, placeholder: 'Neuer Name' },
+      text: '2 bis 24 Zeichen, Emoji, Leerzeichen und Sonderzeichen erlaubt (kein @). Der neue Name ist sofort für alle sichtbar, der Benutzername zum Anmelden bleibt gleich. Die Person kann den Namen danach 24 Stunden lang nicht selbst ändern.',
+      input: { value: u.username, label: 'Neuer Name', maxLength: 64, placeholder: 'Neuer Name' },
       onOk: async v => {
         if (v === u.username) return;
         const r = await mig22(() => rpc('admin_set_username', { p_user: u.id, p_name: v }));
@@ -557,10 +562,11 @@ function showTempPassword(r) {
     box.classList.add('rc-box');
     box.append(C.mk('h3', null, 'Neues Passwort'));
     box.append(C.mk('p', null, `${r.username} meldet sich jetzt mit diesem Passwort an. Es wird nur jetzt angezeigt.`));
+    const login = r.login || r.username;   // migration-36.sql: Benutzername zum Anmelden, getrennt vom Anzeigenamen
     const kv = C.mk('div', 'rc-kv');
-    kv.append(C.mk('span', null, 'Benutzername'), C.mk('b', null, r.username), C.mk('span', null, 'Passwort'), C.mk('b', 'rc-pw', r.password));
+    kv.append(C.mk('span', null, 'Benutzername'), C.mk('b', null, login), C.mk('span', null, 'Passwort'), C.mk('b', 'rc-pw', r.password));
     box.append(kv);
-    const cp = btn('ghost', 'Kopieren', async () => { try { await navigator.clipboard.writeText(`Benutzername: ${r.username}\nPasswort: ${r.password}`); C.toast('Kopiert'); } catch { C.toast('Kopieren ging nicht'); } });
+    const cp = btn('ghost', 'Kopieren', async () => { try { await navigator.clipboard.writeText(`Benutzername: ${login}\nPasswort: ${r.password}`); C.toast('Kopiert'); } catch { C.toast('Kopieren ging nicht'); } });
     box.append(cp);
     box.append(C.mk('p', 'hint', 'Tipp für die Person: danach unter Einstellungen → Konto ein eigenes Passwort setzen und einen Wiederherstellungscode erstellen.'));
     box.append(btn('gold', 'Fertig', C.closeModal));

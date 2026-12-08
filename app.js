@@ -4,7 +4,7 @@ import { CATS, QUICK, MAX_EMOJI_LEN, searchEmoji } from './emoji.js';
 import { linkSegments, previewUrl } from './links.js';
 import { parseVideoLink, ownVideoId } from './video-links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
-import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward } from './extras.js';
+import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward, cleanName, nameLen, firstGlyph, LOGIN_RE } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
 import { initTour, runTours, startTour, tours as tourList } from './tour.js';
 import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
@@ -185,7 +185,7 @@ function setImg(a, url) {
   t.src = url;
 }
 function avatar(u, cls = '') {
-  const a = mk('div', 'avatar ' + cls, (u?.username || '?')[0].toUpperCase());
+  const a = mk('div', 'avatar ' + cls, firstGlyph(u?.username));
   a.style.backgroundColor = `hsl(${hue(u)},42%,38%)`;
   if (u?.avatar_path) setImg(a, avatarUrl(u.avatar_path));
   crownOn(a, u?.id);
@@ -298,7 +298,7 @@ function featBadge(id) {
 let awardsP = null;
 const awardsModule = () => (awardsP ||= import('./awards.js'));
 function groupAvatar(name, cls = '', path = null) {
-  const a = mk('div', 'avatar grp ' + cls, (name || '#')[0].toUpperCase());
+  const a = mk('div', 'avatar grp ' + cls, firstGlyph(name, '#'));
   if (path) setImg(a, avatarUrl(path));
   return a;
 }
@@ -2855,7 +2855,7 @@ async function allUsers() {
   })();
   return ALLU.p;
 }
-function userSearch(parent, onPick, placeholder = 'Benutzername suchen…') {
+function userSearch(parent, onPick, placeholder = 'Name suchen…') {
   const inp = mk('input'); inp.type = 'search'; inp.placeholder = placeholder; inp.autocomplete = 'off';
   const list = mk('div', 'ulist'); parent.append(inp, list);
   let t, ids = ALLU.ids;
@@ -3049,59 +3049,104 @@ async function openProfile(id) {
   });
 }
 
-/* Eigenen Namen ändern (Regeln wie bei der Registrierung, geprüft vom Server in set_username) */
-const NAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
-function nameLockHours() {
-  const t = S.profile?.username_changed_at; if (!t) return 0;
+/* Eigenen Anzeigenamen ändern (geprüft vom Server in set_username). Seit migration-36.sql mit Emoji, Leerzeichen und
+   Sonderzeichen (2 bis 24 Zeichen); angemeldet wird mit dem getrennten Benutzernamen (login_names). Ohne die Migration
+   gelten die alten Regeln. */
+const OLD_NAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
+const fnMissing = e => e && (e.code === 'PGRST202' || /could not find the function|schema cache/i.test(e.message || ''));
+// Eigener Benutzername zum Anmelden: { name, changed_at }, null = migration-36.sql fehlt
+let loginInfoP = null;
+function loginInfo(force) {
+  if (!loginInfoP || force) loginInfoP = S.sb.rpc('my_login_name').then(({ data, error }) => (error ? (fnMissing(error) ? null : undefined) : data), () => undefined);
+  return loginInfoP;
+}
+function lockHours(t) {
+  if (!t) return 0;
   const ms = new Date(t).getTime() + 864e5 - Date.now(); return ms > 0 ? Math.ceil(ms / 36e5) : 0;
 }
+const nameLockHours = () => lockHours(S.profile?.username_changed_at);
 const hoursText = h => `${h} ${h === 1 ? 'Stunde' : 'Stunden'}`;
-function openNameSheet(back) {
-  const cur = S.profile.username, done = () => (back ? back() : closeModal());
+// Gemeinsames Blatt für Anzeigename und Benutzername: rules(v) → { name, error }, free(name) → Promise<bool|null>
+function nameSheet({ title, intro, cur, max, count, lock, rules, sameHint, free, save, label, done, mono }) {
   openModal(box => {
-    box.append(mk('h3', null, 'Name ändern'));
-    box.append(mk('p', null, 'So sehen dich alle anderen. 3 bis 20 Zeichen: Buchstaben, Zahlen, _ . und -. Der Name kann einmal alle 24 Stunden geändert werden.'));
-    const inp = mk('input'); inp.type = 'text'; inp.value = cur; inp.maxLength = 20; inp.autocomplete = 'off'; inp.autocapitalize = 'none'; inp.spellcheck = false;
-    inp.setAttribute('autocorrect', 'off'); inp.setAttribute('aria-label', 'Neuer Name'); inp.setAttribute('aria-describedby', 'name-stat');
+    box.append(mk('h3', null, title));
+    box.append(mk('p', null, intro));
+    const inp = mk('input'); inp.type = 'text'; inp.value = cur; inp.maxLength = max; inp.autocomplete = 'off'; inp.spellcheck = false;
+    if (mono) inp.autocapitalize = 'none';
+    inp.setAttribute('autocorrect', 'off'); inp.setAttribute('aria-label', label); inp.setAttribute('aria-describedby', 'name-stat');
     const meta = mk('div', 'nmeta'), stat = mk('span', 'nstat'), cnt = mk('span', 'ncnt'); stat.id = 'name-stat'; stat.setAttribute('role', 'status'); meta.append(stat, cnt);
-    const btns = mk('div', 'nbtns'), save = mk('button', 'gold', 'Speichern'), cancel = mk('button', 'ghost', 'Abbrechen');
-    save.type = 'button'; cancel.type = 'button'; btns.append(save, cancel);
+    const btns = mk('div', 'nbtns'), sv = mk('button', 'gold', 'Speichern'), cancel = mk('button', 'ghost', 'Abbrechen');
+    sv.type = 'button'; cancel.type = 'button'; btns.append(sv, cancel);
     box.append(inp, meta, btns);
     let ok = false, seq = 0, timer = 0;
     const say = (t, cls) => { stat.textContent = t; stat.className = 'nstat' + (cls ? ' ' + cls : ''); };
     const check = () => {
-      const v = inp.value.trim(), my = ++seq; clearTimeout(timer); ok = false; save.disabled = true; cnt.textContent = `${inp.value.length}/20`;
-      const h = nameLockHours();
-      if (h) return say(`Du kannst deinen Namen erst in ${hoursText(h)} wieder ändern.`, 'bad');
-      if (v === cur) return say('Das ist dein aktueller Name.');
+      const { name: v, error } = rules(inp.value), my = ++seq; clearTimeout(timer); ok = false; sv.disabled = true; cnt.textContent = `${count(v)}/${count.max}`;
+      const h = lock();
+      if (h) return say(`Du kannst ihn erst in ${hoursText(h)} wieder ändern.`, 'bad');
+      if (v === cur) return say(sameHint);
       if (!v) return say('');
-      if (v.length < 3) return say('Mindestens 3 Zeichen.', 'bad');
-      if (!NAME_RE.test(v)) return say('Nur Buchstaben, Zahlen, _ . und - (keine Leerzeichen oder Umlaute).', 'bad');
-      if (v.toLowerCase() === cur.toLowerCase()) { ok = true; save.disabled = false; return say('Frei (nur die Schreibweise ändert sich).', 'good'); }
+      if (error) return say(error, 'bad');
+      if (v.toLowerCase() === cur.toLowerCase()) { ok = true; sv.disabled = false; return say('Frei (nur die Schreibweise ändert sich).', 'good'); }
       say('Prüfe…');
       timer = setTimeout(async () => {
-        const { data, error } = await S.sb.rpc('username_free', { p: v });
+        const f = await free(v);
         if (my !== seq) return;   // inzwischen weitergetippt
-        if (error) return say('Prüfung gerade nicht möglich. Du kannst es trotzdem versuchen.', 'bad');
-        if (data === false) return say('Name ist schon vergeben.', 'bad');
-        ok = true; save.disabled = false; say('Name ist frei.', 'good');
+        if (f == null) { ok = true; sv.disabled = false; return say('Prüfung gerade nicht möglich. Du kannst es trotzdem versuchen.', 'bad'); }
+        if (f === false) return say('Schon vergeben.', 'bad');
+        ok = true; sv.disabled = false; say('Frei.', 'good');
       }, 350);
     };
     inp.addEventListener('input', check);
-    const nameError = e => (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''))
-      ? 'Namen ändern ist noch nicht eingerichtet (migration-5.sql im Supabase SQL Editor ausführen).' : (e.message || 'Speichern fehlgeschlagen.');
     const doSave = async () => {
       if (!ok) return;
-      const v = inp.value.trim(); save.disabled = true; say('Speichere…');
-      const { data, error } = await S.sb.rpc('set_username', { p_name: v });
-      if (error) { save.disabled = false; return say(nameError(error), 'bad'); }
-      S.users.set(S.me.id, { ...S.users.get(S.me.id), ...(data || { username: v }) }); S.profile = S.users.get(S.me.id);
-      refreshUserViews(S.me.id); toast('Name geändert'); done();
+      const v = rules(inp.value).name; sv.disabled = true; say('Speichere…');
+      const err = await save(v);
+      if (err) { sv.disabled = false; return say(err, 'bad'); }
+      done();
     };
-    save.onclick = doSave; cancel.onclick = done;
+    sv.onclick = doSave; cancel.onclick = done;
     inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doSave(); } });
     check();
     if (matchMedia('(pointer:fine)').matches) { inp.focus(); inp.select(); }   // am Touch-Gerät nicht, sonst springt die Tastatur sofort auf
+  });
+}
+async function openNameSheet(back) {
+  const cur = S.profile.username, done = () => (back ? back() : closeModal());
+  const free36 = (await loginInfo()) !== null;   // migration-36.sql da: Emoji, Leerzeichen und Sonderzeichen erlaubt
+  const oldRules = v => { const name = v.trim(); return { name, error: name.length && name.length < 3 ? 'Mindestens 3 Zeichen.' : name && !OLD_NAME_RE.test(name) ? 'Nur Buchstaben, Zahlen, _ . und - (keine Leerzeichen oder Umlaute).' : null }; };
+  const count = free36 ? nameLen : v => v.length; count.max = free36 ? 24 : 20;
+  nameSheet({
+    title: 'Name ändern', label: 'Neuer Name', cur, max: free36 ? 64 : 20, count, lock: nameLockHours, sameHint: 'Das ist dein aktueller Name.',
+    intro: free36 ? 'So sehen dich alle anderen. 2 bis 24 Zeichen, gern mit Emoji 🔥, Leerzeichen und Sonderzeichen (nur kein @). Der Name kann einmal alle 24 Stunden geändert werden. Angemeldet wirst du weiter mit deinem Benutzernamen.'
+      : 'So sehen dich alle anderen. 3 bis 20 Zeichen: Buchstaben, Zahlen, _ . und -. Der Name kann einmal alle 24 Stunden geändert werden.',
+    rules: free36 ? cleanName : oldRules,
+    free: async v => { const { data, error } = await S.sb.rpc('username_free', { p: v }); return error ? null : data; },
+    save: async v => {
+      const { data, error } = await S.sb.rpc('set_username', { p_name: v });
+      if (error) return fnMissing(error) ? 'Namen ändern ist noch nicht eingerichtet (migration-5.sql im Supabase SQL Editor ausführen).' : (error.message || 'Speichern fehlgeschlagen.');
+      S.users.set(S.me.id, { ...S.users.get(S.me.id), ...(data || { username: v }) }); S.profile = S.users.get(S.me.id);
+      refreshUserViews(S.me.id); toast('Name geändert');
+    },
+    done,
+  });
+}
+// Benutzername zum Anmelden ändern (migration-36.sql)
+async function openLoginNameSheet(back) {
+  const li = await loginInfo(true); if (!li) return toast('Das geht erst mit migration-36.sql.');
+  const done = () => (back ? back() : closeModal()), count = v => v.length; count.max = 20;
+  nameSheet({
+    title: 'Benutzername ändern', label: 'Neuer Benutzername', cur: li.name, max: 20, count, mono: true,
+    lock: () => lockHours(li.changed_at), sameHint: 'Das ist dein aktueller Benutzername.',
+    intro: 'Damit meldest du dich an. Andere sehen ihn nicht. 3 bis 20 Zeichen: Buchstaben, Zahlen, _ . und - (keine Leerzeichen, Umlaute oder Emoji). Einmal alle 24 Stunden änderbar.',
+    rules: v => { const name = v.trim(); return { name, error: name.length && name.length < 3 ? 'Mindestens 3 Zeichen.' : name && !LOGIN_RE.test(name) ? 'Nur Buchstaben, Zahlen, _ . und - (keine Leerzeichen, Umlaute oder Emoji).' : null }; },
+    free: async v => { const { data, error } = await S.sb.rpc('login_name_free', { p: v }); if (error) return null; return data || v.toLowerCase() === S.profile.username.toLowerCase(); },   // der eigene Anzeigename zählt nicht
+    save: async v => {
+      const { error } = await S.sb.rpc('set_login_name', { p_name: v });
+      if (error) return error.message || 'Speichern fehlgeschlagen.';
+      loginInfo(true); toast(`Ab jetzt meldest du dich mit „${v}“ an.`);
+    },
+    done,
   });
 }
 
@@ -3336,6 +3381,16 @@ $('#btn-set').onclick = () => openModal(box => {
     if (!error) { S.profile.color = c; renderMe(); renderRooms(); if (S.active) renderMsgs(); }
   };
   row(g4, 'Avatar-Farbe', dice);
+  // Benutzername zum Anmelden (migration-36.sql): getrennt vom Anzeigenamen, sieht sonst niemand
+  const lnb = mk('button', 'ghost', 'Ändern'); lnb.type = 'button'; lnb.disabled = true;
+  const lnr = row(g4, 'Benutzername', lnb, 'Zum Anmelden');
+  lnr.classList.add('ln-row');
+  loginInfo(true).then(li => {
+    if (!li) { lnr.remove(); return; }   // migration-36.sql fehlt: Anmelden mit dem Anzeigenamen wie bisher
+    const h = lockHours(li.changed_at);
+    lnr.querySelector('small').textContent = `${li.name} · zum Anmelden, sieht sonst niemand` + (h ? ` · änderbar in ${hoursText(h)}` : '');
+    lnb.disabled = false; lnb.onclick = () => openLoginNameSheet(() => $('#btn-set').click());
+  });
   const pwb = mk('button', 'ghost', 'Ändern'); pwb.type = 'button'; pwb.onclick = openChangePassword;
   row(g4, 'Passwort', pwb, 'Angemeldet wird mit Benutzername und Passwort');
   const rcb = mk('button', 'ghost', 'Erstellen'); rcb.type = 'button'; rcb.disabled = true;

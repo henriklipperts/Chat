@@ -24,11 +24,34 @@ export function popMenu(anchor, items) {
   m.querySelector('button')?.focus({ preventScroll: true });
 }
 
+/* ---------- Namen (migration-36.sql) ---------- */
+// Anzeigename: 2 bis 24 Zeichen (ein Emoji zählt als eins), Emoji, Leerzeichen, Umlaute und Sonderzeichen erlaubt.
+// Nicht erlaubt: @ (Erwähnungen) und unsichtbare Steuer- und Richtungszeichen. Gleiche Regeln wie display_name_clean().
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('de', { granularity: 'grapheme' }) : null;
+export const glyphs = s => SEG ? [...SEG.segment(s || '')].map(x => x.segment) : Array.from(s || '');
+export const nameLen = s => glyphs(s).length;
+// Erstes sichtbares Zeichen für den Profilbild-Buchstaben (ganzes Emoji statt halbem Zeichen)
+export const firstGlyph = (s, dflt = '?') => (glyphs((s || '').trim())[0] || dflt).toUpperCase();
+const BAD_CH = /[\u0000-\u001F\u007F-\u009F\u00AD\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+export function cleanName(v) {
+  const name = String(v || '').replace(/[\s\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g, ' ').trim();
+  let error = null;
+  if (BAD_CH.test(name)) error = 'Keine unsichtbaren Zeichen.';
+  else if (name.includes('@')) error = 'Kein @ (das ist für Erwähnungen).';
+  else if (name && nameLen(name) < 2) error = 'Mindestens 2 Zeichen.';
+  else if (nameLen(name) > 24 || name.length > 64) error = 'Höchstens 24 Zeichen.';
+  return { name, error };
+}
+// Benutzername zum Anmelden: strenge Regeln wie früher
+export const LOGIN_RE = /^[A-Za-z0-9_.-]{3,20}$/;
+
 /* ---------- @-Erwähnungen ---------- */
-// Benutzernamen: 3 bis 20 Zeichen aus Buchstaben, Zahlen, _ . -  Ein Punkt direkt nach dem Namen (Satzende) gehört nicht dazu.
-const NAME_CH = /[A-Za-z0-9_-]/;
+// Anzeigenamen dürfen seit migration-36.sql Emoji, Leerzeichen und Sonderzeichen enthalten („@Max 🔥“). Erkannt wird darum
+// nur, was zu einem bekannten Namen passt. Danach darf kein Buchstabe und keine Zahl folgen; ein Punkt direkt nach dem
+// Namen (Satzende) gehört nicht dazu.
+const NAME_CH = /[\p{L}\p{N}_-]/u;
 const endsOk = (t, i) => !(NAME_CH.test(t[i] || '') || (t[i] === '.' && NAME_CH.test(t[i + 1] || '')));
-const startOk = (t, i) => i === 0 || !/[A-Za-z0-9_.@-]/.test(t[i - 1]);
+const startOk = (t, i) => i === 0 || !/[\p{L}\p{N}_.@-]/u.test(t[i - 1]);
 // Erwähnte Namen im Text (aus einer Liste bekannter Namen, längster Treffer zuerst)
 export function findMentions(text, names) {
   const out = []; if (!text || !names.length || !text.includes('@')) return out;
@@ -86,7 +109,7 @@ export function initMentions(inp) {
   const update = () => {
     const r = C.rooms().get(C.active());
     if (r?.kind !== 'group') return close();
-    const caret = inp.selectionStart ?? inp.value.length, mt = inp.value.slice(0, caret).match(/(^|[\s(])@([A-Za-z0-9_.-]{0,20})$/);
+    const caret = inp.selectionStart ?? inp.value.length, mt = inp.value.slice(0, caret).match(/(^|[\s(])@([^@\n]{0,40})$/);   // Namen mit Leerzeichen: weiter vorschlagen, solange etwas passt
     if (!mt) return close();
     const q = mt[2].toLowerCase(); MN.start = caret - mt[2].length - 1;
     const prev = MN.items[MN.sel]?.id;

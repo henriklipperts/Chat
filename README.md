@@ -826,3 +826,26 @@ Tests: `tests/sql/70-streak-tests.sql` (in `run.sh`), `node tests/smoke/streaks.
   Chat-Kopf, Profil und Mitgliederliste. Daten: `profile_decor()` zusammen mit den Kronen (Start, stündlich, nach
   eigenen Änderungen), localStorage `decor-v1`. Ohne `migration-34.sql` bleibt alles wie vorher.
 Tests: `tests/sql/66-award-prefs-tests.sql`, `node tests/smoke/award-prefs.mjs [--shots ordner]`.
+
+## Anzeigename und Benutzername (`migration-36.sql`)
+
+Der **Anzeigename** (`profiles.username`, den alle sehen, erwähnen und suchen) darf Emoji, Leerzeichen, Umlaute und
+Sonderzeichen enthalten: 2 bis 24 Zeichen, ein Emoji zählt als eins (auch 👨‍👩‍👧 oder 👍🏽). Nicht erlaubt sind nur `@`
+(Erwähnungen) und unsichtbare Steuer- oder Richtungszeichen; mehrere Leerzeichen werden zu einem. Er bleibt eindeutig
+(ohne Groß-/Kleinschreibung) und ist einmal alle 24 Stunden änderbar. Regeln: `display_name_clean()` in SQL,
+`cleanName()` in `extras.js`.
+
+Angemeldet wird mit dem getrennten **Benutzernamen** (Tabelle `login_names`, strenge Regeln wie früher: 3 bis 20 Zeichen,
+`A-Z a-z 0-9 _ . -`). Jedes bestehende Konto bekommt dabei seinen jetzigen Namen, das Anmelden ändert sich also für
+niemanden. Neue Konten bekommen den Namen aus der Registrierung (der zugleich der erste Anzeigename ist,
+`login_name_free()`). Sehen kann ihn nur die Person selbst (Einstellungen → Konto → Benutzername, dort auch änderbar,
+einmal alle 24 Stunden) und der Site-Admin (Nutzerdetail, „Passwort zurücksetzen“ zeigt ihn zum Weitergeben).
+`login_email`, `reset_password_with_code` und `admin_reset_password` suchen jetzt in `login_names`.
+
+@-Erwähnungen erkennen Namen mit Leerzeichen und Emoji („@Max 🔥 Mustermann“), die Vorschläge suchen auch nach einem
+Leerzeichen weiter. Profilbild- und Gruppenbild-Buchstabe zeigen ein ganzes Emoji.
+
+**Einrichten:** `migration-36.sql` im SQL Editor ausführen. Für Push bei Erwähnungen von Namen mit Umlaut am Ende
+optional `supabase functions deploy send-push --no-verify-jwt` (die alte Version erkennt die übrigen Erwähnungen auch).
+Ohne die Migration gelten in der App die alten Regeln.
+Tests: `tests/sql/68-display-name-tests.sql` (in `run.sh`), `node tests/smoke/names.mjs [--shots ordner]`.

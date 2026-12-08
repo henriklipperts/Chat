@@ -59,7 +59,7 @@ function pwField(label, ac, ph) {
 let mode = 'login', resetEye = () => {};
 const TXT = {
   login: { go: 'Anmelden', pass: 'Passwort', ac: 'current-password', hint: 'Älteres Konto mit E-Mail? Dann einmal mit der E-Mail-Adresse anmelden, danach geht es mit dem Benutzernamen.' },
-  signup: { go: 'Konto erstellen', pass: 'Passwort', ac: 'new-password', hint: 'Keine E-Mail nötig. Merk dir deinen Benutzernamen und dein Passwort gut.' },
+  signup: { go: 'Konto erstellen', pass: 'Passwort', ac: 'new-password', hint: 'Keine E-Mail nötig. Merk dir deinen Benutzernamen und dein Passwort gut. Einen Anzeigenamen mit Emoji und Leerzeichen kannst du danach im Profil wählen.' },
   forgot: { go: 'Passwort neu setzen', pass: 'Neues Passwort', ac: 'new-password', hint: 'Keinen Code? Frag den Admin. Er kann dir ein neues Passwort geben.' },
 };
 function setMode(m) {
@@ -117,7 +117,7 @@ async function login() {
       if (missing(error)) throw new Error('Anmelden mit Benutzername ist noch nicht eingerichtet (migration-23.sql). Melde dich vorerst mit deiner E-Mail an.');
       throw error;
     }
-    if (!data) throw new Error(`Den Benutzernamen „${id}“ gibt es nicht. Vertippt?`);
+    if (!data) throw new Error(USER_RE.test(id) ? `Den Benutzernamen „${id}“ gibt es nicht. Vertippt?` : 'Angemeldet wird mit deinem Benutzernamen (nur Buchstaben, Zahlen, _ . -), nicht mit dem Anzeigenamen. Den Benutzernamen siehst du in der App unter Einstellungen → Konto.');
     if (data === 'email') { legacy = true; throw new Error('Dein Konto nutzt noch eine E-Mail-Adresse. Melde dich bitte einmal mit der E-Mail an, danach klappt es mit dem Benutzernamen.'); }
     email = data;
   }
@@ -139,7 +139,9 @@ async function signup() {
   if (!USER_RE.test(user)) throw new Error(user.length < 3 || user.length > 20 ? 'Benutzername: 3 bis 20 Zeichen.' : 'Benutzername: nur Buchstaben, Zahlen und _ . - (keine Leerzeichen oder Umlaute).');
   if (pass.length < 6) throw new Error('Passwort: mindestens 6 Zeichen.');
   const consent = C.consent.read();
-  const { data: free, error: fe } = await C.sb.rpc('username_free', { p: user });
+  // migration-36.sql: der Benutzername darf weder als Benutzername noch als Anzeigename vergeben sein (er ist anfangs beides)
+  let { data: free, error: fe } = await C.sb.rpc('login_name_free', { p: user });
+  if (fe && missing(fe)) ({ data: free, error: fe } = await C.sb.rpc('username_free', { p: user }));
   if (fe && !missing(fe)) throw fe;
   if (free === false) throw new Error(`„${user}“ ist schon vergeben. Nimm einen anderen Benutzernamen.`);
   const { data, error } = await C.sb.auth.signUp({ email: internalEmail(), password: pass, options: { data: { username: user, ...C.signupMeta(consent) } } });
