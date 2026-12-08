@@ -1,0 +1,83 @@
+/* Wochensieger-Belohnungen (awards.js, migration-32.sql): Banner, Abzeichen, Banner-Editor, „Du bist Wochensieger!“ */
+
+/* Banner */
+.aw-banner{position:relative;overflow:hidden;background-size:cover;background-position:center;background-repeat:no-repeat}
+.aw-pat{position:absolute;inset:-30%;display:grid;grid-template-columns:repeat(auto-fill,36px);grid-auto-rows:36px;place-items:center;
+  font-size:20px;line-height:1;opacity:.3;transform:rotate(-14deg);pointer-events:none;user-select:none}
+.aw-banner.img .aw-pat{opacity:.22}
+
+/* im Profil: Banner bis an den Rand, Profilbild ragt hinein */
+.pf.has-banner{padding-top:0}
+.pf.has-banner > .aw-banner{align-self:stretch;margin:-22px -22px 0;height:140px;border-radius:var(--r-l) var(--r-l) 0 0}
+.pf.has-banner > .avatar.xl{margin-top:-66px;box-shadow:0 0 0 5px var(--card)}
+.pf.has-banner > .avatar.xl .dot{border-color:var(--card)}
+.box:has(.pf.has-banner) .mbar .pfx{background:rgba(0,0,0,.38);color:#fff;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+/* Handy: Sheet mit Griff oben und eigenem Innenabstand */
+@media(max-width:759.98px){
+  .pf.has-banner > .aw-banner{margin:-8px calc(-20px - var(--safe-r)) 0 calc(-20px - var(--safe-l));height:150px}
+  .box:has(.pf.has-banner)::before{position:absolute;top:8px;left:50%;margin:0 0 0 -20px;z-index:4;background:rgba(255,255,255,.75)}
+  .box:has(.pf.has-banner) .mbar{top:0}
+}
+
+/* Krone der letzten Woche */
+.aw-crown{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:8px;padding:10px 16px;border-radius:14px;
+  background:linear-gradient(135deg,rgba(255,200,40,.2),rgba(255,140,0,.12));border:1px solid rgba(220,160,20,.35)}
+.aw-crown b{font-size:14px;color:var(--ink)}
+.aw-crown span{font-size:13px;color:var(--mut)}
+
+/* Abzeichen */
+.aw-badges{align-self:stretch;text-align:left;margin-top:6px}
+.aw-badges h4{margin:12px 0 8px 4px}
+.aw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
+.aw-b{display:flex;align-items:center;gap:9px;padding:10px 10px;border-radius:14px;background:var(--card2);min-width:0}
+.aw-be{flex:none;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;
+  background:linear-gradient(135deg,#d9a441,#f4d47c);box-shadow:inset 0 0 0 2px rgba(255,255,255,.35)}
+.aw-b.aw-t3 .aw-be{background:linear-gradient(135deg,#c9a227,#ffe082)}
+.aw-b.aw-t5 .aw-be{background:linear-gradient(135deg,#ff9800,#ffd54f);box-shadow:0 0 0 2px rgba(255,193,7,.45),inset 0 0 0 2px rgba(255,255,255,.4)}
+.aw-bt{display:flex;flex-direction:column;min-width:0}
+.aw-bt b{font-size:14px;line-height:1.25;color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.aw-bt small{font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.box .aw-hint{font-size:13px;margin:14px 4px 0;text-align:center}
+.pf .aw-edit{margin-top:14px}
+.pf .aw-edit + .ghost,.pf .aw-edit + .gold{margin-top:8px}
+
+/* Editor */
+.aw-prev{position:relative;display:flex;flex-direction:column;align-items:center;margin:0 0 4px;border-radius:18px;overflow:hidden;background:var(--card2);padding-bottom:12px}
+.aw-prev .aw-banner{align-self:stretch;height:120px}
+.aw-prev .aw-pav{width:72px;height:72px;font-size:30px;margin-top:-38px;box-shadow:0 0 0 4px var(--card2)}
+.aw-prev .aw-pav .crown{font-size:26px;top:-24%;right:-10%}
+.aw-pname{margin-top:6px;font:700 17px/1.2 var(--display);color:var(--ink)}
+.aw-sws{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.aw-sw{aspect-ratio:1.6;border-radius:12px;border:2px solid transparent;min-height:36px;transition:transform var(--ease)}
+.aw-sw:hover{transform:scale(1.04)}
+.aw-sw.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--card) inset}
+.aw-cols{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.aw-col{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);cursor:pointer}
+.aw-col input{width:44px;height:44px;padding:0;border:none;border-radius:12px;background:none;cursor:pointer}
+.aw-col input::-webkit-color-swatch-wrapper{padding:0}
+.aw-col input::-webkit-color-swatch{border:1px solid var(--line2);border-radius:12px}
+.aw-col input::-moz-color-swatch{border:1px solid var(--line2);border-radius:12px}
+.aw-ang{display:flex;align-items:center;gap:10px;flex:1 1 200px;font-size:14px;color:var(--ink)}
+.aw-ang input{flex:1;accent-color:var(--accent);min-height:44px}
+.aw-angv{min-width:42px;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
+.aw-pts{display:flex;flex-wrap:wrap;gap:6px}
+.aw-pt{min-width:44px;height:44px;padding:0 8px;border-radius:12px;background:var(--card2);font-size:20px;border:2px solid transparent}
+.aw-pt.none{font-size:13px;color:var(--mut);padding:0 12px}
+.aw-pt.on{border-color:var(--accent);background:rgba(var(--accent-rgb)/.14)}
+.aw-imgrow{display:flex;gap:8px}
+.aw-imgrow .ghost{flex:1;min-height:46px}
+.box .aw-small{font-size:12.5px;margin:8px 4px 0}
+.aw-btns{display:flex;flex-direction:column;gap:8px;margin-top:18px}
+.aw-btns button{min-height:50px}
+@media (max-width:420px){ .aw-sws{grid-template-columns:repeat(4,1fr)} }
+
+/* „Du bist Wochensieger!“ */
+.aw-cheer{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+.aw-cbig{font-size:64px;line-height:1;animation:aw-pop .7s cubic-bezier(.2,1.6,.4,1) both;filter:drop-shadow(0 6px 14px rgba(230,160,0,.45))}
+.aw-cheer h3{margin:8px 0 4px;padding:0;font-size:24px}
+.aw-clist{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:4px 0}
+.aw-chip{padding:6px 12px;border-radius:999px;font-size:14px;font-weight:600;color:var(--ink);background:linear-gradient(135deg,rgba(255,200,40,.28),rgba(255,140,0,.16));border:1px solid rgba(220,160,20,.4)}
+.aw-cheer .gold{margin-top:12px;min-height:50px}
+.aw-cheer .ghost{min-height:50px;width:100%}
+@keyframes aw-pop{0%{transform:scale(.2) rotate(-30deg);opacity:0}100%{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){ .aw-cbig{animation:none} }

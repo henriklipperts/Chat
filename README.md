@@ -739,3 +739,24 @@ höchstens einmal pro Minute (Merker `rank_cache`), die App merkt sich das Ergeb
 **Einrichten:** `migration-26.sql` im SQL Editor ausführen (braucht migration-9 und 13–16). **Neue Kategorie:** in
 `rank_compute()` eine Zeile in `meta` und eine Abfrage in `r` ergänzen, die App zeigt sie ohne Änderung an.
 Tests: `tests/sql/58-rank-tests.sql` (in `run.sh`), `node tests/smoke/rank.mjs [--shots ordner]`.
+
+### Wochensieger-Belohnungen (`migration-32.sql`)
+
+Ist eine Woche vorbei (Montag 0 Uhr, deutsche Zeit), wertet die Datenbank sie beim ersten Öffnen der App **einmal genau**
+aus (`rank_week_settle`, Ergebnis in `rank_week_wins`): In jeder Ranglisten-Kategorie (auch jedes Spiel, Snake, Schach-Elo,
+alles, was über `rank_merge_*` dazukommt) und beim **Video der Woche** ist Wochensieger, wer vorne lag; bei Gleichstand alle
+Ersten. Gezählt wird nur die Woche selbst (`rank_compute_at(Wochenende, Wochenanfang)`: Woche minus „seit Wochenende“).
+Beim ersten Ausführen werden die letzten bis zu 12 Wochen rückwirkend ausgewertet.
+
+- **Krone 👑** am Profilbild, überall in der App, eine Woche lang (bis zum nächsten Montag). `rank_crowns()` beim Start,
+  danach höchstens stündlich und zum Wochenwechsel, gemerkt in localStorage `crowns-v1`; gezeichnet in `app.js avatar()`.
+- **„Du bist Wochensieger!“** einmal pro Woche (localStorage `crown-cheer:<id>`), erst wenn Fragen/Touren durch sind.
+- **Abzeichen** im Profil mit Zähler („3× Nachrichten · Wochensieger“), für immer (`profile_awards(user)`).
+- **Profil-Banner:** wer mindestens einmal Wochensieger war, gestaltet es dauerhaft: 12 Vorlagen, zwei eigene Farben,
+  Richtung, Emoji-Muster, optional eigenes Bild (3:1 zugeschnitten, höchstens 960 × 320 JPEG, meist unter 80 KB, im Ordner
+  `avatars/<id>/banner-<zeit>.jpg`, altes Bild wird gelöscht). `set_banner(p)`; der Admin kann es im Admin-Bereich löschen
+  (`admin_clear_banner`).
+- **Rangliste → Woche:** zusätzlich „Sieger letzte Woche“ mit Wert je Kategorie.
+
+`awards.js`/`awards.css` werden erst geladen, wenn ein Profil aufgeht. Ohne `migration-32.sql` bleibt alles wie vorher.
+Tests: `tests/sql/64-awards-tests.sql` (in `run.sh`), `node tests/smoke/awards.mjs [--shots ordner]`.

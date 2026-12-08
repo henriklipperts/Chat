@@ -127,6 +127,8 @@ const CTX = {
   afterInput: () => { autosize(); }, forward: m => openForward(m),
   cacheUrl: (p, url) => urlCache.set('chat-media:' + p, { url, exp: Date.now() + 3300e3 }),
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
+  avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
+  myProfile: () => S.profile,
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
@@ -171,8 +173,68 @@ function avatar(u, cls = '') {
   const a = mk('div', 'avatar ' + cls, (u?.username || '?')[0].toUpperCase());
   a.style.backgroundColor = `hsl(${hue(u)},42%,38%)`;
   if (u?.avatar_path) setImg(a, avatarUrl(u.avatar_path));
+  crownOn(a, u?.id);
   return a;
 }
+/* ---------- Wochensieger (migration-32.sql): Krone am Profilbild, eine Woche lang ----------
+   Eine Abfrage (rank_crowns) beim Start und dann höchstens stündlich, gemerkt in localStorage. Fehlt die Migration, passiert nichts. */
+const CROWN = { u: new Map(), w: null, list: [], at: 0, off: false, busy: null, key: '' };
+const CR_KEY = 'crowns-v1';
+function crownOn(a, id) {
+  const ks = id && CROWN.u.get(id); if (!ks || !ks.length) return a;
+  const c = mk('span', 'crown', '👑'); c.setAttribute('aria-hidden', 'true');
+  a.append(c); a.classList.add('crowned');
+  a.title = 'Wochensieger: ' + ks.map(k => k[1]).join(', ');
+  return a;
+}
+function applyCrowns(data, at) {
+  const key = JSON.stringify(data?.u || {}) + (data?.w || '');
+  CROWN.u = new Map(Object.entries(data?.u || {})); CROWN.w = data?.w || null; CROWN.list = data?.list || []; CROWN.at = at;
+  if (key === CROWN.key) return false;
+  CROWN.key = key; return true;
+}
+function readCrownCache(me) {
+  try { const c = JSON.parse(lsGet(CR_KEY, 'null')); if (c && c.me === me && c.data) applyCrowns(c.data, 0); } catch {}
+}
+// Montag der laufenden Woche in deutscher Zeit (wie die Datenbank), als 'JJJJ-MM-TT'
+function curWeek() {
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Berlin' }));
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function loadCrowns(force) {
+  if (!S.me || CROWN.off || CROWN.busy) return CROWN.busy;
+  // neu laden: beim Start, nach einer Stunde oder wenn eine neue Woche begonnen hat
+  const lw = CROWN.w ? new Date(new Date(CROWN.w + 'T12:00:00Z').getTime() + 7 * 864e5).toISOString().slice(0, 10) : null;
+  if (!force && CROWN.at && Date.now() - CROWN.at < 36e5 && lw === curWeek()) return null;
+  CROWN.busy = S.sb.rpc('rank_crowns').then(({ data, error }) => {
+    if (error) { if (error.code === 'PGRST202' || error.code === '42883' || /rank_crowns/.test(error.message || '')) CROWN.off = true; return; }
+    const changed = applyCrowns(data, Date.now());
+    try { localStorage.setItem(CR_KEY, JSON.stringify({ me: S.me.id, data })); } catch {}
+    if (changed) refreshCrownViews();
+    crownCheer();
+  }, () => {}).finally(() => { CROWN.busy = null; });
+  return CROWN.busy;
+}
+function refreshCrownViews() {
+  if (S.profile) renderMe();
+  renderRooms();
+  if (S.active) { renderHeader(); renderMsgs(); }
+  if (rankP) rankP.then(m => m.redraw?.()).catch(() => {});
+}
+// Einmal pro Woche: „Du bist Wochensieger!“ (erst wenn nichts anderes offen ist)
+function crownCheer(tries = 0) {
+  const mine = CROWN.u.get(S.me?.id); if (!mine || !CROWN.w || S.banned) return;
+  const k = 'crown-cheer:' + S.me.id; if (lsGet(k, '') === CROWN.w) return;
+  if (!$('#modal').classList.contains('hidden') || document.querySelector('.ask, .tour') || document.hidden) {
+    if (tries < 20) setTimeout(() => crownCheer(tries + 1), 4000);
+    return;
+  }
+  lsSet(k, CROWN.w);
+  awardsModule().then(m => m.cheer(CTX, mine)).catch(() => {});
+}
+let awardsP = null;
+const awardsModule = () => (awardsP ||= import('./awards.js'));
 function groupAvatar(name, cls = '', path = null) {
   const a = mk('div', 'avatar grp ' + cls, (name || '#')[0].toUpperCase());
   if (path) setImg(a, avatarUrl(path));
@@ -549,6 +611,7 @@ initLogin({
 /* ---------- App laden ---------- */
 async function startApp(user, consent) {
   S.me = user;
+  readCrownCache(user.id);
   // Schneller Start: Profil, Chatliste, Zustimmung und Admin-Status gleichzeitig laden (vorher nacheinander).
   // Wer schon einmal angemeldet war, sieht die Chatliste vom letzten Mal sofort; sie wird dann aufgefrischt.
   const cached = !consent && readListCache(user.id);
@@ -583,6 +646,7 @@ async function startApp(user, consent) {
   subscribe();
   renderRoomsNow();
   loadSeen(); touchSeen(); refreshVidBadge(true);
+  idle(() => loadCrowns(true));
   // Anrufe (calls.js) erst laden, wenn die Chatliste steht und der Browser kurz Luft hat
   idle(() => callsModule().then(m => { m.subscribe(); m.checkIncoming(); }).catch(() => {}));
   const code = pendingJoin();
@@ -718,7 +782,7 @@ function saveListCache() {
 }
 // Abmelden/Konto löschen: gemerkte Chatliste, Links und zwischengespeicherte Fotos dieses Geräts entfernen
 function dropListCache() {
-  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); } catch {}
+  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); } catch {}
   try { window.caches?.keys().then(ks => ks.filter(k => k.startsWith('img-')).forEach(k => caches.delete(k))); } catch {}
 }
 addEventListener('pagehide', saveListCache);
@@ -863,7 +927,7 @@ function rankModule() {
 }
 const rankCtx = () => ({
   sb: S.sb, me: S.me, mk, iconBtn, toast, avatar, users: S.users, userOf, lsGet, lsSet,
-  openProfile: id => openProfile(id), allUsers, allIds: () => ALLU.ids,
+  openProfile: id => openProfile(id), allUsers, allIds: () => ALLU.ids, crowns: () => CROWN,
 });
 const TABS = {
   rank: () => rankModule().then(m => m.show(rankCtx(), $('#rank'))).catch(e => toast('Rangliste konnte nicht geladen werden: ' + (e.message || e))),
@@ -2598,7 +2662,7 @@ document.addEventListener('visibilitychange', () => {
   if (!S.me) return;
   clearTimeout(RT.sleepT);
   if (document.hidden) { RT.hiddenAt = Date.now(); flushReads(); SEEN.t = 0; touchSeen(); RT.sleepT = setTimeout(sleepLive, SLEEP_AFTER); return; }
-  touchSeen(); checkFragen(); refreshVidBadge();
+  touchSeen(); checkFragen(); refreshVidBadge(); loadCrowns();
   if (RT.asleep || RT.closing) { wake(); RT.hiddenAt = 0; }
   if (S.active && S.tab === 'chats') { markRead(S.active); renderRooms(); }
   if (callsP) callsP.then(m => m.checkIncoming()).catch(() => {});
@@ -2896,6 +2960,8 @@ async function openProfile(id) {
         if (bl) w.insertBefore(mk('p', 'pf-meta', 'Du hast diese Person blockiert.'), b);
       }
     }
+    // Wochensieger (migration-32.sql): Banner, Krone und Abzeichen kommen aus awards.js dazu
+    if (!CROWN.off) awardsModule().then(m => { if (PF.id === id && w.isConnected) m.decorate(CTX, w, u, mine, () => openProfile(id)); }).catch(() => {});
   });
 }
 

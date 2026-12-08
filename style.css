@@ -1317,3 +1317,8 @@ html[data-theme=dark] .rps-side.won{background:rgba(74,222,128,.15)}
 .rps-bests .cs-tcb:first-child{grid-column:auto}
 @media (min-width:520px){.rps-bests{grid-template-columns:1fr 1fr}}
 @media (prefers-reduced-motion:reduce){.rps-h.anim .rps-fist{display:none}.rps-h.anim .rps-real{opacity:1;animation:none}}
+
+/* Wochensieger (migration-32.sql): Krone am Profilbild, überall wo avatar() zeichnet */
+.avatar .crown{position:absolute;top:-11px;right:-8px;font-size:20px;line-height:1;font-weight:400;color:#000;transform:rotate(20deg);pointer-events:none;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.4));z-index:1}
+.avatar.sm .crown{top:-10px;right:-8px;font-size:16px}
+.avatar.xl .crown{top:-18px;right:-4px;font-size:40px}

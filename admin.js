@@ -464,6 +464,19 @@ async function openUser(id) {
       },
     }), true));
     pg.append(actRow('plus', 'Zu einer Gruppe hinzufügen', 'Person direkt in eine Gruppe aufnehmen', () => addToGroup(u)));
+    // Wochensieger-Banner (migration-32.sql): nur wenn die Person eins hat
+    C.sb.rpc('profile_awards', { p_user: u.id }).then(({ data }) => {
+      if (!data?.banner || !pg.isConnected) return;
+      pg.append(actRow('image', 'Profil-Banner löschen', data.banner.img ? 'Banner mit eigenem Bild, Datei wird entfernt' : 'Farben und Muster', () => confirmSheet({
+        title: 'Profil-Banner löschen?', ok: 'Löschen',
+        text: `Das Banner von ${u.username} wird für alle entfernt${data.banner.img ? ' und das Bild aus dem Speicher gelöscht' : ''}. Als Wochensieger kann die Person später ein neues gestalten.`,
+        onOk: async () => {
+          const old = await rpc('admin_clear_banner', { p_user: u.id });
+          const failed = old ? await removeFiles('avatars', [old]) : false;
+          C.toast(failed ? 'Banner entfernt, die Datei konnte nicht gelöscht werden' : 'Banner gelöscht'); reopenUser(u.id);
+        },
+      }), true));
+    }, () => {});
 
     box.append(C.mk('h4', null, 'Moderation'));
     const mg = C.mk('div', 'sgrp'); box.append(mg);

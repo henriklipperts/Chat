@@ -104,3 +104,7 @@ html[data-theme=dark] .rk-wc{background:rgba(0,0,0,.28);color:#FFF6DA}
   .rk-win,.rk-vid,.rk-foot{grid-column:1/-1}
   .rk-win-row{flex-wrap:wrap;overflow:visible}
 }
+/* Sieger letzte Woche (migration-32.sql) */
+.rk-lwav{display:flex;flex:none}
+.rk-lwav .avatar + .avatar{margin-left:-10px;box-shadow:0 0 0 2px var(--card)}
+.rk-lw .rk-rk.medal{font-size:20px}
