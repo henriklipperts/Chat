@@ -86,7 +86,7 @@ export async function mount(ctx, wrap, h) {
   const tt = mk('div', 'grow'); tt.append(mk('b', null, 'Snake'), mk('small', null, 'Friss Äpfel, aber nicht dich selbst'));
   const pauseB = H.btn('icon sn-pause', null, () => st.mode === 'run' ? pause() : st.mode === 'pause' ? resume() : null);
   pauseB.setAttribute('aria-label', 'Pause'); pauseB.textContent = '⏸';
-  top.append(back, tt, pauseB);
+  top.append(back, tt, pauseB, ...(H.fsBtn ? [H.fsBtn()] : []));
 
   const score = mk('div', 'sn-score');
   const sNow = mk('div', 'gm-stat'), sBest = mk('div', 'gm-stat');

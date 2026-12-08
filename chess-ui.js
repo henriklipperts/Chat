@@ -319,7 +319,7 @@ export function drawChessCard(slot, g, big = false) {
   if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(H.btn('gold sm', 'Mitspielen', () => H.act.join(g.id)));
   if (g.status === 'waiting' && g.player_x === me) acts.append(H.btn('ghost', 'Zurückziehen', () => H.act.resign(g.id)));
   if (!big && g.status !== 'waiting' && g.status !== 'cancelled') {
-    const b = H.btn('ghost cs-open', 'Großes Brett', () => openBig(g.id));
+    const b = H.fullBtn(() => H.openBig(g.id)); b.classList.add('cs-open');
     acts.append(b);
   }
   if (g.status === 'active' && mine && !C.isBanned()) {
@@ -336,16 +336,7 @@ export function drawChessCard(slot, g, big = false) {
   }
   if (acts.childNodes.length) slot.append(acts);
 }
-// Großes Brett im Fenster (aktualisiert sich mit, weil es auch eine .gm-card mit data-game ist)
-function openBig(id) {
-  H.C.openModal(box => {
-    box.classList.add('cs-modal');
-    const slot = mk('div', 'gm-card cs big'); slot.dataset.game = id;
-    slot.addEventListener('click', ev => ev.stopPropagation());
-    box.append(slot);
-    H.redraw(id);
-  });
-}
+// Vollbild (großes Brett): games.js openBig() legt eine zweite .gm-card.big mit data-game an, die sich mit aktualisiert
 
 /* ---------- Gegen den Computer (nur auf diesem Gerät) ---------- */
 // Zustand in localStorage (games_ai_cur): { kind: 'chess', level, humanFirst, history: [], status, reason }
@@ -384,7 +375,7 @@ export function drawAi(wrap, st, opts) {
   const top = mk('div', 'gm-aitop');
   const back = H.btn('icon acc', null, opts.back); back.append(H.C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
   const tt = mk('div', 'grow'); tt.append(mk('b', null, 'Schach'), mk('small', null, `Gegen den Computer · ${lvName} · Du spielst ${human === 1 ? 'Weiß' : 'Schwarz'}`));
-  top.append(back, tt);
+  top.append(back, tt, opts.fsBtn());
   const won = st.status === 'won' && st.winner === 'me';
   const chk = inCheck(pos);
   const txt = st.status === 'draw' ? 'Remis · ' + (REASON[st.reason] || '')

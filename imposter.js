@@ -178,6 +178,7 @@ function statusLine(g) {
 }
 function drawCard(slot, g) {
   ensureUsers(g, () => paint(slot, IG.get(g.id) || g));
+  const big = slot.classList.contains('big');
   if (g.status !== 'lobby' && inGame(g) && !ROLE.has(g.id) && isLive(g)) loadRole(g.id);
   const head = mk('div', 'gm-head');
   const myTurn = current(g) === me();
@@ -186,9 +187,25 @@ function drawCard(slot, g) {
   const parts = [head];
   if (g.status === 'lobby') parts.push(...lobby(g));
   else if (g.status === 'cancelled') parts.push(mk('div', 'im-info', `${g.players.length} Leute · ${g.category ? 'Kategorie ' + g.category : 'nicht gestartet'}`));
-  else if (g.status === 'done') parts.push(...result(g));
+  else if (g.status === 'done') parts.push(...result(g, big));
   else parts.push(...running(g));
+  // Vollbild-Knopf in die letzte Knopfzeile (oder eine eigene)
+  if (!big && g.status !== 'cancelled') {
+    let acts = parts.at(-1);
+    if (!acts?.classList?.contains('gm-acts')) { acts = mk('div', 'gm-acts'); parts.push(acts); }
+    acts.append(H.fullBtn(() => openBig(g.id)));
+  }
+  if (big) head.querySelector('.gm-st').setAttribute('aria-live', 'polite');
   slot.replaceChildren(...parts);
+}
+// Vollbild: zweite Karte im Fenster, redraw() aktualisiert sie mit
+function openBig(id) {
+  H.openFull(box => {
+    const slot = mk('div', 'gm-card im-card big'); slot.dataset.imp = id;
+    slot.addEventListener('click', ev => ev.stopPropagation());
+    box.append(slot);
+    redraw(id);
+  }, 'im-modal');
 }
 const settingsText = g => `${g.cat_pick || 'Zufällige Kategorie'} · ${g.rounds} ${g.rounds === 1 ? 'Runde' : 'Runden'} · ${g.secs} s pro Hinweis`;
 function chips(g, opts = {}) {
@@ -346,7 +363,7 @@ function votesEl(g) {
   });
   return box;
 }
-function result(g) {
+function result(g, big) {
   const imp = g.imposter, out = [];
   const why = {
     tie: 'Gleichstand bei der Abstimmung: Der Imposter ist entkommen.',
@@ -367,7 +384,7 @@ function result(g) {
   if (inGame(g) && !C.isBanned()) {
     const nx = [...IG.values()].find(x => x.again_of === g.id);
     const acts = mk('div', 'gm-acts');
-    acts.append(btn(nx ? 'ghost' : 'gold sm', nx ? 'Zur neuen Runde' : 'Nochmal mit denselben Leuten', () => nx ? C.jumpToGame(nx.id) : again(g.id)));
+    acts.append(btn(nx ? 'ghost' : 'gold sm', nx ? 'Zur neuen Runde' : 'Nochmal mit denselben Leuten', () => { if (big) C.closeModal(); nx ? C.jumpToGame(nx.id) : again(g.id); }));
     out.push(acts);
   }
   return out;

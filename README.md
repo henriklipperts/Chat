@@ -454,7 +454,7 @@ Tests: `tests/sql/40-game-tests.sql` (läuft mit `tests/sql/run.sh`, inkl. Schum
 
 - **Im Chat:** Über ＋ → *Spiel* → *Schach*. Wer startet, spielt Weiß und beginnt (Privatchat sofort, Gruppe per *Mitspielen*).
   Eigene Figur antippen, dann eines der markierten Zielfelder (Rochade: König, dann Zielfeld oder eigenen Turm). Wer Schwarz spielt, sieht das Brett gedreht. Erreicht ein Bauer
-  die letzte Reihe, wählt man Dame, Turm, Läufer oder Springer. Die Karte zeigt den letzten Zug, *Großes Brett* öffnet die
+  die letzte Reihe, wählt man Dame, Turm, Läufer oder Springer. Die Karte zeigt den letzten Zug, *Vollbild* öffnet die
   Partie groß mit Zugliste (deutsche Notation) und geschlagenen Figuren. *Remis anbieten* kann der Gegner annehmen oder
   ablehnen; mit dem nächsten Zug verfällt das Angebot. *Aufgeben* und *Revanche* (Farben getauscht) wie bei den anderen Spielen.
 - **Regeln:** alle Figurenzüge, Schach, Rochade, en passant, Umwandlung. Ende durch Schachmatt (Sieg, 3 Punkte), Patt,
@@ -546,6 +546,15 @@ Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rp
   und Kategorie *Snake* in der Rangliste (bester Lauf heute / Woche / gesamt, über `rank_merge_snake`, das `rank_board` aus
   `migration-30.sql` von selbst aufruft). Zählt nicht zu *Alle Spiele*. Ohne `migration-31.sql` wird der Bestwert nur lokal gemerkt.
 - **Tests:** `node tests/unit/snake.test.mjs`, `node tests/smoke/snake.mjs`, `tests/sql/63-snake-tests.sql`.
+
+### Vollbild für alle Spiele
+
+- **Im Chat:** Jede Spiel-Karte (Tic Tac Toe, Vier gewinnt, Schach, Schere Stein Papier, Imposter) hat den Knopf *Vollbild*.
+  Er öffnet das Spiel bildschirmfüllend mit großem Brett bzw. großen Knöpfen; man spielt dort weiter, alles aktualisiert sich live.
+  Schließen mit ✕ oder Esc (`games.js` `fullBtn`/`openFull`/`openBig`, CSS `.gm-fullbox`).
+- **Tab *Spiele*:** Gegen den Computer und Snake gibt es oben rechts einen Vollbild-Knopf: Kopfzeile und Tab-Leiste verschwinden,
+  das Spielfeld wird größer. Nochmal tippen, Esc, *Zurück* oder Tab-Wechsel beendet es (`setFs`, CSS `#games.gm-fs`).
+- **Tests:** Abschnitt 4b in `node tests/smoke/games.mjs`, dazu Prüfungen in `rps.mjs`, `imposter.mjs`, `snake.mjs`.
 
 ### Einführungs-Touren („Neu in der App“, `migration-29.sql`)
 

@@ -99,6 +99,7 @@ export function drawCard(slot, g) {
   const prevN = slot._rn; slot._rn = rounds.length;
   const anim = prevN !== undefined && rounds.length > prevN;
   slot.classList.add('rps');
+  const big = slot.classList.contains('big');
 
   const head = mk('div', 'gm-head');
   const myTurn = g.status === 'active' && mine && !(g.rps_ready & pc);
@@ -134,6 +135,7 @@ export function drawCard(slot, g) {
   if (rounds.length > 1) parts.push(historyEl(rounds, left));
 
   const acts = mk('div', 'gm-acts');
+  if (!big && g.status !== 'waiting' && g.status !== 'cancelled') acts.append(H.fullBtn(() => H.openBig(g.id)));
   if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(H.btn('gold sm', 'Mitspielen', () => H.act.join(g.id)));
   if (g.status === 'waiting' && g.player_x === me) acts.append(H.btn('ghost', 'Zurückziehen', () => H.act.resign(g.id)));
   if (g.status === 'active' && mine) {
@@ -145,7 +147,7 @@ export function drawCard(slot, g) {
   }
   if ((g.status === 'won' || g.status === 'draw') && mine && !C.isBanned()) {
     const rm = H.rematchOf(g.id);
-    acts.append(H.btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => rm ? C.jumpToGame(rm) : H.act.rematch(g.id)));
+    acts.append(H.btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => { if (big) C.closeModal(); rm ? C.jumpToGame(rm) : H.act.rematch(g.id); }));
   }
   if (acts.childNodes.length) parts.push(acts);
   slot.replaceChildren(...parts);
@@ -206,7 +208,7 @@ export function drawAi(wrap, st, opts) {
   const top = mk('div', 'gm-aitop');
   const back = H.btn('icon acc', null, opts.back); back.append(C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
   const tt = mk('div', 'grow'); tt.append(mk('b', null, 'Schere, Stein, Papier'), mk('small', null, `Gegen den Computer · ${opts.levelName(st.level)} · ${bestLabel(st.best)}`));
-  top.append(back, tt);
+  top.append(back, tt, opts.fsBtn());
   const res = st.status === 'active' ? null : st.status;
   const stEl = mk('div', 'gm-big-st' + (res === 'w' ? ' good' : res ? '' : ' turn'),
     res === 'w' ? 'Du hast gewonnen! 🎉' : res === 'l' ? 'Der Computer hat gewonnen' : res === 'd' ? 'Unentschieden' : st.rounds.length ? `Runde ${st.rounds.length + 1}: Was nimmst du?` : 'Was nimmst du?');

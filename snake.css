@@ -32,3 +32,6 @@ html[data-theme=dark] .sn-board{--sn-a:#25402A;--sn-b:#2C4A31;--sn-apple:#FF5A64
 .sn-art{font-size:22px;line-height:1}
 @media (hover:hover) and (pointer:fine){ .sn-pad{grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,42px)} }
 @media (max-height:760px){ .sn-hint{display:none} .sn-board{width:min(100%,460px,calc(var(--app-h) - 340px - var(--safe-t) - var(--safe-b)))} }
+/* Vollbild (games.js setFs): Platz von Kopfzeile und Tab-Leiste dem Spielfeld geben */
+#games.gm-fs .sn-board{width:min(100%,600px,calc(var(--app-h) - 390px + var(--gm-ex,0px) - var(--safe-t) - var(--safe-b)))}
+@media (max-height:760px){ #games.gm-fs .sn-board{width:min(100%,600px,calc(var(--app-h) - 340px + var(--gm-ex,0px) - var(--safe-t) - var(--safe-b)))} }

@@ -26,22 +26,64 @@ export function init(ctx) {
   T.level = C.lsGet('games_level', 'medium');
   T.kind = C.lsGet('games_lb_kind', 'all');
   CS.initChess({
-    C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id), get: id => G.get(id), rating,
+    C, btn, name, pieceOf, isMyTurn, redraw, isBusy: id => busy.has(id), get: id => G.get(id), rating, fullBtn, openBig, fsBtn,
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
     act: { move: chessMove, draw: chessDraw, join, resign, rematch, flag },
   });
   RPS.initRps({
-    C, btn, name, pieceOf, statusText, isBusy: id => busy.has(id), myPick: id => myPick(G.get(id)),
+    C, btn, name, pieceOf, statusText, isBusy: id => busy.has(id), myPick: id => myPick(G.get(id)), fullBtn, openBig, fsBtn,
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
     act: { pick: rpsPick, join, resign, rematch },
   });
-  IM.init(C, { btn, fail, redrawHome: () => { if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine(); } });
+  IM.init(C, { btn, fail, fullBtn, openFull, redrawHome: () => { if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine(); } });
 }
 // Akku (app.js): Imposter hat einen eigenen Live-Kanal
 export const pauseLive = () => IM.pauseLive();
 export const resumeLive = () => IM.resumeLive();
-// Tab verlassen (app.js TABS_HIDE): Snake anhalten
-export function hide() { snakeP?.then(m => m.hide()).catch(() => {}); }
+// Tab verlassen (app.js TABS_HIDE): Snake anhalten, Vollbild beenden
+export function hide() { setFs(false); snakeP?.then(m => m.hide()).catch(() => {}); }
+
+/* ---------- Vollbild ---------- */
+// Spiel-Karte im Chat: groß im Vollbild-Fenster (wie früher das große Schachbrett). Das ist eine zweite .gm-card mit
+// data-game, die redraw() bei jedem Zug mit aktualisiert. Schließen mit ✕ oder Esc.
+function fullBtn(open) { const b = btn('ghost gm-fsopen', 'Vollbild', open); b.prepend(C.ico('expand')); return b; }
+function openFull(build, cls) {
+  C.openModal(box => { box.classList.add('gm-fullbox'); if (cls) box.classList.add(cls); build(box); });
+  // Fenster zu (✕, Esc, Revanche) oder anderer Inhalt: zweite Karte gleich entfernen, damit sie nicht unsichtbar weiter mitgezeichnet wird
+  const modal = document.getElementById('modal'), box = document.getElementById('box');
+  const mo = new MutationObserver(() => {
+    if (modal.classList.contains('hidden') || !box.classList.contains('gm-fullbox')) { mo.disconnect(); box.querySelectorAll(':scope > .gm-card.big').forEach(s => s.remove()); }
+  });
+  mo.observe(modal, { attributes: true, attributeFilter: ['class'] });
+  mo.observe(box, { attributes: true, attributeFilter: ['class'] });
+}
+function openBig(id) {
+  const g = G.get(id);
+  openFull(box => {
+    const slot = mk('div', 'gm-card big'); slot.dataset.game = id;
+    slot.addEventListener('click', ev => ev.stopPropagation());
+    box.append(slot);
+    redraw(id);
+  }, g?.kind === 'chess' ? 'cs-modal' : 'gm-modal');
+}
+// Tab „Spiele“ (gegen den Computer, Snake): Vollbild ohne Kopfzeile und Tab-Leiste, Knopf oben rechts
+const isFs = () => !!root?.classList.contains('gm-fs');
+function setFs(on) {
+  if (!root || isFs() === on) return;
+  root.classList.toggle('gm-fs', on);
+  document.body.classList.toggle('gm-fs-on', on);
+  root.querySelectorAll('.gm-fsb').forEach(paintFsb);
+}
+function paintFsb(b) {
+  const on = isFs();
+  b.replaceChildren(C.ico(on ? 'shrink' : 'expand'));
+  b.title = on ? 'Vollbild beenden' : 'Vollbild';
+  b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(on));
+}
+function fsBtn() { const b = btn('icon gm-fsb', null, () => setFs(!isFs())); paintFsb(b); return b; }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && isFs() && document.querySelector('#modal.hidden')) setFs(false);
+});
 
 /* ---------- Snake (snake.js, erst beim Öffnen geladen) ---------- */
 let snakeP = null;
@@ -54,7 +96,7 @@ function drawSnake() {
   const wrap = mk('div', 'gm-wrap gm-ai sn-wrap'); sc.append(wrap);
   snakeMod().then(m => {
     if (T.view !== 'snake' || !wrap.isConnected) return;
-    m.mount(C, wrap, { btn, fail, back: () => { T.view = 'home'; drawHome(); }, saved: () => { if (T.kind === 'snake') T.sn = null; } });
+    m.mount(C, wrap, { btn, fail, fsBtn, back: () => { T.view = 'home'; drawHome(); }, saved: () => { if (T.kind === 'snake') T.sn = null; } });
   }).catch(e => { C.toast('Snake konnte nicht geladen werden: ' + (e.message || e)); T.view = 'home'; drawHome(); });
 }
 
@@ -183,16 +225,20 @@ function drawCard(slot, g) {
   if (g.kind === 'rps') { ensureUsers(g, () => paint(slot, G.get(g.id) || g)); return RPS.drawCard(slot, g); }
   const spec = SPECS[g.kind]; if (!spec) { slot.replaceChildren(mk('div', 'gm-load', 'Unbekanntes Spiel')); return; }
   ensureUsers(g, () => paint(slot, G.get(g.id) || g));
+  const big = slot.classList.contains('big');
   const mine = pieceOf(g) > 0, my = isMyTurn(g) && !busy.has(g.id) && !C.isBanned();
   const head = mk('div', 'gm-head');
   head.append(mk('span', 'gm-t', spec.title), mk('span', 'gm-st' + (isMyTurn(g) ? ' turn' : g.status === 'won' && g.winner === C.me.id ? ' good' : ''), statusText(g)));
-  const pl = mk('div', 'gm-pl');
+  if (big) head.querySelector('.gm-st').setAttribute('aria-live', 'polite');
+  const pl = mk('div', 'gm-pl' + (big ? ' big' : ''));
   pl.append(playerPill(spec, g, 1), mk('span', 'gm-vs', 'gegen'), playerPill(spec, g, 2));
   const prev = slot._last;   // für die Fall-Animation nur beim neuen Stein
   slot._last = g.last_move;
   const bd = boardEl(spec, g.board, { line: g.win_line, last: g.last_move, drop: prev !== undefined && prev !== g.last_move, play: my ? mv => move(g.id, mv) : null });
+  if (big) bd.classList.add('big');
   const acts = mk('div', 'gm-acts');
   const me = C.me.id;
+  if (!big && g.status !== 'waiting' && g.status !== 'cancelled') acts.append(fullBtn(() => openBig(g.id)));
   if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(btn('gold sm', 'Mitspielen', () => join(g.id)));
   if (g.status === 'waiting' && g.player_x === me) acts.append(btn('ghost', 'Zurückziehen', () => resign(g.id)));
   if (g.status === 'active' && mine) {
@@ -204,7 +250,7 @@ function drawCard(slot, g) {
   }
   if ((g.status === 'won' || g.status === 'draw') && mine && !C.isBanned()) {
     const rm = [...G.values()].find(x => x.rematch_of === g.id);
-    acts.append(btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => rm ? C.jumpToGame(rm.id) : rematch(g.id)));
+    acts.append(btn(rm ? 'ghost' : 'gold sm', rm ? 'Zur Revanche' : 'Revanche', () => { if (big) C.closeModal(); rm ? C.jumpToGame(rm.id) : rematch(g.id); }));
   }
   slot.replaceChildren(head, pl, bd);
   if (acts.childNodes.length) slot.append(acts);
@@ -492,6 +538,7 @@ function sec(title, extra) {
 }
 function drawHome() {
   T.view = 'home';
+  setFs(false);
   leaveSnake();
   const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
   const wrap = mk('div', 'gm-wrap'); sc.append(wrap);
@@ -822,7 +869,7 @@ function drawAi(drop) {
   if (g.kind === 'chess') {
     const wrap = mk('div', 'gm-wrap gm-ai cs-ai'); sc.append(wrap);
     return CS.drawAi(wrap, g, {
-      load: loadAi, save: saveAi, addStat, stats: aiStats,
+      fsBtn, load: loadAi, save: saveAi, addStat, stats: aiStats,
       back: () => { T.view = 'home'; drawHome(); },
       restart: lv => { T.level = lv; C.lsSet('games_level', lv); startAi('chess', lv); },
       redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'chess') drawAi(); },
@@ -831,7 +878,7 @@ function drawAi(drop) {
   if (g.kind === 'rps') {
     const wrap = mk('div', 'gm-wrap gm-ai rps-ai'); sc.append(wrap);
     return RPS.drawAi(wrap, g, {
-      load: loadAi, save: saveAi, addStat, stats: aiStats, levels: LEVELS, levelName,
+      fsBtn, load: loadAi, save: saveAi, addStat, stats: aiStats, levels: LEVELS, levelName,
       back: () => { T.view = 'home'; drawHome(); },
       restart: (lv, best) => { T.level = lv; C.lsSet('games_level', lv); startAi('rps', lv, best); },
       redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'rps') drawAi(); },
@@ -841,7 +888,7 @@ function drawAi(drop) {
   const top = mk('div', 'gm-aitop');
   const back = btn('icon acc', null, () => { T.view = 'home'; drawHome(); }); back.append(C.ico('back')); back.title = 'Zurück'; back.setAttribute('aria-label', 'Zurück zu den Spielen');
   const tt = mk('div', 'grow'); tt.append(mk('b', null, spec.title), mk('small', null, 'Gegen den Computer · ' + levelName(g.level)));
-  top.append(back, tt);
+  top.append(back, tt, fsBtn());
   const won = g.status === 'won' && g.board[g.last] === 1;
   const st = mk('div', 'gm-big-st' + (won ? ' good' : g.status === 'active' && g.turn === 1 ? ' turn' : ''),
     g.status === 'draw' ? 'Unentschieden' : g.status === 'won' ? (won ? 'Du hast gewonnen! 🎉' : 'Der Computer hat gewonnen') : g.turn === 1 ? 'Du bist dran' : 'Computer denkt…');

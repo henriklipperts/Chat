@@ -961,13 +961,59 @@ html[data-theme=dark]{--cs-l:#CBB89A;--cs-d:#8D6A4E;--cs-ink-l:#7A5638;--cs-ink-
 .cs-orow > *{flex:1;min-height:40px}
 .cs-orow .gold.sm{border-radius:var(--r-s);width:auto}
 .gm-acts .ghost.cs-open{color:var(--accent-ink)}
-/* großes Brett im Fenster */
-.box.cs-modal{max-width:min(660px,100%);padding:18px 16px 20px}
+/* großes Brett im Vollbild-Fenster (Rahmen: .gm-fullbox) */
 .gm-card.cs.big{width:100%;align-items:center;--csw:min(100%,max(260px,calc(var(--app-h) - 320px)))}
 .gm-card.cs.big > *{width:var(--csw)}
 .gm-card.cs.big .gm-head{align-items:center;text-align:center}
 .gm-card.cs.big .gm-st{font-size:18px}
 .gm-card.cs.big .gm-acts > *{flex:1 1 0}
+/* ---------- Vollbild für alle Spiele (games.js fullBtn/openBig/setFs) ---------- */
+.gm-acts .ghost.gm-fsopen{color:var(--accent-ink);gap:6px}
+.gm-fsopen .ico{width:17px;height:17px}
+/* Spiel-Karte aus dem Chat im Vollbild-Fenster */
+.modal:has(> .gm-fullbox){padding:0;align-items:stretch}
+.box.gm-fullbox{max-width:none;width:100%;height:100%;max-height:none;border-radius:0;display:flex;flex-direction:column;align-items:center;
+  padding:calc(14px + var(--safe-t)) calc(16px + var(--safe-r)) calc(18px + var(--safe-b)) calc(16px + var(--safe-l));animation:fade .18s ease}
+.box.gm-fullbox::before{display:none}
+.box.gm-fullbox > .mbar{align-self:stretch}
+.box.gm-fullbox .mbar .pfx{top:0;right:0;width:44px;height:44px}
+.box.gm-fullbox > .gm-card{margin:auto 0;flex:none;width:min(100%,560px);gap:12px;padding-top:8px}
+.box.gm-fullbox > .gm-card.cs{width:100%;max-width:none;--csw:min(100%,680px,max(260px,calc(var(--app-h) - var(--safe-t) - var(--safe-b) - 300px)))}
+.gm-card.big .gm-head{align-items:center;text-align:center;padding:0 44px}
+.gm-card.big .gm-st{font-size:20px}
+.gm-card.big .gm-acts > *{flex:1 1 0}
+.box.gm-fullbox .gm-board.big{width:min(100%,560px,max(240px,calc(var(--app-h) - var(--safe-t) - var(--safe-b) - 290px)))}
+.box.gm-fullbox .gm-board.big.gm-c4{width:min(100%,680px,max(280px,calc((var(--app-h) - var(--safe-t) - var(--safe-b) - 290px) * 7 / 6)))}
+.gm-card.big .gm-ttt{max-width:none}
+.gm-card.big .gm-pl.big{font-size:16px}
+.gm-card.rps.big{width:min(100%,520px)}
+.gm-card.rps.big .rps-h.big{font-size:72px;height:84px}
+.gm-card.rps.big .rps-pick{min-height:110px}
+.gm-card.rps.big .rps-pick .rps-e{font-size:52px}
+.gm-card.rps.big .rps-ask,.gm-card.rps.big .rps-mine{font-size:16px}
+.gm-card.rps.big .rps-num{font-size:28px}
+.gm-card.im-card.big{width:min(100%,620px)}
+.gm-card.im-card.big .im-word{font-size:34px}
+.gm-card.im-card.big .im-secret{padding:16px 18px}
+.gm-card.im-card.big .im-txt{font-size:16.5px}
+/* Tab „Spiele“: gegen den Computer und Snake ohne Kopfzeile und Tab-Leiste */
+.gm-fsb{flex:none;width:40px;height:40px;color:var(--mut)}
+.gm-fsb .ico{width:20px;height:20px}
+.gm-fsb[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb)/.12)}
+#games.gm-fs{position:fixed;left:0;right:0;top:var(--app-top,0px);height:var(--app-h);z-index:30;padding-bottom:var(--safe-b);--gm-ex:110px}
+#games.gm-fs > .side-head{display:none}
+#games.gm-fs .gm-scroll{padding-top:10px}
+#games.gm-fs .gm-board.big{width:min(560px,100%,max(240px,calc(var(--app-h) - 400px + var(--gm-ex))))}
+#games.gm-fs .gm-board.big.gm-c4{width:min(680px,100%,max(280px,calc((var(--app-h) - 400px + var(--gm-ex)) * 7 / 6)))}
+#games.gm-fs .cs-col{width:min(100%,max(260px,calc(var(--app-h) - 400px + var(--gm-ex))))}
+#games.gm-fs .rps-big{width:min(560px,100%)}
+#games.gm-fs .rps-big .rps-h.big{font-size:76px;height:88px}
+#games.gm-fs .rps-big .rps-pick{min-height:116px}
+#games.gm-fs .rps-big .rps-pick .rps-e{font-size:54px}
+@media (min-width:900px) and (min-aspect-ratio:1/1){
+  #games.gm-fs .cs-aigame > .cs-col:first-child{width:min(680px,max(300px,calc(var(--app-h) - 390px + var(--gm-ex))),calc(100% - 300px))}
+  #games.gm-fs .cs-info-col .cs-moves{max-height:calc(var(--app-h) - 520px + var(--gm-ex))}
+}
 /* gegen den Computer */
 .gm-wrap.cs-ai{max-width:1040px}
 .cs-aigame{display:flex;flex-direction:column;align-items:center;gap:12px}
