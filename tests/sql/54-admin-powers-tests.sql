@@ -65,8 +65,8 @@ select test.fails($$update public.profiles set username = 'pw_neu' where id = '5
 -- ---------- Admin ----------
 select set_config('request.jwt.claim.sub', '5e000000-0000-0000-0000-00000000000a', false);
 -- Name
-select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-000000000001', 'ab')$$, '3 bis 20', 'Name zu kurz');
-select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-000000000001', 'mit leer')$$, 'Buchstaben', 'Name mit Leerzeichen');
+select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-000000000001', 'a')$$, '2 bis 24', 'Name zu kurz');
+select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-000000000001', 'mit@at')$$, 'kein @', 'Name mit @');
 select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-000000000001', 'PW_BEN')$$, 'schon vergeben', 'Name vergeben (Groß-/Kleinschreibung egal)');
 select test.fails($$select public.admin_set_username('5e000000-0000-0000-0000-0000000000ff', 'Niemand')$$, 'nicht gefunden', 'Unbekannte Person');
 select test.ok((public.admin_set_username('5e000000-0000-0000-0000-000000000001', '  Ada_Neu ')->>'username') = 'Ada_Neu', 'Admin ändert Namen (getrimmt)');
