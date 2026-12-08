@@ -1261,6 +1261,32 @@ html[data-theme=dark] .im-res.crew{background:rgba(74,222,128,.13)}
 .im-groups{display:flex;flex-direction:column;gap:2px}
 .gm-tile .im-art{background:var(--card)}
 .box .hint + .im-sets{margin-top:12px}
+/* Abstimmen nach jeder Runde und eigene Wörter (migration-33.sql) */
+.im-vb.im-skipb{grid-column:1 / -1;justify-content:center;background:transparent;border:2px dashed var(--line2);color:var(--mut);font-weight:600}
+.im-vb.im-skipb .gm-pn{flex:none}
+.im-vb.im-skipb.on{border-style:solid;border-color:rgba(var(--accent-rgb)/.7);background:rgba(var(--accent-rgb)/.10);color:var(--ink)}
+.im-skico{font-size:17px;line-height:1}
+.im-poll{display:flex;flex-direction:column;gap:2px;padding:7px 10px;border-radius:var(--r-s);border:1px dashed var(--line2);margin:2px 0}
+.im-poll b{font-size:13.5px}
+.im-poll small{font-size:12.5px;color:var(--mut);line-height:1.35}
+.im-poll .im-who{font-size:12px}
+.im-cats{max-height:176px;overflow-y:auto;padding:2px;margin:-2px;overscroll-behavior:contain}
+.im-ownb{align-self:flex-start;min-height:40px;margin-top:2px}
+.im-wform{display:flex;flex-direction:column;gap:2px;margin-top:8px}
+.im-wform label{display:flex;flex-direction:column;gap:6px}
+.box .im-wform textarea{display:block;width:100%;min-height:84px;resize:vertical;margin:0 0 8px;background:var(--card2);color:var(--ink);border:1px solid transparent;border-radius:var(--r-s);padding:12px 14px;font-size:16px;outline:none}
+.box .im-wform textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb)/.16)}
+.im-note{font-size:14px;padding:8px 12px;border-radius:var(--r-s);background:rgba(var(--accent-rgb)/.10);line-height:1.35}
+.im-wh{margin:14px 0 6px}
+.im-wcats,.im-wlist{display:flex;flex-direction:column;gap:4px}
+.im-wcat{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--r-s);background:var(--card2)}
+.im-wcat .grow{min-width:0;display:flex;flex-direction:column}
+.im-wcat small{color:var(--mut);font-size:12.5px}
+.im-wcat .ghost.sm{width:auto;min-height:36px;padding:0 12px;flex:none}
+.im-wrow{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 4px 0 12px;border-radius:var(--r-s);background:var(--card2);font-size:15px}
+.im-wrow .grow{min-width:0;overflow-wrap:anywhere}
+.im-wdel{width:36px;height:36px;flex:none;color:var(--mut)}
+.im-wdel .ico{width:16px;height:16px}
 
 /* ---------- Schere, Stein, Papier (rps.js) ---------- */
 .gm-card.rps{gap:10px}

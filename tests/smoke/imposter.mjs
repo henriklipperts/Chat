@@ -34,7 +34,7 @@ function setup(sc) {
   const mem = (room, user) => ({ room_id: room, user_id: user, role: 'member', last_read: iso(0), joined_at: iso(3e9) });
   const M0 = { media_path: null, media_type: null, reply_to: null, edited_at: null, sound_id: null, game_id: null };
   const imp = (o) => ({ room_id: STD, created_by: CARL, status: 'lobby', players: [CARL, BOB], rounds: 1, secs: 60, cat_pick: null, category: null, round: 0, turn: null, turn_started: null,
-    clues: [], voted: [], imposter: null, vote_out: null, votes: null, word: null, guess: null, winner: null, reason: null, again_of: null, created_at: iso(5e5), updated_at: iso(5e5), finished_at: null, ...o });
+    clues: [], polls: [], voted: [], imposter: null, vote_out: null, votes: null, word: null, guess: null, winner: null, reason: null, again_of: null, created_at: iso(5e5), updated_at: iso(5e5), finished_at: null, ...o });
   const imp_games = [imp({ id: I1, message_id: 11 })];
   const messages = [
     { id: 10, room_id: STD, user_id: BOB, body: 'Wer spielt Imposter?', created_at: iso(6e5), ...M0, imp_id: null },
@@ -54,6 +54,7 @@ function setup(sc) {
     db.messages.push({ id: mid, room_id: room, user_id: me, body: '🕵️ Imposter', created_at: new Date().toISOString(), ...M0, imp_id: id, reactions: [] });
     return id;
   };
+  const WL = [{ id: 1, c: 'Unsere Klasse', w: 'Herr Meier' }, { id: 2, c: 'Unsere Klasse', w: 'Klassenfahrt Prag' }];
   window.__calls = [];
   try { if (sc.tab) localStorage.setItem('tab', sc.tab); else localStorage.removeItem('tab'); ['imp_rounds', 'imp_secs', 'imp_cat', 'games_lb_kind'].forEach(k => localStorage.removeItem(k)); } catch {}
   window.__MOCK = {
@@ -62,6 +63,19 @@ function setup(sc) {
       is_site_admin: () => false,
       game_leaderboard: () => [{ user_id: BOB, kind: 'ttt', played: 2, wins: 1, losses: 1, draws: 0, points: 3 }],
       imp_categories: () => ['Essen', 'Tiere', 'Schule', 'Gaming'].map(c => ({ category: c, words: 30 })),
+      ...(sc.noCats ? {} : {
+        imp_cats: () => [...['Essen', 'Promis', 'Tiere', 'Schule'].map(c => ({ category: c, words: 30 + (c === 'Schule' ? WL.length : 0), custom: c === 'Schule' ? WL.length : 0, mine: 0 })),
+          { category: 'Unsere Klasse', words: 4, custom: 4, mine: 2 }, { category: 'Fast leer', words: 2, custom: 2, mine: 0 }],
+        imp_word_list: () => ({ mine: WL.slice(), cats: [{ c: 'Fast leer', n: 2, base: false }, { c: 'Unsere Klasse', n: 4, base: false }], total: 6, admin: true }),
+        imp_word_add: ({ p_cat, p_words }) => {
+          const ws = p_words.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean), skipped = [];
+          let added = 0;
+          ws.forEach(w => { if (WL.some(x => x.w.toLowerCase() === w.toLowerCase())) skipped.push({ w, why: 'schon' }); else { WL.push({ id: WL.length + 100, c: p_cat, w }); added++; } });
+          return { added, skipped, category: p_cat };
+        },
+        imp_word_del: ({ p_id }) => { const i = WL.findIndex(x => x.id === p_id); if (i >= 0) WL.splice(i, 1); return true; },
+        imp_cat_clear: () => 4,
+      }),
       imp_create: ({ p_room, p_cat }) => { if (sc.banned) throw new Error('Dein Konto ist gesperrt'); return create(p_room, [me], null, p_cat); },
       imp_join: ({ p_game }) => { const g = G(p_game); if (!g.players.includes(me)) g.players.push(me); return touch(g); },
       imp_leave: ({ p_game }) => { const g = G(p_game); if (g.created_by === me) g.status = 'cancelled'; else g.players = g.players.filter(x => x !== me); return touch(g); },
@@ -73,7 +87,11 @@ function setup(sc) {
         if (/pinguin/i.test(p_text)) throw new Error('Nicht das Wort selbst verraten! 😉');
         g.clues.push({ u: me, r: g.round, t: p_text.trim() }); next(g); return touch(g);
       },
-      imp_vote: ({ p_game, p_target }) => { const g = G(p_game); if (!g.voted.includes(me)) g.voted.push(me); (window.__votes ||= {})[p_game] = p_target; return touch(g); },
+      imp_vote: ({ p_game, p_target }) => {
+        const g = G(p_game);
+        if (p_target == null && g.round >= g.rounds) throw new Error('In der letzten Runde kann man nicht überspringen');
+        if (!g.voted.includes(me)) g.voted.push(me); (window.__votes ||= {})[p_game] = p_target; return touch(g);
+      },
       imp_tick: ({ p_game }) => { const g = G(p_game); g.clues.push({ u: g.players[g.turn], r: g.round, t: null }); next(g); return touch(g); },
       imp_cancel: ({ p_game }) => { const g = G(p_game); g.status = 'cancelled'; return touch(g); },
       imp_again: ({ p_game }) => { const g = G(p_game); const ex = db.imp_games.find(x => x.again_of === p_game); if (ex) return ex.id; const id = create(g.room_id, g.players.slice(), p_game, g.cat_pick); Object.assign(G(id), { status: 'clues', category: 'Tiere', round: 1, turn: 0, turn_started: new Date().toISOString() }); return id; },
@@ -284,7 +302,93 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
-// 6) Screenshots: Handy und iPad, hell und dunkel
+// 6) Abstimmen nach jeder Runde: Überspringen, Ergebnis der Runde, letzte Runde ohne Überspringen
+const voteState = (round, rounds) => `Object.assign(g, { status: 'vote', players: ['${BOB}', '${ALICE}', '${CARL}', '${DANA}'], category: 'Tiere', rounds: ${rounds}, round: ${round}, turn: null, voted: ['${BOB}'],
+  turn_started: new Date().toISOString(), clues: [{ u: '${BOB}', r: 1, t: 'Lebt dort, wo es kalt ist' }, { u: '${ALICE}', r: 1, t: 'Trägt einen Frack' }, { u: '${CARL}', r: 1, t: 'Kann gut schwimmen' }, { u: '${DANA}', r: 1, t: 'Hat Federn' }]
+    .concat(${round} > 1 ? [{ u: '${BOB}', r: 2, t: 'Watschelt' }, { u: '${ALICE}', r: 2, t: 'Mag Fisch' }, { u: '${CARL}', r: 2, t: 'Lebt in der Antarktis' }, { u: '${DANA}', r: 2, t: 'Rutscht auf dem Bauch' }] : []),
+  polls: ${round} > 1 ? [{ r: 1, v: { '${BOB}': null, '${ALICE}': null, '${CARL}': '${DANA}' } }] : [] })`;
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.evaluate(src => new Function('g', src)(window.__MOCK.db.imp_games[0]), voteState(1, 3));
+  await page.locator('.ri').filter({ hasText: 'Klasse 8b' }).click();
+  const c = card(page, I1);
+  await c.locator('.im-vote').waitFor();
+  ok((await c.locator('.gm-st').innerText()).includes('Abstimmen oder überspringen'), 'Runde 1 von 3: abstimmen oder überspringen');
+  ok((await c.innerText()).includes('Abstimmung nach Runde 1 von 3') && (await c.innerText()).includes('weiter mit Runde 2'.replace('weiter mit', 'mit')), 'Hinweis erklärt Überspringen');
+  const sk = c.locator('.im-skipb');
+  ok(await sk.count() === 1 && await c.locator('.im-vb:not(.im-skipb)').count() === 3, 'drei Personen und „Überspringen“ zur Wahl');
+  await sk.click(); await page.waitForTimeout(150);
+  const v1 = (await rpcCalls(page, 'imp_vote')).at(-1)?.[2];
+  ok(v1 && v1.p_target === null && v1.p_game === I1, 'Überspringen sendet p_target null');
+  ok(await c.locator('.im-skipb.on').count() === 1 && await c.locator('.im-skipb[aria-checked="true"]').count() === 1, 'Überspringen markiert');
+  await shot(page, 'ipad-quer-hell-ueberspringen');
+  // alle durch: Überspringen gewinnt, Runde 2
+  await remote(page, I1, `Object.assign(g, { status: 'clues', round: 2, turn: 0, voted: [], turn_started: new Date().toISOString(), polls: [{ r: 1, v: { '${BOB}': null, '${ALICE}': null, '${CARL}': '${DANA}' } }] })`);
+  ok((await c.locator('.gm-st').innerText()).includes('bob ist dran'), 'weiter mit Runde 2');
+  const poll = await c.locator('.im-poll').innerText();
+  ok(poll.includes('Abstimmung nach Runde 1: übersprungen') && poll.includes('⏭️ Überspringen 2') && poll.includes('dana 1') && poll.includes('1 ohne Stimme') && poll.includes('carl → dana'), 'Ergebnis der Runde offen: ' + poll.replace(/\n/g, ' | '));
+  await remote(page, I1, voteState(2, 3).replace("voted: ['" + BOB + "']", 'voted: []'));
+  ok(await c.locator('.im-skipb').count() === 1 && await c.locator('.im-vb.on').count() === 0, 'neue Abstimmung: eigene Wahl zurückgesetzt');
+  ok(await c.locator('.im-clues .im-poll').count() === 1, 'Ergebnis von Runde 1 zwischen den Runden');
+  await remote(page, I1, `g.round = 3; g.voted = [];`);
+  ok(await c.locator('.im-skipb').count() === 0 && (await c.innerText()).includes('Letzte Runde'), 'letzte Runde: kein Überspringen');
+  ok((await c.locator('.gm-st').innerText()).includes('Wer ist der Imposter'), 'letzte Runde: wer ist der Imposter?');
+  await ctx.close();
+}
+
+// 7) Eigene Wörter und neue Kategorien im Start-Dialog
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.locator('.ri').filter({ hasText: 'Klasse 8b' }).click();
+  await page.click('#btn-attach'); await page.locator('.amenu button', { hasText: 'Spiel' }).click();
+  await page.locator('#box .gm-tile', { hasText: 'Imposter' }).click();
+  await page.waitForSelector('#box .im-set .chip:has-text("Promis")');
+  ok(await page.locator('#box .im-set .chip', { hasText: 'Unsere Klasse' }).count() === 1 && (await page.locator('#box .im-set .chip', { hasText: 'Unsere Klasse' }).innerText()).includes('✏️'), 'eigene Kategorie mit ✏️');
+  ok(await page.locator('#box .im-set .chip', { hasText: 'Fast leer' }).count() === 0, 'Kategorie mit weniger als 3 Wörtern nicht wählbar');
+  ok(await page.locator('#box .im-set .chip', { hasText: /^5$/ }).count() === 1, 'bis zu 5 Runden');
+  await page.locator('#box .im-set .chip', { hasText: 'Unsere Klasse' }).click();
+  await shot(page, 'ipad-quer-hell-start-kategorien');
+  await page.locator('#box').getByRole('button', { name: '✏️ Eigene Wörter' }).click();
+  await page.waitForSelector('#box .im-wform');
+  ok(await page.locator('#box .pfx').count() === 1, 'Schließen-Knopf bleibt');
+  const box = page.locator('#box');
+  ok((await box.innerText()).includes('Herr Meier') && (await box.innerText()).includes('Deine Wörter (2)'), 'eigene Wörter sichtbar');
+  ok((await box.innerText()).includes('Fast leer') && (await box.innerText()).includes('ab 3 spielbar'), 'Kategorien der Gruppe mit Anzahl');
+  ok(await box.getByRole('button', { name: 'Leeren' }).count() === 2, 'Admin kann Kategorien leeren');
+  await box.locator('.im-wform input').fill('Unsere Klasse');
+  await box.locator('.im-wform textarea').fill('Frau Schulz, Herr Meier\nPausenbrot');
+  await box.getByRole('button', { name: 'Hinzufügen' }).click();
+  await page.waitForSelector('#box .im-note');
+  const add = (await rpcCalls(page, 'imp_word_add')).at(-1)?.[2];
+  ok(add && add.p_room === STD && add.p_cat === 'Unsere Klasse' && add.p_words.includes('Pausenbrot'), 'Wörter gesendet');
+  const note = await box.locator('.im-note').innerText();
+  ok(note.includes('2 Wörter') && note.includes('Herr Meier (schon drin)'), 'Rückmeldung: ' + note);
+  ok((await box.innerText()).includes('Deine Wörter (4)'), 'Liste aktualisiert');
+  await shot(page, 'ipad-quer-hell-eigene-woerter');
+  await box.getByRole('button', { name: 'Pausenbrot löschen' }).click(); await page.waitForTimeout(150);
+  ok((await rpcCalls(page, 'imp_word_del')).length === 1 && await box.getByRole('button', { name: 'Pausenbrot löschen' }).count() === 0, 'Wort gelöscht');
+  await box.getByRole('button', { name: 'Zurück zum Start' }).click();
+  await page.waitForSelector('#box .im-set');
+  ok(await page.locator('#box .im-set .chip.on', { hasText: 'Unsere Klasse' }).count() === 1, 'zurück im Start-Dialog, Kategorie gemerkt');
+  await page.locator('#box').getByRole('button', { name: 'Spiel starten' }).click(); await page.waitForTimeout(300);
+  ok((await rpcCalls(page, 'imp_create')).at(-1)?.[2]?.p_cat === 'Unsere Klasse', 'Start mit eigener Kategorie');
+  await ctx.close();
+}
+// 7b) Ohne migration-33: alte Kategorienliste
+{
+  const { page, ctx } = await newPage(browser, { noCats: true });
+  await page.locator('.ri').filter({ hasText: 'Klasse 8b' }).click();
+  await page.click('#btn-attach'); await page.locator('.amenu button', { hasText: 'Spiel' }).click();
+  await page.locator('#box .gm-tile', { hasText: 'Imposter' }).click();
+  await page.waitForSelector('#box .im-set .chip:has-text("Gaming")');
+  ok(true, 'ohne migration-33: Kategorien aus imp_categories');
+  await page.locator('#box').getByRole('button', { name: '✏️ Eigene Wörter' }).click();
+  await page.waitForSelector('#box .im-hint');
+  ok((await page.locator('#box').innerText()).includes('migration-33.sql fehlt'), 'ohne migration-33: Hinweis bei eigenen Wörtern');
+  await ctx.close();
+}
+
+// 8) Screenshots: Handy und iPad, hell und dunkel
 if (SHOTS) {
   const sizes = [['handy', { width: 390, height: 844 }], ['ipad-hoch', { width: 820, height: 1180 }]];
   for (const [nm, vp] of sizes) for (const scheme of ['light', 'dark']) {
@@ -306,6 +410,15 @@ if (SHOTS) {
     await remote(page, I1, `Object.assign(g, { status: 'done', winner: 'imposter', reason: 'guessed', imposter: '${DANA}', vote_out: '${DANA}', word: 'Pinguin', guess: 'Pinguin', votes: { '${ALICE}': '${DANA}', '${BOB}': '${DANA}', '${CARL}': '${ALICE}', '${DANA}': '${BOB}' } })`);
     await c.locator('.im-res').scrollIntoViewIfNeeded();
     await shot(page, `${nm}-${s}-ergebnis`);
+    await remote(page, I1, voteState(2, 3).replace("status: 'vote'", "status: 'vote', imposter: null, winner: null, reason: null, word: null, votes: null, vote_out: null"));
+    await c.locator('.im-skipb').scrollIntoViewIfNeeded();
+    await shot(page, `${nm}-${s}-ueberspringen`);
+    await page.click('#btn-attach'); await page.locator('.amenu button', { hasText: 'Spiel' }).click();
+    await page.locator('#box .gm-tile', { hasText: 'Imposter' }).click();
+    await page.locator('#box').getByRole('button', { name: '✏️ Eigene Wörter' }).click();
+    await page.waitForSelector('#box .im-wform');
+    await page.locator('#box .im-wform textarea').fill('Frau Schulz, Pausenbrot');
+    await shot(page, `${nm}-${s}-eigene-woerter`);
     await ctx.close();
   }
 }

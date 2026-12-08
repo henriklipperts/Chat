@@ -6,7 +6,8 @@ let C = null, H = null;              // Hilfen aus app.js (C) und games.js (H: b
 const IG = new Map();                // Spiel-id → Zeile aus imp_games
 const ROLE = new Map();              // Spiel-id → eigene Rolle {player, imposter, word, category}
 const SHOWN = new Set();             // Spiele, bei denen man das eigene Wort aufgedeckt hat
-const MYVOTE = new Map();            // Spiel-id → wen ich gewählt habe (die Datenbank zeigt es erst am Ende)
+const MYVOTE = new Map();            // 'Spiel-id:Runde' → wen ich gewählt habe oder SKIP (die Datenbank zeigt es erst nach der Abstimmung)
+const SKIP = 'skip';
 const busy = new Set();
 let skew = 0;                        // Server-Uhr minus eigene Uhr (ms)
 let fetchQ = new Set(), fetchT = null, timer = null;
@@ -14,6 +15,7 @@ const LIVE = ['lobby', 'clues', 'vote', 'guess'];
 const VOTE_SECS = 60, GUESS_SECS = 45, MAX_CLUE = 80;
 const REASONS = ['Beleidigung oder Mobbing', 'Bedrohung oder Gewalt', 'Unangemessen oder nicht jugendfrei', 'Spam', 'Sonstiges'];
 const CATS_FALLBACK = ['Berufe', 'Essen', 'Feste', 'Gaming', 'Orte', 'Schule', 'Sport', 'Tiere', 'Zuhause'];
+const MAX_ROUNDS = 5;
 const RT = { ch: null, retry: 0, t: null, off: false };
 
 export function init(ctx, helpers) {
@@ -32,6 +34,9 @@ const nameAcc = id => !id ? '…' : id === me() ? 'dich' : name(id);
 const isLive = g => LIVE.includes(g?.status);
 const inGame = (g, id = me()) => !!g && Array.isArray(g.players) && g.players.includes(id);
 const current = g => g.status === 'clues' && Array.isArray(g.players) ? g.players[g.turn] : null;
+// Nach jeder Runde wird abgestimmt (migration-33.sql); vor der letzten Runde darf man überspringen
+const canSkip = g => g.status === 'vote' && g.round < g.rounds;
+const voteKey = g => g.id + ':' + g.round;
 function uuids(v) {
   if (Array.isArray(v) || v == null) return v || [];
   if (typeof v === 'string') return v.replace(/[{}"]/g, '').split(',').filter(Boolean);
@@ -41,7 +46,8 @@ function norm(row) {
   if (!row) return row;
   let clues = row.clues; if (typeof clues === 'string') try { clues = JSON.parse(clues); } catch { clues = []; }
   let votes = row.votes; if (typeof votes === 'string') try { votes = JSON.parse(votes); } catch { votes = null; }
-  return { ...row, players: uuids(row.players), voted: uuids(row.voted), clues: Array.isArray(clues) ? clues : [], votes: votes || null };
+  let polls = row.polls; if (typeof polls === 'string') try { polls = JSON.parse(polls); } catch { polls = []; }
+  return { ...row, players: uuids(row.players), voted: uuids(row.voted), clues: Array.isArray(clues) ? clues : [], votes: votes || null, polls: Array.isArray(polls) ? polls : [] };
 }
 function ensureUsers(g, redraw) {
   const ids = [...(g.players || []), g.created_by, g.imposter].filter(id => id && !C.users.has(id));
@@ -62,6 +68,7 @@ const left = g => { const d = deadline(g); return d == null ? null : Math.max(0,
 const fmtSecs = s => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`;
 const missing = e => /imp_|schema cache|PGRST202|Could not find|Funktion fehlt|does not exist/i.test(e?.message || '');
 function fail(e) {
+  if (/imp_cats|imp_word|imp_cat_clear/i.test(e?.message || '') && missing(e)) return C.toast('Eigene Wörter sind noch nicht eingerichtet (migration-33.sql fehlt).');
   if (missing(e)) return C.toast('Imposter ist noch nicht eingerichtet (migration-28.sql fehlt).');
   H.fail(e);
 }
@@ -123,7 +130,8 @@ function onChange(row) {
   const away = C.activeRoom() !== g.room_id || document.body.dataset.tab !== 'chats';
   if (prev && away && inGame(g)) {
     if (current(g) === me() && current(prev) !== me()) C.toast('Imposter: Du bist dran mit deinem Hinweis');
-    else if (g.status === 'vote' && prev.status !== 'vote') C.toast('Imposter: Jetzt wird abgestimmt');
+    else if (g.status === 'vote' && prev.status !== 'vote') C.toast(canSkip(g) ? 'Imposter: Abstimmen oder überspringen?' : 'Imposter: Jetzt wird abgestimmt');
+    else if (g.status === 'clues' && prev.status === 'vote') C.toast(`Imposter: Niemand fliegt raus, weiter mit Runde ${g.round}`);
     else if (g.status === 'clues' && prev.status === 'lobby') C.toast('Imposter geht los! Schau dir dein Wort an');
   }
 }
@@ -165,7 +173,7 @@ function statusLine(g) {
   switch (g.status) {
     case 'lobby': return g.created_by === me() ? 'Warte auf Mitspieler…' : `${name(g.created_by)} sucht Mitspieler`;
     case 'clues': return cur === me() ? 'Du bist dran!' : `${name(cur)} ist dran`;
-    case 'vote': return 'Wer ist der Imposter?';
+    case 'vote': return canSkip(g) ? 'Abstimmen oder überspringen?' : 'Wer ist der Imposter?';
     case 'guess': return g.imposter === me() ? 'Erwischt! Rate das Wort' : `${name(g.imposter)} war der Imposter!`;
     case 'cancelled': return 'Beendet';
     case 'done': {
@@ -207,7 +215,7 @@ function openBig(id) {
     redraw(id);
   }, 'im-modal');
 }
-const settingsText = g => `${g.cat_pick || 'Zufällige Kategorie'} · ${g.rounds} ${g.rounds === 1 ? 'Runde' : 'Runden'} · ${g.secs} s pro Hinweis`;
+const settingsText = g => `${g.cat_pick || 'Zufällige Kategorie'} · ${g.rounds === 1 ? '1 Runde' : `bis zu ${g.rounds} Runden`} · ${g.secs} s pro Hinweis`;
 function chips(g, opts = {}) {
   const box = mk('div', 'im-pls');
   g.players.forEach((id, i) => {
@@ -272,9 +280,11 @@ function timerEl(g) {
 function clueList(g, report) {
   const box = mk('div', 'im-clues');
   if (!g.clues.length) { box.append(mk('div', 'im-empty', 'Noch keine Hinweise.')); return box; }
+  const polls = g.polls || [], shown = new Set();
+  const addPoll = r => { const p = polls.find(x => x.r === r); if (p && !shown.has(r)) { shown.add(r); box.append(pollEl(p, g)); } };
   let r = 0;
   g.clues.forEach((c, i) => {
-    if (c.r !== r) { r = c.r; if (g.rounds > 1) box.append(mk('div', 'im-rnd', `Runde ${r}`)); }
+    if (c.r !== r) { if (r) addPoll(r); r = c.r; if (g.rounds > 1) box.append(mk('div', 'im-rnd', `Runde ${r}`)); }
     const row = mk('div', 'im-clue' + (c.u === me() ? ' me' : '') + (g.imposter && c.u === g.imposter ? ' imp' : ''));
     const u = C.users.get(c.u);
     row.append(u ? C.avatar(u, 'sm') : mk('span', 'avatar sm gm-q', '?'));
@@ -288,7 +298,22 @@ function clueList(g, report) {
     }
     box.append(row);
   });
+  polls.filter(p => p.r >= r).forEach(p => addPoll(p.r));
   return box;
+}
+// Ergebnis einer Abstimmung, nach der weitergespielt wurde: {r, v: {Wähler: Ziel oder null}}
+function pollEl(p, g) {
+  const v = p.v || {}, cnt = new Map(), none = Math.max(0, (g.players?.length || 0) - Object.keys(v).length);
+  Object.values(v).forEach(t => cnt.set(t || SKIP, (cnt.get(t || SKIP) || 0) + 1));
+  const parts = [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t === SKIP ? '⏭️ Überspringen' : name(t)} ${n}`);
+  if (none) parts.push(`${none} ohne Stimme`);
+  const skipN = (cnt.get(SKIP) || 0) + none, top = Math.max(0, ...[...cnt.entries()].filter(([t]) => t !== SKIP).map(([, n]) => n));
+  const el = mk('div', 'im-poll');
+  el.append(mk('b', null, `🗳️ Abstimmung nach Runde ${p.r}: ${skipN >= top && skipN ? 'übersprungen' : parts.length ? 'Gleichstand' : 'niemand hat abgestimmt'}`));
+  if (parts.length) el.append(mk('small', null, parts.join(' · ')));
+  const who = Object.entries(v).map(([u, t]) => `${name(u)} → ${t ? name(t) : '⏭️'}`);
+  if (who.length) el.append(mk('small', 'im-who', who.join(', ')));
+  return el;
 }
 function inputRow(g, kind) {
   const wrap = mk('form', 'im-in');
@@ -314,19 +339,21 @@ function inputRow(g, kind) {
 function running(g) {
   const out = [secret(g)];
   const cur = current(g);
-  out.push(mk('div', 'im-info', `Kategorie: ${g.category || '…'}${g.status === 'clues' ? ` · Runde ${g.round} von ${g.rounds}` : ''}`));
+  out.push(mk('div', 'im-info', `Kategorie: ${g.category || '…'} · ${g.status === 'clues' ? `Runde ${g.round} von ${g.rounds}` : g.status === 'vote' ? `Abstimmung nach Runde ${g.round} von ${g.rounds}` : ''}`.replace(/ · $/, '')));
   if (g.status === 'clues') {
     out.push(chips(g, { cur, num: true }));
     const t = timerEl(g); if (t) out.push(t);
     out.push(clueList(g, true));
     if (cur === me() && !C.isBanned()) out.push(inputRow(g, 'clue'));
   } else if (g.status === 'vote') {
-    const voted = new Set(g.voted);
-    out.push(mk('div', 'im-hint', `${voted.size} von ${g.players.length} haben abgestimmt. Bei Gleichstand entkommt der Imposter.`));
+    const voted = new Set(g.voted), skip = canSkip(g);
+    out.push(mk('div', 'im-hint', `${voted.size} von ${g.players.length} haben abgestimmt. ` + (skip
+      ? `Wer die meisten Stimmen hat, fliegt raus. Bei Gleichstand oder wenn „Überspringen“ vorn liegt, geht es mit Runde ${g.round + 1} weiter. Wer nicht abstimmt, überspringt.`
+      : 'Letzte Runde: Bei Gleichstand entkommt der Imposter.')));
     const t = timerEl(g); if (t) out.push(t);
     out.push(clueList(g, true));
     if (inGame(g) && !C.isBanned()) {
-      const mv = MYVOTE.get(g.id);
+      const mv = MYVOTE.get(voteKey(g));
       const box = mk('div', 'im-vote'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', 'Wer ist der Imposter?');
       g.players.filter(id => id !== me()).forEach(id => {
         const u = C.users.get(id);
@@ -335,7 +362,14 @@ function running(g) {
         b.append(u ? C.avatar(u, 'sm') : mk('span', 'avatar sm gm-q', '?'), mk('span', 'gm-pn', name(id)), mk('span', 'im-chk', voted.has(id) ? '✓' : ''));
         box.append(b);
       });
-      out.push(mk('div', 'im-q', voted.has(me()) ? 'Deine Stimme ist abgegeben. Umentscheiden geht, bis alle abgestimmt haben.' : 'Tippe auf die Person, die du für den Imposter hältst:'), box);
+      if (skip) {
+        const b = btn('im-vb im-skipb' + (mv === SKIP ? ' on' : ''), null, () => vote(g.id, SKIP));
+        b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(mv === SKIP));
+        b.append(mk('span', 'im-skico', '⏭️'), mk('span', 'gm-pn', 'Überspringen, noch eine Runde'));
+        box.append(b);
+      }
+      out.push(mk('div', 'im-q', voted.has(me()) ? 'Deine Stimme ist abgegeben. Umentscheiden geht, bis alle abgestimmt haben.'
+        : skip ? 'Wer ist der Imposter? Oder noch eine Runde Hinweise?' : 'Tippe auf die Person, die du für den Imposter hältst:'), box);
     } else out.push(chips(g, { done: voted }));
   } else if (g.status === 'guess') {
     out.push(votesEl(g));
@@ -404,10 +438,11 @@ async function act(id, fn, extra = {}) {
   return true;
 }
 async function vote(id, target) {
-  const prev = MYVOTE.get(id);
-  MYVOTE.set(id, target); redraw(id);
-  const ok = await act(id, 'imp_vote', { p_target: target });
-  if (!ok) { if (prev) MYVOTE.set(id, prev); else MYVOTE.delete(id); redraw(id); }
+  const g = IG.get(id); if (!g) return;
+  const key = voteKey(g), prev = MYVOTE.get(key);
+  MYVOTE.set(key, target); redraw(id);
+  const ok = await act(id, 'imp_vote', { p_target: target === SKIP ? null : target });
+  if (!ok) { if (prev) MYVOTE.set(key, prev); else MYVOTE.delete(key); redraw(id); }
 }
 async function again(id) {
   const { data, error } = await rpc('imp_again', { p_game: id });
@@ -465,22 +500,23 @@ function openReport(g, idx, c) {
 }
 
 /* ---------- Spiel starten ---------- */
-let cats = null;
-async function loadCats() {
-  if (cats) return cats;
+// Kategorien einer Gruppe: allgemeine plus eigene (imp_cats, migration-33.sql), spielbar ab 3 Wörtern.
+// Ohne migration-33 die alte Liste (imp_categories), ohne migration-28 eine feste.
+async function loadCats(roomId) {
+  const r = await C.sb.rpc('imp_cats', { p_room: roomId });
+  if (!r.error && Array.isArray(r.data) && r.data.length) return r.data.filter(x => x.words >= 3);
   const { data, error } = await C.sb.rpc('imp_categories');
-  if (error || !Array.isArray(data) || !data.length) return CATS_FALLBACK;
-  cats = data.map(x => x.category);
-  return cats;
+  if (error || !Array.isArray(data) || !data.length) return CATS_FALLBACK.map(c => ({ category: c, words: 30, custom: 0 }));
+  return data.map(x => ({ category: x.category, words: x.words, custom: 0 }));
 }
 // Einstellungen und Start. back: Zurück-Knopf (z. B. zur Gruppenwahl)
 export function openSettings(roomId, back) {
   if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
   const r = C.rooms().get(roomId); if (!r) return;
-  const st = { rounds: Number(C.lsGet('imp_rounds', '2')) || 2, secs: Number(C.lsGet('imp_secs', '60')) || 60, cat: C.lsGet('imp_cat', '') };
+  const st = { rounds: Math.min(MAX_ROUNDS, Number(C.lsGet('imp_rounds', '3')) || 3), secs: Number(C.lsGet('imp_secs', '60')) || 60, cat: C.lsGet('imp_cat', '') };
   C.openModal(async box => {
     box.replaceChildren(mk('h3', null, '🕵️ Imposter starten'));
-    box.append(mk('p', 'hint', `In „${C.roomTitle(r)}“. Alle bekommen geheim dasselbe Wort, nur der Imposter kennt bloß die Kategorie. Reihum tippt jede Person einen Hinweis, dann stimmt ihr ab. 3 bis 10 Leute.`));
+    box.append(mk('p', 'hint', `In „${C.roomTitle(r)}“. Alle bekommen geheim dasselbe Wort, nur der Imposter kennt bloß die Kategorie. Reihum tippt jede Person einen Hinweis. Nach jeder Runde stimmt ihr ab oder überspringt. 3 bis 10 Leute.`));
     const seg = (label, opts, key, cast) => {
       const w = mk('div', 'im-set'); w.append(mk('div', 'im-setl', label));
       const s = mk('div', 'gm-seg'); s.setAttribute('role', 'radiogroup'); s.setAttribute('aria-label', label);
@@ -495,12 +531,17 @@ export function openSettings(roomId, back) {
       w.append(s); return w;
     };
     const sets = mk('div', 'im-sets'); box.append(sets);   // eigener Rahmen, damit die Tour (tour-imposter.js) alle Einstellungen markieren kann
-    sets.append(seg('Runden', [[1, '1'], [2, '2'], [3, '3']], 'rounds', Number));
+    sets.append(seg('Runden (höchstens)', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], 'rounds', Number));
     sets.append(seg('Zeit pro Hinweis', [[30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s']], 'secs', Number));
     const catBox = mk('div'); sets.append(catBox);
-    const list = await loadCats();
-    if (st.cat && !list.includes(st.cat)) st.cat = '';
-    catBox.replaceWith(seg('Kategorie', [['', 'Zufall'], ...list.map(c => [c, c])], 'cat', String));
+    const list = await loadCats(roomId);
+    const names = list.map(c => c.category);
+    if (st.cat && !names.includes(st.cat)) st.cat = '';
+    const cs = seg('Kategorie', [['', 'Zufall'], ...list.map(c => [c.category, (c.custom && c.custom === c.words ? '✏️ ' : '') + c.category])], 'cat', String);
+    cs.querySelector('.gm-seg').classList.add('im-cats');
+    const own = btn('ghost im-ownb', '✏️ Eigene Wörter', () => openWords(roomId, () => openSettings(roomId, back), st.cat));
+    cs.append(own);
+    catBox.replaceWith(cs);
     const acts = mk('div', 'gm-acts');
     if (back) acts.append(btn('ghost', 'Zurück', back));
     const go = btn('gold sm', 'Spiel starten', async () => {
@@ -513,6 +554,87 @@ export function openSettings(roomId, back) {
     });
     acts.append(go);
     box.append(acts, mk('p', 'hint', 'Nach dem Start erscheint eine Karte im Chat. Dort tippen die anderen auf „Mitmachen“.'));
+  });
+}
+// Eigene Wörter der Gruppe (migration-33.sql). Man sieht nur die eigenen Wörter, von den anderen nur die Anzahl.
+async function openWords(roomId, back, cat0) {
+  const r = C.rooms().get(roomId); if (!r) return;
+  C.openModal(async function fill(box, note) {
+    const bar = box.querySelector(':scope > .mbar');
+    box.replaceChildren(...(bar ? [bar] : []), mk('h3', null, '✏️ Eigene Wörter'));
+    box.append(mk('p', 'hint', `Für „${C.roomTitle(r)}“. Legt eine eigene Kategorie an (zum Beispiel „Unsere Klasse“) oder ergänzt eine bestehende. Deine Wörter sieht niemand außer dir. Wer ein Wort eingetragen hat, wird bei diesem Wort nie Imposter.`));
+    const { data, error } = await C.sb.rpc('imp_word_list', { p_room: roomId });
+    if (error) {
+      box.append(mk('p', 'im-hint', missing(error) ? 'Eigene Wörter sind noch nicht eingerichtet (migration-33.sql fehlt).' : 'Konnte nicht geladen werden.'));
+      const a = mk('div', 'gm-acts'); a.append(btn('ghost', 'Zurück', back)); box.append(a); return;
+    }
+    const info = data || {}, mineW = info.mine || [], cats = info.cats || [];
+    // Eingabe
+    const form = mk('form', 'im-wform');
+    const cl = mk('label', 'im-setl', 'Kategorie'); const ci = mk('input'); ci.type = 'text'; ci.maxLength = 24; ci.placeholder = 'z. B. Unsere Klasse'; ci.autocomplete = 'off';
+    ci.value = C.lsGet('imp_wcat', '') || cat0 || '';
+    const dl = mk('datalist'); dl.id = 'im-wcats-' + roomId.slice(0, 8);
+    const all = await loadCats(roomId).catch(() => []);
+    [...new Set([...cats.map(c => c.c), ...all.map(c => c.category)])].forEach(c => { const o = mk('option'); o.value = c; dl.append(o); });
+    ci.setAttribute('list', dl.id);
+    const wl = mk('label', 'im-setl', 'Wörter (mit Komma oder neuer Zeile trennen)'); const wi = mk('textarea'); wi.rows = 3; wi.maxLength = 2000; wi.placeholder = 'Herr Meier, Klassenfahrt, Pausenbrot';
+    cl.append(ci); wl.append(wi);
+    const add = btn('gold sm', 'Hinzufügen'); add.type = 'submit';
+    const sync = () => { add.disabled = ci.value.trim().length < 2 || !wi.value.trim(); };
+    ci.oninput = sync; wi.oninput = sync; sync();
+    form.onsubmit = async ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      add.disabled = true;
+      const res = await C.sb.rpc('imp_word_add', { p_room: roomId, p_cat: ci.value.trim(), p_words: wi.value });
+      if (res.error) { sync(); return fail(res.error); }
+      const d = res.data || {}, sk = d.skipped || [];
+      C.lsSet('imp_wcat', d.category || ci.value.trim());
+      const why = { schon: 'schon drin', beleidigung: 'nicht erlaubt', 'länge': '2 bis 30 Zeichen' };
+      fill(box, `${d.added || 0} ${d.added === 1 ? 'Wort' : 'Wörter'} in „${d.category}“ eingetragen.` + (sk.length ? ` Nicht übernommen: ${sk.map(x => `${x.w} (${why[x.why] || x.why})`).join(', ')}.` : ''));
+    };
+    form.append(cl, dl, wl, wi);
+    const fa = mk('div', 'gm-acts'); fa.append(add); form.append(fa);
+    box.append(form);
+    if (note) { const n = mk('p', 'im-note', note); n.setAttribute('role', 'status'); box.append(n); }
+    // Kategorien der Gruppe mit eigenen Wörtern
+    if (cats.length) {
+      box.append(mk('div', 'im-setl im-wh', `Eigene Wörter in dieser Gruppe (${info.total || 0} von 400)`));
+      const cl2 = mk('div', 'im-wcats');
+      cats.forEach(c => {
+        const row = mk('div', 'im-wcat');
+        const t = mk('div', 'grow'); t.append(mk('b', null, c.c), mk('small', null, `${c.n} eigene ${c.n === 1 ? 'Wort' : 'Wörter'}${c.base ? ' + allgemeine' : c.n < 3 ? ' · ab 3 spielbar' : ''}`));
+        row.append(t);
+        if (info.admin) row.append(sure(btn('ghost danger sm', 'Leeren'), 'Wirklich leeren?', async () => {
+          const res = await C.sb.rpc('imp_cat_clear', { p_room: roomId, p_cat: c.c });
+          if (res.error) return fail(res.error);
+          fill(box, `„${c.c}“ geleert.`);
+        }));
+        cl2.append(row);
+      });
+      box.append(cl2);
+    }
+    // meine Wörter
+    box.append(mk('div', 'im-setl im-wh', mineW.length ? `Deine Wörter (${mineW.length})` : 'Du hast hier noch keine Wörter eingetragen.'));
+    if (mineW.length) {
+      const ul = mk('div', 'im-wlist');
+      let lastC = null;
+      mineW.forEach(w => {
+        if (w.c !== lastC) { lastC = w.c; ul.append(mk('div', 'im-rnd', w.c)); }
+        const row = mk('div', 'im-wrow');
+        row.append(mk('span', 'grow', w.w));
+        const x = btn('icon im-wdel', null, async () => {
+          x.disabled = true;
+          const res = await C.sb.rpc('imp_word_del', { p_id: w.id });
+          if (res.error) { x.disabled = false; return fail(res.error); }
+          row.remove();
+        });
+        x.title = 'Löschen'; x.setAttribute('aria-label', `${w.w} löschen`); x.append(C.ico('close'));
+        row.append(x);
+        ul.append(row);
+      });
+      box.append(ul);
+    }
+    const acts = mk('div', 'gm-acts'); acts.append(btn('ghost', 'Zurück zum Start', back)); box.append(acts);
   });
 }
 // Aus dem Spiele-Tab: erst eine Gruppe wählen

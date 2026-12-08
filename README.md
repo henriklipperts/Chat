@@ -518,6 +518,21 @@ Wortspiel für 3 bis 10 Leute in einer Gruppe, alles wird getippt (kein Ton nöt
 **Einrichtung:** `migration-28.sql` im SQL Editor ausführen (nach `migration-26.sql`, mehrfach ausführbar). Tests:
 `tests/sql/60-imposter-tests.sql` (in `run.sh`), `node tests/smoke/imposter.mjs [--shots ordner]`.
 
+**Seit `migration-33.sql`:**
+- **Abstimmen nach jeder Runde:** Runden heißt jetzt *höchstens* 1 bis 5 Runden. Nach jeder Hinweisrunde wird abgestimmt, mit
+  Knopf *Überspringen, noch eine Runde*. Eine Person fliegt raus, wenn sie mehr Stimmen hat als jede andere und als
+  *Überspringen*; sonst (Überspringen vorn, Gleichstand) geht es weiter, wer nicht abstimmt, überspringt. Die Stimmen jeder
+  übersprungenen Runde stehen offen zwischen den Hinweisen (`imp_games.polls`). In der letzten Runde kein Überspringen,
+  Gleichstand = Imposter entkommt.
+- **Mehr Wörter:** 12 neue Kategorien (Promis, Memes & Internet, Filme & Serien, Länder & Städte, Marken, Musik, Fahrzeuge,
+  Kleidung, Hobbys, Süßigkeiten, Natur & Wetter, Fantasy & Märchen) und mehr Wörter in den alten. Bei Namen reicht beim
+  Raten der Nachname, und der Nachname im Hinweis verrät das Wort.
+- **Eigene Wörter pro Gruppe** (Start-Dialog → *✏️ Eigene Wörter*, Tabelle `imp_custom`, nur über `imp_word_add/list/del`,
+  `imp_cat_clear`, `imp_cats`): neue Kategorie oder bestehende ergänzen, ab 3 Wörtern spielbar. Man sieht nur die eigenen
+  Wörter; wer ein Wort eingetragen hat, wird bei diesem Wort nie Imposter. Gruppen-Admins können eine Kategorie leeren.
+  Grenzen: 2 bis 30 Zeichen, 400 Wörter und 15 neue Kategorien pro Gruppe, 150 Wörter pro Person und Tag, Beleidigungsfilter.
+- Tests: `tests/sql/65-imposter-plus-tests.sql`, `node tests/smoke/imposter.mjs` (Abschnitte 6 und 7).
+
 ### Schere, Stein, Papier (zu zweit im Chat, `migration-30.sql`)
 
 - **Start:** Im Chat ＋ → *Spiel* → *Schere, Stein, Papier* → *Eine Runde* oder *Best of 3* (wer zuerst 2 Runden gewinnt),
