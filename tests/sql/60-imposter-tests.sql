@@ -31,6 +31,8 @@ grant select, insert, update on test.imp to authenticated;
 -- als postgres: Wer ist Imposter? (nur für die Tests)
 create function test.imp_secret(g uuid) returns public.imp_secret language sql security definer as $$ select * from public.imp_secret where game_id = g $$;
 grant execute on function test.imp_secret(uuid) to authenticated;
+create function test.imp_word_in(c text, w text) returns boolean language sql security definer as $$ select exists (select 1 from public.imp_words where category = c and word = w) $$;
+grant execute on function test.imp_word_in(text, text) to authenticated;
 create function test.as_user(u uuid) returns void language sql as $$ select set_config('request.jwt.claim.sub', u::text, false) $$;
 grant execute on function test.as_user(uuid) to authenticated, anon;
 -- Zeit zurückdrehen (Zeitlimit abgelaufen)
@@ -107,7 +109,7 @@ select public.imp_start((select id from test.imp where k = 'g1'));
 select test.ok((select status = 'clues' and category = 'Essen' and round = 1 and turn = 0 and array_length(players, 1) = 3
   and imposter is null and word is null from public.imp_games where id = (select id from test.imp where k = 'g1')), 'gestartet, nichts verraten');
 select test.ok((select players[1] <> (test.imp_secret(id)).imposter from public.imp_games where id = (select id from test.imp where k = 'g1')), 'Imposter fängt nicht an');
-select test.ok((select (test.imp_secret(id)).word in ('Pizza','Nudeln','Döner','Burger','Pommes','Spaghetti','Schokolade','Apfel','Banane','Erdbeere','Brezel','Pfannkuchen','Suppe','Salat','Käse','Eis','Popcorn','Sushi','Toast','Müsli','Kuchen','Wassermelone','Gurke','Kartoffel','Currywurst','Lasagne','Croissant','Honig','Ananas','Tomate')
+select test.ok((select test.imp_word_in('Essen', (test.imp_secret(id)).word)
   from public.imp_games where id = (select id from test.imp where k = 'g1')), 'Wort aus der Kategorie');
 
 -- Rollen: jede Person sieht nur ihre eigene
