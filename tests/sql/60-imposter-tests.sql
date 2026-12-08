@@ -66,7 +66,7 @@ select test.fails('select * from public.imp_words', 'permission denied', 'Wortli
 select test.ok((select count(*) >= 8 and min(words) >= 20 from public.imp_categories()), 'Kategorien mit genug Wörtern');
 select test.fails($q$select public.imp_create('6e100000-0000-0000-0000-000000000002')$q$, 'nur in Gruppen', 'nicht im Privatchat');
 select test.fails($q$select public.imp_create('6e100000-0000-0000-0000-000000000003')$q$, 'mindestens 3', 'nicht in Gruppe mit 2 Leuten');
-select test.fails($q$select public.imp_create('6e100000-0000-0000-0000-000000000001', 5)$q$, 'Runden', 'höchstens 3 Runden');
+select test.fails($q$select public.imp_create('6e100000-0000-0000-0000-000000000001', 6)$q$, 'Runden', 'höchstens 5 Runden');
 select test.fails($q$select public.imp_create('6e100000-0000-0000-0000-000000000001', 2, 60, 'Quatsch')$q$, 'Unbekannte Kategorie', 'unbekannte Kategorie');
 insert into test.imp values ('g1', public.imp_create('6e100000-0000-0000-0000-000000000001', 1, 30, 'Essen'));
 select test.ok((select status = 'lobby' and players = array['6e000000-0000-0000-0000-000000000001'::uuid] and message_id is not null
