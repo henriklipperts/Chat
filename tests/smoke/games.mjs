@@ -243,12 +243,12 @@ const browser = await chromium.launch();
   ok(stats && stats['ttt:hard'] && (stats['ttt:hard'].l + stats['ttt:hard'].d) === 1, 'Ergebnis lokal gezählt');
   await shot(page, 'ipad-quer-hell-computer');
   // Vier gewinnt gegen Computer, zweites Spiel: Computer beginnt
-  await page.locator('#games .gm-aitop .icon').click();
+  await page.locator('#games .gm-aitop .icon.acc').click();
   await page.locator('#games .gm-tile', { hasText: 'Vier gewinnt' }).click();
   await page.locator('#games .gm-board.big .gm-c[data-i="3"]').click();
   await page.waitForFunction(() => document.querySelectorAll('#games .gm-board.big .gm-disc').length === 2);
   ok(await page.locator('#games .gm-board.big .gm-c[data-i="38"] .gm-disc.p1').count() === 1, 'Vier gewinnt gegen Computer: Stein unten in Spalte 4');
-  await page.locator('#games .gm-aitop .icon').click();
+  await page.locator('#games .gm-aitop .icon.acc').click();
   ok((await page.locator('#games .gm-resume').innerText()).includes('Weiterspielen'), 'angefangenes Spiel kann weitergespielt werden');
   // Herausfordern
   await page.getByRole('button', { name: 'Jemanden herausfordern' }).click();
@@ -275,6 +275,71 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
+// 4b) Vollbild: jede Spiel-Karte im Chat und jedes Spiel im Tab „Spiele“
+{
+  const { page, ctx } = await newPage(browser, {}, { width: 390, height: 844 }, 'light', { touch: true, mobile: true });
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c2 = page.locator(`#msgs .gm-card[data-game="${G2}"]`);
+  await c2.locator('.gm-board').waitFor();
+  ok(await c2.getByRole('button', { name: 'Vollbild' }).count() === 1, 'Vier gewinnt im Chat: Knopf „Vollbild“');
+  ok(await page.locator(`#msgs .gm-card[data-game="${G3}"]`).getByRole('button', { name: 'Vollbild' }).count() === 1, 'Tic Tac Toe im Chat: Knopf „Vollbild“');
+  await c2.getByRole('button', { name: 'Vollbild' }).click();
+  const big = page.locator(`#box.gm-fullbox .gm-card.big[data-game="${G2}"]`);
+  await big.locator('.gm-board.big').waitFor();
+  const r = await page.evaluate(() => { const b = document.querySelector('#box').getBoundingClientRect(), d = document.querySelector('#box .gm-board').getBoundingClientRect(); return { bw: b.width, bh: b.height, dw: d.width }; });
+  ok(Math.abs(r.bw - 390) < 2 && Math.abs(r.bh - 844) < 2, `Vollbild füllt den ganzen Bildschirm (${Math.round(r.bw)}×${Math.round(r.bh)})`);
+  ok(r.dw > 330, `Vollbild: Brett groß (${Math.round(r.dw)} px breit)`);
+  ok(await big.getByRole('button', { name: 'Vollbild' }).count() === 0, 'im Vollbild kein zweiter Vollbild-Knopf');
+  await opponentMoves(page, G2, 38); await page.waitForTimeout(150);
+  ok((await big.locator('.gm-st').innerText()).includes('Du bist dran'), 'Vollbild aktualisiert sich mit (Zug des Gegners)');
+  await shot(page, 'handy-hell-vollbild-viergewinnt');
+  await big.locator('.gm-c[data-i="2"]').click(); await page.waitForTimeout(150);
+  ok((await game(page, G2)).board[30] === 2 && await rpcCalls(page, 'game_move') === 1, 'Zug im Vollbild wird gesendet (Spalte 3, Stein fällt auf den Stein darunter)');
+  ok((await c2.locator('.gm-st').innerText()).includes('bob ist dran'), 'Karte im Chat zeigt denselben Stand');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+  ok(await page.locator('#modal').isHidden(), 'Esc schließt das Vollbild');
+  await page.locator(`#msgs .gm-card[data-game="${G3}"]`).getByRole('button', { name: 'Vollbild' }).click();
+  await page.locator('#box .gm-card.big .gm-board.gm-ttt.big').waitFor();
+  ok((await page.locator('#box .gm-board.gm-ttt').boundingBox()).width > 330, 'Tic Tac Toe im Vollbild groß');
+  await shot(page, 'handy-hell-vollbild-tictactoe');
+  await page.locator('#box .pfx').click(); await page.waitForTimeout(150);
+  ok(await page.locator('#modal').isHidden(), '✕ schließt das Vollbild');
+
+  // Tab „Spiele“: gegen den Computer im Vollbild (ohne Kopfzeile und Tab-Leiste)
+  await page.click('#btn-back'); await page.waitForTimeout(300);
+  await page.click('#tab-games'); await page.waitForSelector('#games .gm-tile');
+  await page.locator('#games .gm-tile', { hasText: 'Vier gewinnt' }).click();
+  await page.waitForSelector('#games .gm-board.big');
+  const w0 = (await page.locator('#games .gm-board.big').boundingBox()).width;
+  const fsb = page.locator('#games .gm-aitop .gm-fsb');
+  ok(await fsb.getAttribute('aria-label') === 'Vollbild', 'Computer-Spiel: Vollbild-Knopf oben');
+  await fsb.click(); await page.waitForTimeout(150);
+  ok(await page.locator('#games.gm-fs').count() === 1 && await page.locator('#tabbar').evaluate(el => { const r = el.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !el.contains(t); }), 'Vollbild verdeckt die Tab-Leiste');
+  ok(await page.locator('#games > .side-head').isHidden(), 'Vollbild: Kopfzeile „Spiele“ weg');
+  const w1 = (await page.locator('#games .gm-board.big').boundingBox()).width;
+  ok(w1 >= w0, `Vollbild: Brett mindestens so groß (${Math.round(w0)} → ${Math.round(w1)} px)`);
+  ok(await page.locator('#games .gm-fsb').getAttribute('aria-label') === 'Vollbild beenden', 'Knopf heißt jetzt „Vollbild beenden“');
+  await page.locator('#games .gm-board.big .gm-c[data-col="3"]:not([disabled])').first().click();
+  await page.waitForFunction(() => document.querySelector('#games .gm-big-st')?.textContent.includes('Du bist dran'));
+  ok(await page.locator('#games.gm-fs').count() === 1, 'Vollbild bleibt beim Spielen an');
+  await shot(page, 'handy-hell-vollbild-computer');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+  ok(await page.locator('#games.gm-fs').count() === 0, 'Esc beendet das Vollbild');
+  await page.locator('#games .gm-fsb').click();
+  await page.locator('#games .gm-aitop .icon.acc').click(); await page.waitForSelector('#games .gm-tile');
+  ok(await page.locator('#games.gm-fs').count() === 0 && await page.locator('#tabbar').isVisible(), 'Zurück zu den Spielen beendet das Vollbild');
+  // Schach und Schere, Stein, Papier gegen den Computer haben den Knopf auch
+  for (const t of ['Schach', 'Schere, Stein, Papier']) {
+    await page.locator('#games .gm-tile', { hasText: t }).first().click();
+    await page.waitForSelector('#games .gm-aitop .gm-fsb');
+    await page.locator('#games .gm-fsb').click(); await page.waitForTimeout(100);
+    ok(await page.locator('#games.gm-fs').count() === 1, t + ' gegen den Computer: Vollbild');
+    await shot(page, 'handy-hell-vollbild-' + (t === 'Schach' ? 'schach' : 'rps'));
+    await page.locator('#games .gm-aitop .icon.acc').click(); await page.waitForSelector('#games .gm-tile');
+  }
+  await ctx.close();
+}
+
 // 5) Screenshots: Handy und iPad, hell und dunkel
 if (SHOTS) {
   const sizes = [['handy', { width: 390, height: 844 }], ['ipad-hoch', { width: 820, height: 1180 }], ['ipad-quer', { width: 1180, height: 820 }]];
@@ -296,6 +361,14 @@ if (SHOTS) {
     await page.locator('#games .gm-tile', { hasText: 'Vier gewinnt' }).click();
     for (const c of [3, 3, 2]) { await page.locator(`#games .gm-board.big .gm-c[data-col="${c}"]:not([disabled])`).first().click(); await page.waitForFunction(() => document.querySelector('#games .gm-big-st')?.textContent.includes('Du bist dran')); }
     await shot(page, `${nm}-${s}-computer`);
+    await page.locator('#games .gm-fsb').click();
+    await shot(page, `${nm}-${s}-computer-vollbild`);
+    await page.locator('#games .gm-fsb').click();
+    await page.click('#tab-chats'); await page.waitForTimeout(200);
+    await page.locator('.ri').filter({ hasText: 'bob' }).click();
+    await page.locator(`#msgs .gm-card[data-game="${G2}"]`).getByRole('button', { name: 'Vollbild' }).click();
+    await page.locator('#box .gm-card.big .gm-board').waitFor();
+    await shot(page, `${nm}-${s}-chat-vollbild`);
     await ctx.close();
   }
 }

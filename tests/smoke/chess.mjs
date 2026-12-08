@@ -228,7 +228,7 @@ const browser = await chromium.launch();
   const c6 = page.locator(`.gm-card[data-game="${G6}"]`);
   ok((await c6.locator('.gm-st').innerText()).includes('Schachmatt! Du hast gewonnen'), 'Schachmatt angezeigt');
   ok(await c6.locator('.cs-sq.cs-chk').count() === 1, 'matter König rot markiert');
-  await c6.getByRole('button', { name: 'Großes Brett' }).click();
+  await c6.getByRole('button', { name: 'Vollbild' }).click();
   await page.waitForSelector('#box .gm-card.cs.big .cs-board');
   ok((await page.locator('#box .cs-moves').innerText()).includes('Dxf7#'), 'großes Brett mit Zugliste (deutsche Notation)');
   ok(await page.locator('#box .cs-capt .cs-pc').count() === 1, 'geschlagene Figuren');
@@ -343,7 +343,7 @@ for (const [nm, vp, mob] of [['Handy', { width: 390, height: 844 }, true], ['iPa
   await cell(W, 'd2').click(); await cell(W, 'd4').click();
   await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 2, null, { timeout: 8000 });
   await shot(page, 'ipad-quer-hell-computer');
-  await W.locator('.gm-aitop .icon').click();
+  await W.locator('.gm-aitop .icon.acc').click();
   ok((await W.locator('.gm-resume').innerText()).includes('Weiterspielen: Schach'), 'angefangene Partie weiterspielen');
   await W.locator('.gm-resume').click();
   await page.waitForSelector('#games .cs-board');
@@ -389,7 +389,7 @@ if (SHOTS) {
     await cell(c4, 'g8').click();
     await c4.scrollIntoViewIfNeeded();
     await shot(page, `${nm}-${s}-chat-schach`);
-    await c4.getByRole('button', { name: 'Großes Brett' }).click();
+    await c4.getByRole('button', { name: 'Vollbild' }).click();
     await page.waitForSelector('#box .cs-board');
     await shot(page, `${nm}-${s}-grosses-brett`);
     await page.keyboard.press('Escape');

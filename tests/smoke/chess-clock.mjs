@@ -189,7 +189,7 @@ const browser = await chromium.launch();
   ok(await c9.locator('.cs-clk').count() === 0 && (await c9.locator('.gm-t').innerText()).trim().toLowerCase() === 'schach', 'ohne Zeitlimit: keine Uhr');
   ok((await c9.locator('.cs-elo-res').innerText()).includes('+19'), 'Elo-Zeile auch nach Matt');
   // großes Brett: Uhren groß, Elo neben dem Namen
-  await c7.getByRole('button', { name: 'Großes Brett' }).click();
+  await c7.getByRole('button', { name: 'Vollbild' }).click();
   await page.waitForSelector('#box .cs-side .cs-clk');
   ok(await page.locator('#box .cs-side .cs-clk').count() === 2 && await page.locator('#box .cs-side .cs-clk.run').count() === 1, 'großes Brett: zwei Uhren, eine läuft');
   await page.waitForTimeout(200);
@@ -232,9 +232,9 @@ const browser = await chromium.launch();
   await page.click('#tab-games'); await page.waitForSelector('#games .gm-tile');
   await page.locator('#games').getByRole('button', { name: 'Jemanden herausfordern' }).click();
   await page.waitForSelector('#box .gm-seg');
-  ok(await page.locator('#box .cs-tcs').isHidden(), 'Herausfordern: Tic Tac Toe ohne Bedenkzeit');
+  ok(await page.locator('#box .cs-tcs:not(.rps-bests)').isHidden(), 'Herausfordern: Tic Tac Toe ohne Bedenkzeit');
   await page.locator('#box .chip', { hasText: 'Schach' }).click();
-  ok(await page.locator('#box .cs-tcs').isVisible(), 'Herausfordern: Schach mit Bedenkzeit');
+  ok(await page.locator('#box .cs-tcs:not(.rps-bests)').isVisible(), 'Herausfordern: Schach mit Bedenkzeit');
   await page.locator('#box .cs-tcb', { hasText: '10 Min' }).click();
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 
@@ -285,7 +285,7 @@ if (SHOTS) {
     await shot(page, `${nm}-${s}-zeit-abgelaufen`);
     await c7.scrollIntoViewIfNeeded();
     await shot(page, `${nm}-${s}-chat-uhr`);
-    await c7.getByRole('button', { name: 'Großes Brett' }).click();
+    await c7.getByRole('button', { name: 'Vollbild' }).click();
     await page.waitForSelector('#box .cs-side .cs-clk');
     await shot(page, `${nm}-${s}-grosses-brett-uhr`);
     await page.keyboard.press('Escape');

@@ -148,6 +148,13 @@ const browser = await chromium.launch();
   ok((await c1.locator('.rps-note').innerText()).includes('bob hat schon gewählt'), 'Hinweis: bob hat schon gewählt (geheim)');
   ok(!(await c1.innerText()).includes('✊ : ') && await c1.locator('.rps-rev .rps-side').count() === 2, 'Wahl des Gegners für Runde 2 nirgends zu sehen');
   ok((await c1.locator('.rps-best').innerText()) === 'Best of 3', 'Best of 3 angezeigt');
+  // Vollbild
+  await c1.getByRole('button', { name: 'Vollbild' }).click();
+  await page.waitForSelector(`#box.gm-fullbox .gm-card.rps.big[data-game="${R1}"] .rps-picks`);
+  ok(await page.locator('#box .gm-card.big').getByRole('button', { name: 'Vollbild' }).count() === 0 && (await page.locator('#box .rps-pick').first().boundingBox()).height >= 100, 'Vollbild: große Knöpfe');
+  await shot(page, 'ipad-quer-hell-vollbild');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+  ok(await page.locator('#modal').isHidden(), 'Vollbild zu');
   await shot(page, 'ipad-quer-hell-dran');
   await c1.getByRole('button', { name: 'Papier' }).click();
   await page.waitForTimeout(150);
@@ -266,7 +273,7 @@ const browser = await chromium.launch();
   ok(/gewonnen|Was nimmst du/.test(await page.locator('#games .gm-big-st').innerText()), 'eine Runde gegen den Computer');
   await shot(page, 'ipad-quer-hell-computer');
   // Herausfordern mit Rundenzahl
-  await page.locator('#games .gm-aitop .icon').click();
+  await page.locator('#games .gm-aitop .icon.acc').click();
   await page.getByRole('button', { name: 'Jemanden herausfordern' }).click();
   await page.waitForSelector('#box input');
   await page.locator('#box .chip', { hasText: 'Schere, Stein, Papier' }).click();
