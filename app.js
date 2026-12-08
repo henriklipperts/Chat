@@ -130,6 +130,7 @@ const CTX = {
   mediaUrl: p => mediaUrl(p), mediaUrlCached: p => { const c = urlCache.get('chat-media:' + p); return c && c.exp > Date.now() ? c.url : null; },
   avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
   myProfile: () => S.profile,
+  decor: () => DECOR, refreshAwards: () => { DECOR.at = 0; loadCrowns(true); loadDecor(true); }, openSettings: () => $('#btn-set').click(),
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 // Flammen in Privatchats (streaks.js, migration-35.sql)
@@ -198,6 +199,7 @@ function crownOn(a, id) {
 function applyCrowns(data, at) {
   const key = JSON.stringify(data?.u || {}) + (data?.w || '');
   CROWN.u = new Map(Object.entries(data?.u || {})); CROWN.w = data?.w || null; CROWN.list = data?.list || []; CROWN.at = at;
+  CROWN.me = Array.isArray(data?.me) ? data.me : null;   // eigene Siege, auch mit ausgeschalteter Krone (migration-34.sql)
   if (key === CROWN.key) return false;
   CROWN.key = key; return true;
 }
@@ -214,6 +216,7 @@ function loadCrowns(force) {
   if (!S.me || CROWN.off || CROWN.busy) return CROWN.busy;
   // neu laden: beim Start, nach einer Stunde oder wenn eine neue Woche begonnen hat
   const lw = CROWN.w ? new Date(new Date(CROWN.w + 'T12:00:00Z').getTime() + 7 * 864e5).toISOString().slice(0, 10) : null;
+  loadDecor(force);
   if (!force && CROWN.at && Date.now() - CROWN.at < 36e5 && lw === curWeek()) return null;
   CROWN.busy = S.sb.rpc('rank_crowns').then(({ data, error }) => {
     if (error) { if (error.code === 'PGRST202' || error.code === '42883' || /rank_crowns/.test(error.message || '')) CROWN.off = true; return; }
@@ -232,7 +235,7 @@ function refreshCrownViews() {
 }
 // Einmal pro Woche: „Du bist Wochensieger!“ (erst wenn nichts anderes offen ist)
 function crownCheer(tries = 0) {
-  const mine = CROWN.u.get(S.me?.id); if (!mine || !CROWN.w || S.banned) return;
+  const mine = CROWN.me || CROWN.u.get(S.me?.id); if (!mine?.length || !CROWN.w || S.banned) return;
   const k = 'crown-cheer:' + S.me.id; if (lsGet(k, '') === CROWN.w) return;
   if (!$('#modal').classList.contains('hidden') || document.querySelector('.ask, .tour') || document.hidden) {
     if (tries < 20) setTimeout(() => crownCheer(tries + 1), 4000);
@@ -240,6 +243,51 @@ function crownCheer(tries = 0) {
   }
   lsSet(k, CROWN.w);
   awardsModule().then(m => m.cheer(CTX, mine)).catch(() => {});
+}
+/* ---------- Banner in der Chatliste und Lieblings-Abzeichen (migration-34.sql) ----------
+   profile_decor() zusammen mit den Kronen (beim Start, stündlich, nach eigenen Änderungen), gemerkt in localStorage. */
+const DECOR = { u: new Map(), at: 0, off: false, busy: null, key: '' };
+const DC_KEY = 'decor-v1';
+function applyDecor(data) {
+  const key = JSON.stringify(data || {});
+  DECOR.u = new Map(Object.entries(data && typeof data === 'object' ? data : {}));
+  if (key === DECOR.key) return false;
+  DECOR.key = key; return true;
+}
+function readDecorCache(me) {
+  try { const c = JSON.parse(lsGet(DC_KEY, 'null')); if (c && c.me === me && c.data) applyDecor(c.data); } catch {}
+}
+function loadDecor(force) {
+  if (!S.me || DECOR.off || DECOR.busy) return DECOR.busy;
+  if (!force && DECOR.at && Date.now() - DECOR.at < 36e5) return null;
+  DECOR.busy = S.sb.rpc('profile_decor').then(({ data, error }) => {
+    if (error) { if (error.code === 'PGRST202' || error.code === '42883' || /profile_decor/.test(error.message || '')) DECOR.off = true; return; }
+    DECOR.at = Date.now();
+    try { localStorage.setItem(DC_KEY, JSON.stringify({ me: S.me.id, data })); } catch {}
+    if (applyDecor(data)) refreshCrownViews();
+  }, () => {}).finally(() => { DECOR.busy = null; });
+  return DECOR.busy;
+}
+const okBanner = b => b && /^#[0-9a-f]{6}$/i.test(b.c1) && /^#[0-9a-f]{6}$/i.test(b.c2) && Number.isFinite(+b.ang);
+// Banner als Hintergrund (Farbverlauf, Bild, Emoji-Muster) – wie awards.js, aber ohne das Modul zu laden
+function paintBanner(el, b) {
+  const g = `linear-gradient(${+b.ang}deg, ${b.c1}, ${b.c2})`;
+  el.style.backgroundImage = b.img && /^[0-9a-f-]{36}\/banner-\d+\.jpg$/.test(b.img) ? `url("${avatarUrl(b.img)}"), ${g}` : g;
+  if (b.pat) { const p = mk('div', 'bn-pat', Array(48).fill(b.pat).join(' ')); p.setAttribute('aria-hidden', 'true'); el.append(p); }
+  return el;
+}
+// Zeile (Chatliste, Mitglieder, eigenes Profil oben) mit dem Banner der Person hinterlegen
+function bannerRow(el, id) {
+  const b = id && DECOR.u.get(id)?.b; if (!okBanner(b)) return el;
+  const bg = paintBanner(mk('div', 'row-bn'), b); bg.setAttribute('aria-hidden', 'true');
+  el.prepend(bg); el.classList.add('bnr');
+  return el;
+}
+// Lieblings-Abzeichen neben dem Namen
+function featBadge(id) {
+  const f = id && DECOR.u.get(id)?.f; if (!Array.isArray(f) || !f[2]) return null;
+  const s = mk('span', 'fbadge', f[2]); s.title = `Wochensieger ${f[1] || ''}`.trim(); s.setAttribute('aria-label', s.title);
+  return s;
 }
 let awardsP = null;
 const awardsModule = () => (awardsP ||= import('./awards.js'));
@@ -619,7 +667,7 @@ initLogin({
 /* ---------- App laden ---------- */
 async function startApp(user, consent) {
   S.me = user;
-  readCrownCache(user.id); readStreakCache(user.id);
+  readCrownCache(user.id); readStreakCache(user.id); readDecorCache(user.id);
   // Schneller Start: Profil, Chatliste, Zustimmung und Admin-Status gleichzeitig laden (vorher nacheinander).
   // Wer schon einmal angemeldet war, sieht die Chatliste vom letzten Mal sofort; sie wird dann aufgefrischt.
   const cached = !consent && readListCache(user.id);
@@ -791,7 +839,7 @@ function saveListCache() {
 }
 // Abmelden/Konto löschen: gemerkte Chatliste, Links und zwischengespeicherte Fotos dieses Geräts entfernen
 function dropListCache() {
-  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); } catch {}
+  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); localStorage.removeItem(DC_KEY); } catch {}
   clearStreakCache();
   try { window.caches?.keys().then(ks => ks.filter(k => k.startsWith('img-')).forEach(k => caches.delete(k))); } catch {}
 }
@@ -821,8 +869,9 @@ async function loadUnread(ids) {
 function renderMe() {
   const m = $('#me'); m.replaceChildren(); m.classList.add('click');
   m.append(avatar(S.profile, 'sm'));
-  const t = mk('div', 'grow'); t.append(mk('b', null, S.profile.username), mk('small', null, S.profile.status || 'Status setzen'));
-  m.append(t);
+  const t = mk('div', 'grow'), nb = mk('b', null, S.profile.username), fb = featBadge(S.me.id); if (fb) nb.append(fb);
+  t.append(nb, mk('small', null, S.profile.status || 'Status setzen'));
+  m.append(t); m.classList.remove('bnr'); bannerRow(m, S.me.id);
   m.onclick = () => $('#btn-set').click();
 }
 
@@ -1270,7 +1319,8 @@ function roomItem(r) {
   if (r.kind === 'dm' && o) onlineDot(av, o.id);
   const mid = mk('div', 'grow');
   const pv = S.preview.get(r.id);
-  const top = mk('div', 'rtop'); top.append(mk('div', 't', roomTitle(r)));
+  const top = mk('div', 'rtop'), tt = mk('div', 't', roomTitle(r)); top.append(tt);
+  const fb = r.kind === 'dm' && o && featBadge(o.id); if (fb) { tt.classList.add('has-fb'); top.insertBefore(fb, tt.nextSibling); }
   const fl = r.kind === 'dm' && !r.req && streakBadge(r.id); if (fl) top.append(fl);
   if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff r-mute'); top.append(mi); }
   if (pv) top.append(mk('span', 'rtime', fmtList(pv.created_at)));
@@ -1282,6 +1332,7 @@ function roomItem(r) {
   if (unread) bot.append(mk('div', 'badge' + (r.muted ? ' muted' : ''), unread > 99 ? '99+' : unread));
   mid.append(top, bot);
   it.append(av, mid);
+  if (r.kind === 'dm' && o) bannerRow(it, o.id);
   it.onclick = () => openRoom(r.id);
   return it;
 }
@@ -1328,6 +1379,7 @@ function renderHeader() {
   const av = roomAvatar(r); av.id = 'ch-av'; makeClk(av, open);
   $('#ch-av').replaceWith(av);
   const t = $('#ch-title'); t.textContent = roomTitle(r); t.classList.add('clk'); t.onclick = open;
+  const fb = r.kind === 'dm' && o && featBadge(o.id); if (fb) t.append(fb);
   if (r.muted) { const mi = ico('belloff'); mi.setAttribute('class', 'ico i-belloff t-mute'); mi.setAttribute('aria-label', 'stumm'); t.append(mi); }
   const fl = r.kind === 'dm' && !r.req && streakBadge(r.id, 't-streak');
   if (fl) { fl.setAttribute('role', 'button'); fl.tabIndex = 0; fl.onclick = ev => { ev.stopPropagation(); toast('🔥 ' + streakText(r.id)); }; t.append(fl); }
@@ -2944,7 +2996,7 @@ async function openProfile(id) {
     const big = avatar(u, 'xl');
     if (u.avatar_path) makeClk(big, () => lightbox(avatarUrl(u.avatar_path)));
     if (!mine) onlineDot(big, id);
-    const nameEl = mk('h3', 'pf-name', u.username);
+    const nameEl = mk('h3', 'pf-name', u.username); const pfb = featBadge(id); if (pfb) nameEl.append(pfb);
     if (mine) {
       const nm = mk('div', 'grpname pfn'), pen = mk('button', 'pen'); pen.type = 'button'; pen.append(ico('edit')); pen.title = 'Namen ändern'; pen.setAttribute('aria-label', 'Namen ändern');
       pen.onclick = () => openNameSheet(() => openProfile(id)); nm.append(nameEl, pen); w.append(big, nm);
@@ -3075,6 +3127,7 @@ function openInfo() {
     r.members.forEach(id => {
       const u = S.users.get(id); const li = mk('div', 'li'); li.style.cursor = 'default'; li.append(onlineDot(avatar(u, 'sm'), id));
       const g = mk('div', 'grow'); const nm = mk('b', null, (u?.username || '?') + (id === S.me.id ? ' (du)' : ''));
+      const mfb = featBadge(id); if (mfb) nm.append(mfb);
       if (r.roles.get(id) === 'admin') nm.append(mk('span', 'badge-admin', 'Admin'));
       g.append(nm); if (u?.status) g.append(mk('span', 'stat', u.status)); li.append(g);
       makeClk(li.firstChild, () => openProfile(id)); makeClk(g, () => openProfile(id));   // Avatar und Name öffnen das Profil
@@ -3097,6 +3150,7 @@ function openInfo() {
           li.append(x);
         }
       }
+      bannerRow(li, id);
       li.style.flexWrap = 'wrap'; box.append(li);
     });
     if (r.role === 'admin') {
@@ -3164,6 +3218,11 @@ $('#btn-set').onclick = () => openModal(box => {
   penN.onclick = () => openNameSheet(() => $('#btn-set').click());
   const lockH = nameLockHours();
   row(g1, 'Name', penN, S.profile.username + (lockH ? ` · änderbar in ${hoursText(lockH)}` : ''));
+  if (!CROWN.off) {
+    const ab = mk('button', 'ghost', 'Öffnen'); ab.type = 'button';
+    ab.onclick = () => awardsModule().then(m => m.openPrefs(CTX, () => $('#btn-set').click())).catch(e => toast('Konnte nicht geladen werden: ' + (e.message || e)));
+    row(g1, '🏆 Meine Belohnungen', ab, 'Banner, Krone und Abzeichen aus den Wochensiegen');
+  }
   const sr = mk('div', 'srow');
   const st = mk('input'); st.type = 'text'; st.maxLength = 60; st.placeholder = 'Dein Status, z. B. Lerne gerade'; st.value = S.profile.status || ''; st.setAttribute('aria-label', 'Status');
   const stb = mk('button', 'ghost', 'Speichern'); stb.type = 'button';

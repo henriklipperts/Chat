@@ -792,3 +792,15 @@ fehlt ein ganzer Tag, beginnt sie wieder bei 0. Gruppen haben keine Flammen, blo
 
 Ohne `migration-35.sql` bleibt alles wie vorher.
 Tests: `tests/sql/70-streak-tests.sql` (in `run.sh`), `node tests/smoke/streaks.mjs [--shots ordner]`.
+
+### Belohnungen einstellen, Banner in der Chatliste (`migration-34.sql`)
+
+- **Einstellungen → 🏆 Meine Belohnungen** (auch im eigenen Profil): Banner ändern, Banner in der Chatliste an/aus,
+  Krone am Profilbild an/aus, ein **Lieblings-Abzeichen** neben dem Namen, einzelne Abzeichen im Profil ausblenden.
+  Gespeichert in `award_prefs` über `set_award_prefs(p)`; `profile_awards` und `rank_crowns` beachten es
+  (eigene Siege kommen in `rank_crowns().me`, damit der Glückwunsch auch mit ausgeschalteter Krone kommt).
+- **Banner in Zeilen:** das Banner der anderen Person liegt abgedunkelt hinter ihrer Zeile in der Chatliste (Privatchats),
+  hinter der eigenen Zeile unten links und in der Mitgliederliste von Gruppen. Lieblings-Abzeichen in Chatliste,
+  Chat-Kopf, Profil und Mitgliederliste. Daten: `profile_decor()` zusammen mit den Kronen (Start, stündlich, nach
+  eigenen Änderungen), localStorage `decor-v1`. Ohne `migration-34.sql` bleibt alles wie vorher.
+Tests: `tests/sql/66-award-prefs-tests.sql`, `node tests/smoke/award-prefs.mjs [--shots ordner]`.

@@ -171,7 +171,7 @@ html[data-theme=dark] .tabs button.on{background:var(--line2)}
 html[data-theme=light] .sw{background:#C9C9D0}
 .sw::after{content:'';position:absolute;inset:-7px -4px}
 .sw .knob{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.28);transition:transform var(--ease)}
-.sw.on{background:var(--accent)}
+.sw.on,html[data-theme=light] .sw.on{background:var(--accent)}
 .sw.on .knob{transform:translateX(20px)}
 .sw:disabled{opacity:.45}
 .swatches{display:flex;flex-wrap:wrap;gap:4px 6px}
@@ -1353,3 +1353,28 @@ html[data-theme=dark] .rps-side.won{background:rgba(74,222,128,.15)}
 .streak{flex:none;font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
 .streak.risk{color:var(--mut)}
 .ch-title .t-streak{margin-left:8px;font-size:14px;cursor:pointer}
+/* Banner der Wochensieger hinter Zeilen (Chatliste, eigenes Profil oben, Mitglieder; migration-34.sql) */
+.bnr{position:relative;isolation:isolate;overflow:hidden}
+.row-bn{position:absolute;inset:0;z-index:-2;background-size:cover;background-position:center;background-repeat:no-repeat;overflow:hidden;pointer-events:none}
+.bn-pat{position:absolute;inset:-40% -10%;font-size:15px;line-height:28px;letter-spacing:10px;word-spacing:6px;opacity:.3;transform:rotate(-14deg);pointer-events:none;user-select:none;white-space:normal;overflow:hidden}
+/* Abdunkeln, damit Name und Vorschau in hell und dunkel lesbar bleiben (links stärker, rechts sieht man das Banner) */
+.bnr::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(90deg,rgba(8,8,12,.66) 0%,rgba(8,8,12,.5) 55%,rgba(8,8,12,.26) 100%)}
+.ri.bnr{margin:3px 0;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.ri.bnr:hover::before{background:linear-gradient(90deg,rgba(8,8,12,.74),rgba(8,8,12,.58) 55%,rgba(8,8,12,.34))}
+.ri.bnr.on{box-shadow:0 0 0 2px var(--accent)}
+.bnr .t,.bnr b,.bnr .grow > b{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+.bnr .p,.bnr .rtime,.bnr small,.bnr .stat,.bnr .r-mute{color:rgba(255,255,255,.88);text-shadow:0 1px 2px rgba(0,0,0,.55)}
+.ri.bnr.unread .p,.ri.bnr.unread .rtime{color:#fff}
+.bnr .avatar{box-shadow:0 0 0 2px rgba(255,255,255,.9)}
+.bnr .dot{border-color:rgba(255,255,255,.95)}
+.ri.bnr .badge.muted{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.35)}
+.li.bnr{margin:3px 0}
+.li.bnr .online{color:#7CF29A;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+.li.bnr .ghost{background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.35)}
+.myself.bnr:hover::before{background:linear-gradient(90deg,rgba(8,8,12,.74),rgba(8,8,12,.58) 55%,rgba(8,8,12,.34))}
+/* Lieblings-Abzeichen neben dem Namen */
+.fbadge{flex:none;display:inline-block;margin-left:5px;font-size:.92em;line-height:1;vertical-align:-1px;font-weight:400;text-shadow:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
+.ri .t.has-fb{flex:0 1 auto}
+.ri .t.has-fb + .fbadge{margin-left:-3px;margin-right:auto}
+.bnr .streak{color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.55)}
+.bnr .streak.risk{color:rgba(255,255,255,.8)}

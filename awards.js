@@ -71,9 +71,10 @@ export async function decorate(C, w, u, mine, reopen) {
     w.prepend(b);
   }
   if (a.crown?.length) {
-    const c = C.mk('div', 'aw-crown');
+    const c = C.mk('div', 'aw-crown' + (a.prefs && !a.prefs.crown ? ' aw-hid' : ''));
     c.append(C.mk('b', null, '👑 Wochensieger letzte Woche'));
     c.append(C.mk('span', null, a.crown.map(k => `${k[2] || ''} ${plain(k[1])}`.trim()).join(' · ')));
+    if (a.prefs && !a.prefs.crown) c.append(C.mk('small', null, 'Krone ausgeblendet, andere sehen sie nicht'));
     put(c);
   }
   if (a.badges?.length) {
@@ -81,11 +82,11 @@ export async function decorate(C, w, u, mine, reopen) {
     sec.append(C.mk('h4', null, `Abzeichen (${a.badges.reduce((n, b) => n + b.n, 0)})`));
     const grid = C.mk('div', 'aw-grid');
     a.badges.forEach(b => {
-      const el = C.mk('div', 'aw-b' + (b.n >= 5 ? ' aw-t5' : b.n >= 3 ? ' aw-t3' : ''));
+      const el = C.mk('div', 'aw-b' + (b.n >= 5 ? ' aw-t5' : b.n >= 3 ? ' aw-t3' : '') + (b.hidden ? ' aw-hid' : ''));
       el.title = `Zuletzt: Woche vom ${fmtWeek(b.last)}`;
       el.append(C.mk('span', 'aw-be', b.e || '🏅'));
       const t = C.mk('div', 'aw-bt');
-      t.append(C.mk('b', null, `${b.n}× ${plain(b.t)}`), C.mk('small', null, 'Wochensieger'));
+      t.append(C.mk('b', null, `${b.n}× ${plain(b.t)}`), C.mk('small', null, b.hidden ? 'Ausgeblendet, nur du siehst es' : a.featured?.[0] === b.k ? '⭐ Lieblings-Abzeichen' : 'Wochensieger'));
       t.title = `${b.n}× Wochensieger ${plain(b.t)}`;
       el.append(t);
       grid.append(el);
@@ -98,6 +99,11 @@ export async function decorate(C, w, u, mine, reopen) {
       const b = C.mk('button', 'ghost aw-edit', a.banner ? '🎨 Banner ändern' : '🎨 Banner gestalten'); b.type = 'button';
       b.onclick = () => openEditor(C, a.banner, reopen);
       put(b);
+      if (a.prefs) {
+        const s = C.mk('button', 'ghost aw-edit', '🏆 Belohnungen einstellen'); s.type = 'button';
+        s.onclick = () => openPrefs(C, reopen);
+        put(s);
+      }
     } else {
       put(C.mk('p', 'aw-hint', 'Werde in einer Kategorie der Rangliste Wochensieger: Dann trägst du eine Woche lang die Krone 👑, bekommst ein Abzeichen und kannst dein eigenes Profil-Banner gestalten.'));
     }
@@ -198,7 +204,7 @@ export async function openEditor(C, cur, back) {
         busy = false; rm.disabled = false;
         if (error) return C.toast(error.message || 'Entfernen fehlgeschlagen');
         if (data?.old_img) C.sb.storage.from('avatars').remove([data.old_img]).catch(() => {});
-        CACHE.delete(me.id); C.toast('Banner entfernt'); done();
+        CACHE.delete(me.id); C.refreshAwards?.(); C.toast('Banner entfernt'); done();
       };
       btns.append(rm);
     }
@@ -217,7 +223,7 @@ export async function openEditor(C, cur, back) {
         const { data, error } = await C.sb.rpc('set_banner', { p: { c1: st.c1, c2: st.c2, ang: st.ang, pat: st.pat, img: path } });
         if (error) throw error;
         if (data?.old_img) C.sb.storage.from('avatars').remove([data.old_img]).catch(() => {});
-        CACHE.delete(me.id); C.toast('Banner gespeichert'); done();
+        CACHE.delete(me.id); C.refreshAwards?.(); C.toast('Banner gespeichert'); done();
       } catch (e) {
         if (uploaded) C.sb.storage.from('avatars').remove([uploaded]).catch(() => {});
         C.toast('Speichern fehlgeschlagen: ' + (e.message || e));
@@ -262,5 +268,120 @@ export async function cheer(C, ks) {
     const b2 = C.mk('button', 'ghost', 'Mein Profil ansehen'); b2.type = 'button'; b2.onclick = () => C.openProfile(me.id);
     w.append(b1, b2);
     box.append(w);
+  });
+}
+
+/* ---------- „Meine Belohnungen“: Banner, Krone und Abzeichen selbst einstellen (migration-34.sql) ---------- */
+function toggle(C, on, fn) {
+  const b = C.mk('button', 'sw'); b.type = 'button'; b.setAttribute('role', 'switch'); b.append(C.mk('span', 'knob'));
+  const set = v => { b.classList.toggle('on', !!v); b.setAttribute('aria-checked', v ? 'true' : 'false'); };
+  set(on); b.onclick = () => fn(set); return b;
+}
+export async function openPrefs(C, back) {
+  const me = C.me();
+  let a;
+  try { [a] = await Promise.all([awardsOf(C, me.id, true), loadCss()]); } catch (e) { return C.toast('Konnte nicht geladen werden: ' + (e.message || e)); }
+  const prof = C.myProfile() || C.users().get(me.id) || { id: me.id, username: '?' };
+  const P = a.prefs || { crown: true, list_banner: true, hidden: [], featured: null };
+  const oldPrefs = !a.prefs;   // migration-34.sql fehlt noch: nur das Banner lässt sich ändern
+  const reopen = () => openPrefs(C, back);
+  let busy = false;
+  const save = async (patch, undo) => {
+    if (busy) return false; busy = true;
+    const { data, error } = await C.sb.rpc('set_award_prefs', { p: patch });
+    busy = false;
+    if (error) { C.toast('Speichern fehlgeschlagen: ' + (error.message || error)); undo?.(); return false; }
+    Object.assign(P, data || patch); CACHE.delete(me.id); C.refreshAwards?.();
+    return true;
+  };
+  C.openModal(box => {
+    box.classList.add('aw-box', 'aw-prefs');
+    box.append(C.mk('h3', null, '🏆 Meine Belohnungen'));
+    // Vorschau: so sieht deine Zeile in der Chatliste bei anderen aus
+    const pv = C.mk('div', 'aw-rowprev');
+    const draw = () => {
+      pv.replaceChildren();
+      const row = C.mk('div', 'ri aw-ri');
+      if (a.banner && P.list_banner) {
+        row.classList.add('bnr'); const bg = bannerEl(C, a.banner); bg.className = 'row-bn aw-banner'; row.prepend(bg);
+      }
+      const av = C.avatar(prof);
+      if (!P.crown) av.querySelector('.crown')?.remove();
+      else if (a.crown?.length && !av.querySelector('.crown')) { const c = C.mk('span', 'crown', '👑'); av.append(c); av.classList.add('crowned'); }
+      const mid = C.mk('div', 'grow'), top = C.mk('div', 'rtop'), t = C.mk('div', 't', prof.username); top.append(t);
+      const fb = (a.badges || []).find(b => b.k === P.featured);
+      if (fb) { t.classList.add('has-fb'); top.append(C.mk('span', 'fbadge', fb.e || '🏅')); }
+      top.append(C.mk('span', 'rtime', '12:25'));
+      const bot = C.mk('div', 'rbot'); bot.append(C.mk('div', 'p', 'So sehen dich andere in ihrer Chatliste'));
+      mid.append(top, bot); row.append(av, mid); pv.append(row);
+    };
+    draw();
+    box.append(pv);
+
+    if (!(a.wins > 0)) {
+      box.append(C.mk('p', 'aw-hint', 'Werde in einer Kategorie der Rangliste Wochensieger: Dann trägst du eine Woche lang die Krone 👑, bekommst ein Abzeichen und kannst dein eigenes Banner gestalten. Hier stellst du danach alles ein.'));
+    }
+    const g = C.mk('div', 'sgrp'); box.append(g);
+    const row = (label, ctrl, sub) => {
+      const r = C.mk('div', 'srow'), t = C.mk('div', 'grow'); t.append(C.mk('span', null, label)); if (sub) t.append(C.mk('small', null, sub));
+      r.append(t); if (ctrl) r.append(ctrl); g.append(r); return r;
+    };
+    if (a.wins > 0) {
+      const eb = C.mk('button', 'ghost', a.banner ? 'Ändern' : 'Gestalten'); eb.type = 'button';
+      eb.onclick = () => openEditor(C, a.banner, reopen);
+      row('🎨 Banner', eb, a.banner ? 'Farben, Muster oder eigenes Bild, jederzeit änderbar' : 'Noch kein Banner, gestalte jetzt eins');
+    }
+    if (!oldPrefs) {
+      if (a.banner) row('Banner in der Chatliste', toggle(C, P.list_banner, async set => {
+        const v = !P.list_banner; set(v); P.list_banner = v; draw();
+        if (!await save({ list_banner: v }, () => { P.list_banner = !v; set(!v); draw(); })) return;
+        C.toast(v ? 'Dein Banner ist wieder hinter deinem Namen in der Chatliste' : 'Dein Banner ist nur noch in deinem Profil');
+      }), 'Andere sehen es hinter deiner Zeile in ihrer Chatliste und in Gruppen-Mitgliederlisten. Im Profil bleibt es immer.');
+      if (a.wins > 0) row('Krone 👑 am Profilbild', toggle(C, P.crown, async set => {
+        const v = !P.crown; set(v); P.crown = v; draw();
+        if (!await save({ crown: v }, () => { P.crown = !v; set(!v); draw(); })) return;
+        C.toast(v ? 'Krone wird gezeigt' : 'Krone ausgeblendet');
+      }), a.crown?.length ? 'Du trägst sie diese Woche. Ausgeschaltet sieht sie niemand.' : 'Gilt für die Wochen, nach denen du gewonnen hast.');
+    }
+    if (!oldPrefs && a.badges?.length) {
+      box.append(C.mk('h4', null, 'Lieblings-Abzeichen'));
+      box.append(C.mk('p', 'aw-small', 'Erscheint neben deinem Namen: in der Chatliste, oben im Chat und im Profil.'));
+      const fl = C.mk('div', 'aw-feats');
+      const chips = [];
+      const mark = () => chips.forEach(([b, k]) => { b.classList.toggle('on', (P.featured || null) === k); b.setAttribute('aria-pressed', String((P.featured || null) === k)); });
+      [{ k: null, e: '', t: 'Keins' }, ...a.badges.filter(b => !P.hidden.includes(b.k))].forEach(b => {
+        const c = C.mk('button', 'aw-feat' + (b.k ? '' : ' none')); c.type = 'button';
+        if (b.k) c.append(C.mk('span', 'aw-fe', b.e || '🏅'));
+        c.append(C.mk('span', null, plain(b.t)));
+        c.onclick = async () => {
+          const before = P.featured; P.featured = b.k; mark(); draw();
+          if (!await save({ featured: b.k }, () => { P.featured = before; mark(); draw(); })) return;
+        };
+        chips.push([c, b.k]); fl.append(c);
+      });
+      mark();
+      box.append(fl);
+
+      box.append(C.mk('h4', null, 'Abzeichen im Profil'));
+      box.append(C.mk('p', 'aw-small', 'Ausgeschaltete Abzeichen sehen andere nicht mehr. Du siehst sie weiter, etwas blasser.'));
+      const g2 = C.mk('div', 'sgrp'); box.append(g2);
+      a.badges.forEach(b => {
+        const r = C.mk('div', 'srow aw-brow'), t = C.mk('div', 'grow');
+        t.append(C.mk('span', null, `${b.e || '🏅'} ${plain(b.t)}`), C.mk('small', null, `${b.n}× Wochensieger`));
+        r.append(t, toggle(C, !P.hidden.includes(b.k), async set => {
+          const show = P.hidden.includes(b.k), before = [...P.hidden], bf = P.featured;
+          P.hidden = show ? P.hidden.filter(x => x !== b.k) : [...P.hidden, b.k]; set(show);
+          if (!show && P.featured === b.k) P.featured = null;
+          if (!await save({ hidden: P.hidden }, () => { P.hidden = before; P.featured = bf; set(!show); })) return;
+          reopen();
+        }));
+        g2.append(r);
+      });
+    }
+    if (oldPrefs && a.wins > 0) box.append(C.mk('p', 'aw-small', 'Krone und Abzeichen lassen sich einstellen, sobald der Admin migration-34.sql ausgeführt hat.'));
+    const bs = C.mk('div', 'aw-btns');
+    const pb = C.mk('button', 'ghost', 'Mein Profil ansehen'); pb.type = 'button'; pb.onclick = () => C.openProfile(me.id);
+    const close = C.mk('button', 'gold', 'Fertig'); close.type = 'button'; close.onclick = () => (back ? back() : C.closeModal());
+    bs.append(close, pb); box.append(bs);
   });
 }
