@@ -131,7 +131,13 @@ const CTX = {
   avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
   myProfile: () => S.profile,
   decor: () => DECOR, refreshAwards: () => { DECOR.at = 0; loadCrowns(true); loadDecor(true); }, openSettings: () => $('#btn-set').click(),
+  // Status (status.js, migration-37.sql)
+  compress: (f, max, q) => compress(f, max, q), signed: (p, b) => mediaUrl(p, b), renderRooms: () => renderRooms(),
+  afterDm: async () => { await loadRooms(); renderRooms(); },
 };
+// Status wie bei WhatsApp (status.js, migration-37.sql): Leiste oben in der Chatliste
+let statusMod = null, statusP = null;
+const statusModule = () => (statusP ||= import('./status.js').then(m => (statusMod = m)));
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 // Flammen in Privatchats (streaks.js, migration-35.sql)
 initStreaks({
@@ -698,6 +704,7 @@ async function startApp(user, consent) {
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
   await roomsP;
+  statusModule().then(m => { m.init(CTX); renderRooms(); }).catch(() => {});
   S.hideOnline = lsGet('hide-online:' + user.id, '0') === '1';
   subscribe();
   renderRoomsNow();
@@ -839,7 +846,7 @@ function saveListCache() {
 }
 // Abmelden/Konto löschen: gemerkte Chatliste, Links und zwischengespeicherte Fotos dieses Geräts entfernen
 function dropListCache() {
-  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); localStorage.removeItem(DC_KEY); } catch {}
+  try { localStorage.removeItem(LC_KEY); localStorage.removeItem(UC_KEY); localStorage.removeItem(CR_KEY); localStorage.removeItem(DC_KEY); localStorage.removeItem('status-v1'); } catch {}
   clearStreakCache();
   try { window.caches?.keys().then(ks => ks.filter(k => k.startsWith('img-')).forEach(k => caches.delete(k))); } catch {}
 }
@@ -1088,7 +1095,7 @@ function renderRoomsNow() {
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
     .sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
-  if (!f) { reqEntry(box); onlineStrip(box); }
+  if (!f) { reqEntry(box); statusMod?.strip(box); onlineStrip(box); }
   const add = (title, arr) => { if (!arr.length) return; box.append(mk('div', 'sect', title)); arr.forEach(r => box.append(roomItem(r))); };
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
@@ -1782,6 +1789,14 @@ async function loadQuote(id) {
   S.msgs.filter(x => sameId(x.reply_to, id)).forEach(x => patchMsg(x));
 }
 
+// Antwort auf einen Status (migration-37.sql): kleines Zitat über der Nachricht
+function statusQuote(r) {
+  const own = r.o === S.me?.id, q = mk('div', 'quote st-quote');
+  q.append(mk('b', null, own ? 'Antwort auf deinen Status' : `Antwort auf den Status von ${S.users.get(r.o)?.username || '…'}`),
+    mk('span', null, r.k === 'photo' ? '📷 ' + (r.t || 'Foto') : (r.t || '')));
+  if (typeof r.c === 'string' && /^#[0-9a-f]{6}$/i.test(r.c)) q.style.setProperty('--st-c', r.c);
+  return q;
+}
 function msgEl(m, first, last) {
   const mine = m.user_id === S.me.id, u = S.users.get(m.user_id), tmp = !!m._state;
   const r = S.rooms.get(m.room_id) || S.rooms.get(S.active);
@@ -1798,6 +1813,7 @@ function msgEl(m, first, last) {
     if (!q && !QC.has(m.reply_to)) loadQuote(m.reply_to);
     b.append(q ? makeClk(mk('div', 'quote', txt), () => jumpTo(m.reply_to)) : mk('div', 'quote', txt));
   }
+  if (m.status_ref && typeof m.status_ref === 'object') b.append(statusQuote(m.status_ref));
   if (m.media_type === 'image' && mediaList(m).length) b.append(picsEl(m));
   else if (m.media_type === 'audio' && m._local) {   // eigene Sprachnachricht, noch nicht gesendet
     const au = mk('audio'); au.controls = true; au.preload = 'none'; au.src = m._local;

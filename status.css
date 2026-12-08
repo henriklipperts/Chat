@@ -1,0 +1,91 @@
+/* Status wie bei WhatsApp (status.js, migration-37.sql) */
+
+/* ---------- Leiste oben in der Chatliste ---------- */
+.st-row{display:flex;gap:2px;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 2px 6px}
+.st-row::-webkit-scrollbar{display:none}
+.st-u{flex:none;display:flex;flex-direction:column;align-items:center;gap:5px;width:72px;padding:6px 2px;border:0;background:none;border-radius:var(--r-m);cursor:pointer;color:inherit;font:inherit;transition:background var(--ease)}
+.st-u:hover,.st-u:focus-visible{background:var(--card2)}
+.st-av{position:relative;width:60px;height:60px;display:flex;align-items:center;justify-content:center}
+.st-av>.avatar{width:50px;height:50px;font-size:20px}
+.st-svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.st-svg circle{fill:none;stroke-width:3;stroke-linecap:round}
+.st-svg circle.new{stroke:var(--accent);stroke-width:3.4}
+.st-svg circle.seen{stroke:var(--line2)}
+.st-svg circle.none{stroke:transparent}
+.st-plus{position:absolute;right:0;bottom:0;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-accent);border:2px solid var(--bg);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;line-height:1;z-index:2}
+.st-n{font-size:12px;max-width:68px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut)}
+.st-u.unseen .st-n{color:var(--ink);font-weight:600}
+.st-me .st-n{color:var(--ink)}
+
+/* ---------- Ansehen (Vollbild) ---------- */
+.stv,.stc{position:fixed;inset:0;z-index:60;background:#000;color:#fff;display:flex;flex-direction:column;padding:calc(8px + var(--safe-t)) var(--safe-r) calc(10px + var(--safe-b)) var(--safe-l);animation:fade .18s ease;-webkit-user-select:none;user-select:none}
+@media (min-width:700px){
+  .stv,.stc{background:rgba(0,0,0,.97);padding-left:max(var(--safe-l),calc(50vw - 260px));padding-right:max(var(--safe-r),calc(50vw - 260px))}
+}
+.stv-bars{display:flex;gap:4px;padding:2px 10px 8px}
+.stv-bar{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.35);overflow:hidden}
+.stv-bar>i{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:left}
+.stv-bar.full>i{transform:scaleX(1)}
+.stv-head{display:flex;align-items:center;gap:6px;padding:0 6px 8px 10px}
+.stv-who{display:flex;align-items:center;gap:10px;min-width:0;border:0;background:none;color:inherit;font:inherit;padding:2px;border-radius:12px;cursor:pointer;text-align:left}
+.stv-who .avatar{width:38px;height:38px;flex:none}
+.stv-nm{display:flex;flex-direction:column;min-width:0}
+.stv-nm b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stv-nm small{font-size:12.5px;opacity:.75}
+.stv-ic{color:#fff!important;background:rgba(255,255,255,.12)!important;border-radius:50%;width:40px;height:40px;border:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.stv-ic .ico{width:22px;height:22px;stroke:currentColor}
+.stv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;margin:0 6px}
+.stv-text{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 26px;text-align:center}
+.stv-text p{margin:0;font-weight:600;line-height:1.3;white-space:pre-wrap;overflow-wrap:anywhere;max-height:100%;overflow:hidden;text-shadow:0 1px 3px rgba(0,0,0,.25)}
+.stv-photo{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000}
+.stv-photo img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.stv-cap{position:absolute;left:0;right:0;bottom:0;margin:0;padding:28px 18px 16px;text-align:center;font-size:16px;line-height:1.35;background:linear-gradient(transparent,rgba(0,0,0,.65));white-space:pre-wrap;overflow-wrap:anywhere;z-index:1;pointer-events:none}
+.stv-gone{opacity:.7;font-size:15px}
+.stv-spin{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;animation:stspin .8s linear infinite}
+@keyframes stspin{to{transform:rotate(360deg)}}
+.stv-tap{position:absolute;inset:0;z-index:2;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.stv-foot{display:flex;align-items:center;gap:8px;padding:10px 10px 0;min-height:56px}
+.stv-reply{flex:1;display:flex;gap:8px;align-items:center}
+.stv-reply input{flex:1;min-width:0;height:46px;border-radius:999px;border:1.5px solid rgba(255,255,255,.55);background:rgba(255,255,255,.08);color:#fff;padding:0 18px;font:inherit;font-size:16px;-webkit-user-select:text;user-select:text}
+.stv-reply input::placeholder{color:rgba(255,255,255,.7)}
+.stv-send,.stc-send{flex:none;width:48px;height:48px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.stv-send .ico,.stc-send .ico{width:22px;height:22px;stroke:currentColor}
+.stv-send:disabled,.stc-send:disabled{opacity:.55}
+.stc-send.busy{animation:pulse 1s ease infinite}
+.stv-views,.stv-add{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:999px;border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.stv-views .ico{width:20px;height:20px;stroke:currentColor}
+.stv-add span:first-child{font-size:20px;line-height:1}
+
+/* Blatt unten: wer hat gesehen, Löschen */
+.stv-sheet{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;animation:fade .15s ease}
+.stv-card{width:min(520px,100%);max-height:70%;overflow-y:auto;background:var(--card);color:var(--ink);border-radius:20px 20px 0 0;padding:10px 16px calc(16px + var(--safe-b));box-shadow:var(--shadow-l);-webkit-user-select:text;user-select:text}
+.stv-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:-10px;background:var(--card);padding:6px 0}
+.stv-sh h3{margin:0;font-size:17px}
+.stv-sh button{border:0;background:var(--card2);color:var(--ink);width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.stv-sh .ico{width:18px;height:18px;stroke:currentColor}
+.stv-hint{color:var(--mut);font-size:14px;margin:6px 0 12px}
+.stv-vr{display:flex;align-items:center;gap:12px;width:100%;padding:8px 4px;border:0;background:none;color:inherit;font:inherit;text-align:left;border-radius:12px;cursor:pointer}
+.stv-vr:hover{background:var(--card2)}
+.stv-vr .grow{display:flex;flex-direction:column}
+.stv-vr small{color:var(--mut);font-size:13px}
+.stv-del{width:100%;margin-top:4px}
+
+/* ---------- Posten ---------- */
+.stc-top{display:flex;align-items:center;gap:8px;padding:0 10px 10px}
+.stc-audw{display:flex;align-items:center;gap:8px}
+.stc-audw small{font-size:13px;opacity:.75}
+.stc-aud{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;border:1.5px solid rgba(255,255,255,.5);background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.stc-aud .ico{width:17px;height:17px;stroke:currentColor}
+.stc-stage{position:relative;flex:1;min-height:0;margin:0 6px;border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.stc-stage textarea{width:100%;max-height:100%;border:0;outline:0;resize:none;background:transparent;color:#fff;text-align:center;font-weight:600;line-height:1.3;padding:24px;field-sizing:content;min-height:3.2em;-webkit-user-select:text;user-select:text;text-shadow:0 1px 3px rgba(0,0,0,.25)}
+.stc-stage textarea::placeholder{color:rgba(255,255,255,.7)}
+.stc-stage.photo{background:#000}
+.stc-stage.photo img{max-width:100%;max-height:100%;object-fit:contain}
+.stc-cnt{position:absolute;right:14px;bottom:10px;font-size:12px;opacity:.8}
+.stc-tools{display:flex;align-items:center;gap:8px;padding:10px 10px 0}
+.stc-tool{flex:none;width:46px;height:46px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#fff;display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:18px;font-weight:700;cursor:pointer}
+.stc-tool .ico{width:22px;height:22px;stroke:currentColor}
+.stc-dot{width:24px;height:24px;border-radius:50%;border:2px solid #fff}
+.stc-cap{flex:1;min-width:0;height:46px;border-radius:999px;border:1.5px solid rgba(255,255,255,.55);background:rgba(255,255,255,.08);color:#fff;padding:0 16px;font:inherit;font-size:16px}
+.stc-cap::placeholder{color:rgba(255,255,255,.7)}
+@media (prefers-reduced-motion:reduce){.stv,.stc,.stv-sheet{animation:none}}
