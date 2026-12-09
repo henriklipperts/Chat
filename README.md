@@ -555,6 +555,7 @@ Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rp
 - **Start:** Tab *Spiele* → *Snake spielen*. Feld 18 × 18, 1 Punkt pro Apfel, mit jedem Apfel etwas schneller (150 ms bis 70 ms pro Schritt).
 - **Steuerung:** Wischen auf dem Spielfeld, Pfeil-Knöpfe darunter, Pfeiltasten oder WASD; Leertaste/P oder ⏸ pausiert. Ein Wisch lenkt schon, während der Finger sich bewegt (ab 12 px), bis zu 3 schnelle Richtungswünsche werden der Reihe nach ausgeführt. Kommt eine Kurve, bevor der Kopf sichtbar im nächsten Feld ist, biegt die Schlange noch im aktuellen Feld ab (späte Kurve, `lateTurn`).
   Beim Tab-Wechsel oder wenn die App in den Hintergrund geht, pausiert das Spiel von selbst.
+- **Halt vor dem Aufprall:** Würde der nächste Schritt in die Wand oder in den Körper führen, bleibt die Schlange einen Schritt lang stehen (der Kopf gleitet beim Zeichnen erst während eines Schritts in sein Feld, sonst wäre die Runde vorbei, sobald man ihn im Randfeld sieht). Eine Kurve in diesem Moment geht sofort weiter, sonst ist beim nächsten Schritt Schluss.
 - **Wertung:** Gespielt wird auf dem Gerät (`snake.js`, `snake.css`). Jede Runde mit Punkten geht per `snake_submit` an die
   Datenbank (grobe Prüfung: höchstens 321 Punkte, mindestens 60 ms pro Punkt, höchstens 30 Runden pro Minute; die Tabelle
   `snake_scores` kann niemand direkt lesen oder schreiben). Bestenliste im Tab *Spiele* (Filter *Snake*, bester Lauf pro Person)

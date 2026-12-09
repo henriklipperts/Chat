@@ -192,6 +192,26 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
+// 2b) Am Rand: Wer abbiegt, sobald der Kopf im Randfeld zu sehen ist, fährt weiter (Regression: starb vorher sofort)
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.click('#games .sn-start');
+  await page.waitForSelector('#games .sn-board canvas');
+  await page.locator('#games .sn-board').click();
+  await place(page, [[15, 5], [14, 5], [13, 5]], 'right', [0, 17]);
+  await until(page, () => window.__sn?._state().g.stall);
+  { const x = await st(page); ok(x.mode === 'run' && !x.g.over && x.g.snake[0][0] === 17, 'Kopf im Randfeld: Halt, noch nicht vorbei'); }
+  await page.locator('#games .sn-key.sn-down').dispatchEvent('pointerdown');
+  { const x = await st(page); ok(x.mode === 'run' && x.g.snake[0][0] === 17 && x.g.snake[0][1] === 6 && !x.g.stall, 'im Halt abbiegen: sofort am Rand entlang'); }
+  await until(page, () => window.__sn?._state().g.snake[0][1] >= 9);
+  ok((await st(page)).mode === 'run', 'fährt am Rand weiter');
+  // ohne Kurve: nach dem Halt vorbei
+  await place(page, [[15, 2], [14, 2], [13, 2]], 'right', [0, 17]);
+  await until(page, () => window.__sn?._state().mode === 'over');
+  ok((await st(page)).g.snake[0][0] === 17, 'ohne Kurve: vorbei, Kopf im Randfeld');
+  await ctx.close();
+}
+
 // 3) ohne migration-31: Bestwert nur lokal, Hinweis
 {
   const { page, ctx } = await newPage(browser, { noMigration: true });

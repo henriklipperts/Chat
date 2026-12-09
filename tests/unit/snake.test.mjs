@@ -33,7 +33,35 @@ ok(lateTurn(g, 'right') === null, 'keine späte Kurve, wenn schon ein Wunsch war
 g = newGame(() => 0); g.food = [6, g.snake[0][1]]; step(g);
 ok(lateTurn(g, 'up') === null && g.score === 1, 'keine späte Kurve nach dem Fressen');
 g = newGame(() => 0); g.food = null; g.snake = [[5, 0], [4, 0], [3, 0]]; g.dir = 'right'; step(g);
-ok(lateTurn(g, 'up') === 'die' && g.over, 'späte Kurve in die Wand: vorbei');
+ok(lateTurn(g, 'up') === 'stall' && !g.over && step(g) === 'die' && g.over, 'späte Kurve in die Wand: Halt, dann vorbei');
+
+// Regression (sw chat-v50/51): Am Rand starb man, sobald man den Kopf im Randfeld ankommen sah. Die Regeln setzen den Kopf
+// am Anfang eines Schritts ins neue Feld, gezeichnet wird er aber erst am Ende dort. Wer abbiegt, wenn er den Kopf im Randfeld
+// sieht, muss also noch einen Schritt Zeit haben.
+{
+  const T = 150, seen = (g, acc) => { const [a, b] = [g.snake[1], g.snake[0]], f = g.stall ? 1 : acc / T; return a[0] + (b[0] - a[0]) * f; };
+  g = newGame(() => 0); g.food = null; g.snake = [[15, 5], [14, 5], [13, 5]];
+  ok(step(g) === 'move' && g.snake[0][0] === 16, 'Kopf (Regeln) im vorletzten Feld');
+  ok(step(g) === 'move' && g.snake[0][0] === COLS - 1, 'Kopf (Regeln) im letzten Feld, gezeichnet erst bei ' + seen(g, 0));
+  ok(seen(g, T * .99) < COLS - 1, 'gezeichnet erreicht der Kopf das Randfeld erst am Ende des Schritts');
+  // jetzt ist der Schritt um: früher war hier sofort Schluss
+  ok(step(g) === 'stall' && !g.over && g.snake[0][0] === COLS - 1, 'am Rand: Halt statt Tod');
+  ok(seen(g, 0) === COLS - 1, 'im Halt steht der Kopf sichtbar im Randfeld');
+  ok(!turn(g, 'left'), 'im Halt: umkehren in den Körper geht weiter nicht');
+  ok(turn(g, 'down') && step(g) === 'move' && g.snake[0][0] === COLS - 1 && g.snake[0][1] === 6 && !g.stall, 'im Halt abbiegen: Schlange fährt am Rand entlang');
+  for (let i = 0; i < 5; i++) ok(step(g) === 'move', 'am Rand entlang ' + (i + 1));
+  ok(turn(g, 'left') && step(g) === 'move' && g.snake[0][0] === COLS - 2, 'vom Rand weg nach links');
+  // Halt durch eine Kurve in die Wand: weiter in die alte Richtung abbiegen geht, rechts herum nicht (das wäre umkehren)
+  g = newGame(() => 0); g.food = null; g.snake = [[5, 0], [4, 0], [3, 0]]; g.dir = 'right';
+  turn(g, 'up'); ok(step(g) === 'stall' && g.snake[0][1] === 0, 'Kurve nach oben in die Wand: Halt');
+  ok(!turn(g, 'left') && turn(g, 'right') && step(g) === 'move' && g.snake[0][0] === 6, 'im Halt geht es nach rechts weiter, nicht zurück');
+  // ganz unten links in der Ecke ohne Ausweg: Halt, dann vorbei
+  g = newGame(() => 0); g.food = null; g.snake = [[0, ROWS - 1], [1, ROWS - 1], [1, ROWS - 2]]; g.dir = 'left';
+  ok(step(g) === 'stall' && turn(g, 'up') && step(g) === 'move', 'Ecke: im Halt nach oben');
+  // Punkte und Tempo ändern sich durch den Halt nicht
+  g = newGame(() => 0); g.food = null; g.snake = [[COLS - 1, 3], [COLS - 2, 3], [COLS - 3, 3]];
+  const s0 = g.steps; step(g); ok(g.steps === s0 && g.score === 0, 'Halt zählt keinen Schritt');
+}
 
 // Fressen
 g = newGame(() => 0); g.food = [6, g.snake[0][1]];
@@ -42,15 +70,16 @@ ok(g.food && !g.snake.some(([x, y]) => x === g.food[0] && y === g.food[1]), 'neu
 
 // Wand
 g = newGame(); g.food = null;
-let r; for (let i = 0; i < COLS; i++) { r = step(g); if (r === 'die') break; }
-ok(r === 'die' && g.over, 'gegen die rechte Wand: vorbei');
+let r; for (let i = 0; i < COLS + 1; i++) { r = step(g); if (r === 'die') break; }
+ok(r === 'die' && g.over && g.snake[0][0] === COLS - 1, 'gegen die rechte Wand: vorbei (Kopf im letzten Feld)');
 ok(step(g) === 'die', 'nach dem Ende passiert nichts mehr');
 
 // in den eigenen Körper
 g = newGame(); g.food = null;
 g.snake = [[5, 5], [4, 5], [4, 6], [5, 6], [6, 6]]; g.dir = 'right';
 turn(g, 'down');
-ok(step(g) === 'die', 'in den eigenen Körper: vorbei');
+ok(step(g) === 'stall' && !g.over, 'in den eigenen Körper: erst Halt');
+ok(step(g) === 'die' && g.over, 'ohne Kurve dann vorbei');
 // in das Feld, das der Schwanz gerade verlässt: erlaubt
 g = newGame(); g.food = null;
 g.snake = [[5, 5], [6, 5], [6, 6], [5, 6]]; g.dir = 'left';

@@ -31,12 +31,27 @@ export function placeFood(g, rnd = Math.random) {
 export const QUEUE = 3;
 export function turn(g, d) {
   if (!DIRS[d] || g.over) return false;
+  // im Halt vor der Wand: verboten ist nur die Richtung in die Wand (g.dir) und das Umkehren gegen die echte Laufrichtung
+  if (g.stall && !g.queue.length) {
+    if (d === g.dir || d === OPP[heading(g)]) return false;
+    g.queue.push(d); return true;
+  }
   const last = g.queue.length ? g.queue[g.queue.length - 1] : g.dir;
   if (d === last || d === OPP[last] || g.queue.length >= QUEUE) return false;
   g.queue.push(d);
   return true;
 }
-// Ein Schritt. Rückgabe: 'eat' | 'die' | 'win' | 'move'
+// Richtung vom zweiten Glied zum Kopf
+function heading(g) {
+  const [hx, hy] = g.snake[0], [bx, by] = g.snake[1] || [hx - 1, hy];
+  return hx > bx ? 'right' : hx < bx ? 'left' : hy > by ? 'down' : 'up';
+}
+// Ein Schritt. Rückgabe: 'eat' | 'die' | 'win' | 'move' | 'stall'
+// Halt vor dem Aufprall ('stall'): Würde der Schritt in die Wand oder in den Körper führen, bleibt die Schlange einen Schritt
+// lang stehen, statt sofort zu sterben. Grund: Auf dem Bildschirm gleitet der Kopf erst während des Schritts in sein Feld
+// (siehe draw()); ohne Halt wäre die Runde genau in dem Moment vorbei, in dem man den Kopf im Randfeld ankommen sieht, und es
+// bliebe keine Zeit zum Abbiegen. So hat man wie vor dem flüssigen Zeichnen einen ganzen Schritt Zeit. Kommt im Halt eine
+// Kurve, geht es sofort weiter (press()); sonst ist beim nächsten Schritt Schluss.
 export function step(g, rnd = Math.random) {
   if (g.over) return 'die';
   // Stand vor dem Schritt merken, damit lateTurn() ihn gleich nach dem Schritt noch in eine andere Richtung lenken kann
@@ -48,8 +63,12 @@ export function step(g, rnd = Math.random) {
   const eat = g.food && nx === g.food[0] && ny === g.food[1];
   // der Schwanz rückt weiter, außer beim Fressen: dorthin darf der Kopf also
   const body = eat ? g.snake : g.snake.slice(0, -1);
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || body.some(([x, y]) => x === nx && y === ny)) {
+    if (!g.stall) { g.stall = true; return 'stall'; }
+    g.steps++; g.over = true; return 'die';
+  }
+  g.stall = false;
   g.steps++;
-  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || body.some(([x, y]) => x === nx && y === ny)) { g.over = true; return 'die'; }
   g.snake.unshift([nx, ny]);
   if (!eat) { g.snake.pop(); if (prev.dir === g.dir) g.prev = prev; return 'move'; }
   g.score++;
@@ -190,6 +209,14 @@ function press(d) {
   const st = S; if (!st) return;
   if (st.mode === 'ready' || st.mode === 'over') { start(); turn(st.g, d); return; }
   if (st.mode === 'pause') resume();
+  // Halt vor der Wand/dem Körper: eine erlaubte Kurve sofort ausführen, nicht erst am Ende des Schritts
+  if (st.g.stall) {
+    if (!turn(st.g, d)) return;
+    st.acc = 0;
+    const tl = st.g.snake[st.g.snake.length - 1], r = step(st.g);
+    if (after(r, tl)) { gameOver(r); return; }
+    draw(); return;
+  }
   if (st.acc < tickMs(st.g.score) * LATE) {
     const tl = st.pt, r = lateTurn(st.g, d);
     if (r) {
@@ -340,7 +367,8 @@ function draw(now = performance.now()) {
   const x = st.ctx; if (!x) return;
   const { W, H: Hh, c } = st.v, K = st.k, g = st.g;
   // Anteil des laufenden Schritts; ohne laufendes Spiel steht alles auf den Feldern
-  const t = st.mode === 'run' || st.mode === 'pause' ? (g.steps ? Math.min(1, st.acc / tickMs(g.score)) : 1) : 1;
+  // (im Halt vor der Wand steht die Schlange still)
+  const t = (st.mode === 'run' || st.mode === 'pause') && !g.stall ? (g.steps ? Math.min(1, st.acc / tickMs(g.score)) : 1) : 1;
   x.drawImage(st.bg, 0, 0);
   // Apfel (neuer Apfel wächst kurz auf)
   if (g.food) {
