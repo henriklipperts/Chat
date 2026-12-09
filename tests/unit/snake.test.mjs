@@ -1,5 +1,5 @@
 // Prüft die Snake-Regeln aus snake.js (ohne Browser). Aufruf: node tests/unit/snake.test.mjs
-import { COLS, ROWS, MAX_SCORE, tickMs, newGame, placeFood, turn, step } from '../../snake.js';
+import { COLS, ROWS, MAX_SCORE, tickMs, newGame, placeFood, turn, step, lateTurn } from '../../snake.js';
 let n = 0;
 const ok = (c, what) => { if (!c) { console.error('FEHLGESCHLAGEN: ' + what); process.exit(1); } n++; };
 
@@ -11,13 +11,29 @@ ok(MAX_SCORE === COLS * ROWS - 3, 'Höchstpunktzahl = alle freien Felder');
 // Lenken
 ok(!turn(g, 'left'), 'umkehren geht nicht');
 ok(!turn(g, 'right'), 'gleiche Richtung wird ignoriert');
-ok(turn(g, 'up') && turn(g, 'left') && !turn(g, 'down'), 'höchstens 2 Wünsche im Voraus');
-ok(g.queue.join() === 'up,left', 'Wünsche in Reihenfolge');
+ok(turn(g, 'up') && turn(g, 'left') && turn(g, 'down') && !turn(g, 'right'), 'höchstens 3 Wünsche im Voraus');
+ok(g.queue.join() === 'up,left,down', 'Wünsche in Reihenfolge');
+g.queue.pop();
 g.food = [0, 0];
 const [hx, hy] = g.snake[0];
 step(g); ok(g.snake[0][0] === hx && g.snake[0][1] === hy - 1 && g.dir === 'up', 'erster Schritt nach oben');
 step(g); ok(g.snake[0][0] === hx - 1 && g.dir === 'left', 'zweiter Schritt nach links');
 ok(g.snake.length === 3, 'ohne Apfel bleibt die Länge');
+
+// Späte Kurve: gerader Schritt wird gleich danach in die neue Richtung umgelenkt
+g = newGame(() => 0); g.food = [0, 0];
+const [ax, ay] = g.snake[0];
+ok(lateTurn(g, 'up') === null, 'vor dem ersten Schritt keine späte Kurve');
+ok(step(g) === 'move' && g.snake[0][0] === ax + 1, 'gerade nach rechts');
+ok(lateTurn(g, 'left') === null && lateTurn(g, 'right') === null, 'späte Kurve: Umkehren und gleiche Richtung gehen nicht');
+ok(lateTurn(g, 'up') === 'move' && g.snake[0][0] === ax && g.snake[0][1] === ay - 1 && g.dir === 'up' && g.snake.length === 3 && g.steps === 1, 'späte Kurve biegt im vorigen Feld nach oben ab');
+ok(lateTurn(g, 'left') === null, 'nur eine späte Kurve pro Schritt');
+step(g); turn(g, 'left');
+ok(lateTurn(g, 'right') === null, 'keine späte Kurve, wenn schon ein Wunsch wartet');
+g = newGame(() => 0); g.food = [6, g.snake[0][1]]; step(g);
+ok(lateTurn(g, 'up') === null && g.score === 1, 'keine späte Kurve nach dem Fressen');
+g = newGame(() => 0); g.food = null; g.snake = [[5, 0], [4, 0], [3, 0]]; g.dir = 'right'; step(g);
+ok(lateTurn(g, 'up') === 'die' && g.over, 'späte Kurve in die Wand: vorbei');
 
 // Fressen
 g = newGame(() => 0); g.food = [6, g.snake[0][1]];

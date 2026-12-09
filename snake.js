@@ -27,17 +27,21 @@ export function placeFood(g, rnd = Math.random) {
   const i = free[Math.floor(rnd() * free.length)];
   return [i % COLS, Math.floor(i / COLS)];
 }
-// Richtungswunsch merken (höchstens 2 im Voraus, damit schnelle Doppel-Wischer klappen). Umkehren geht nicht.
+// Richtungswunsch merken (höchstens 3 im Voraus, damit schnelle Mehrfach-Wischer nicht verloren gehen). Umkehren geht nicht.
+export const QUEUE = 3;
 export function turn(g, d) {
   if (!DIRS[d] || g.over) return false;
   const last = g.queue.length ? g.queue[g.queue.length - 1] : g.dir;
-  if (d === last || d === OPP[last] || g.queue.length >= 2) return false;
+  if (d === last || d === OPP[last] || g.queue.length >= QUEUE) return false;
   g.queue.push(d);
   return true;
 }
 // Ein Schritt. Rückgabe: 'eat' | 'die' | 'win' | 'move'
 export function step(g, rnd = Math.random) {
   if (g.over) return 'die';
+  // Stand vor dem Schritt merken, damit lateTurn() ihn gleich nach dem Schritt noch in eine andere Richtung lenken kann
+  const prev = { snake: g.snake.slice(), dir: g.dir, steps: g.steps };
+  g.prev = null;
   if (g.queue.length) g.dir = g.queue.shift();
   const [dx, dy] = DIRS[g.dir], [hx, hy] = g.snake[0];
   const nx = hx + dx, ny = hy + dy;
@@ -47,11 +51,23 @@ export function step(g, rnd = Math.random) {
   g.steps++;
   if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || body.some(([x, y]) => x === nx && y === ny)) { g.over = true; return 'die'; }
   g.snake.unshift([nx, ny]);
-  if (!eat) { g.snake.pop(); return 'move'; }
+  if (!eat) { g.snake.pop(); if (prev.dir === g.dir) g.prev = prev; return 'move'; }
   g.score++;
   g.food = placeFood(g, rnd);
   if (!g.food) { g.over = true; return 'win'; }
   return 'eat';
+}
+
+// Späte Kurve: Kommt ein Richtungswunsch kurz nach einem geraden Schritt (der Kopf ist auf dem Bildschirm noch nicht
+// im neuen Feld angekommen), wird dieser Schritt zurückgenommen und gleich in die neue Richtung gemacht.
+// So biegt die Schlange dort ab, wo man sie gerade sieht, statt erst ein Feld später. Erlaubt nur nach einem geraden
+// Schritt ohne Fressen und ohne wartende Wünsche; Umkehren geht weiterhin nicht. Rückgabe wie step() oder null.
+export function lateTurn(g, d, rnd = Math.random) {
+  const p = g.prev;
+  if (!p || g.over || g.queue.length || !DIRS[d] || d === p.dir || d === OPP[p.dir]) return null;
+  g.snake = p.snake; g.steps = p.steps; g.dir = p.dir; g.prev = null;
+  g.queue.push(d);
+  return step(g, rnd);
 }
 
 /* ---------- Anzeige ---------- */
@@ -114,13 +130,16 @@ export async function mount(ctx, wrap, h) {
   wrap.append(top, score, board, pad, hint);
   st.el = { wrap, cv, ov, board, now: sNow.querySelector('b'), best: sBest.querySelector('b'), pauseB, hint };
 
-  // Wischen: ab 22 px Bewegung lenken; danach neu ansetzen, damit man im selben Wisch weiterlenken kann
+  // Wischen: lenkt schon während der Finger sich bewegt (ab 12 px, nicht erst beim Loslassen); danach neu ansetzen,
+  // damit man im selben Wisch weiterlenken kann. touch-action:none (snake.css) und preventDefault auf touchmove
+  // verhindern, dass der Browser die Bewegung zum Scrollen oder Zoomen nimmt.
   let sw = null;
+  board.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   board.addEventListener('pointerdown', e => { sw = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false }; try { board.setPointerCapture(e.pointerId); } catch {} });
   board.addEventListener('pointermove', e => {
     if (!sw || e.pointerId !== sw.id) return;
     const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_PX) return;
     const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
     sw.x = e.clientX; sw.y = e.clientY; sw.moved = true;
     press(d);
@@ -163,11 +182,29 @@ export function unmount() {
 // Tab verlassen: anhalten
 export function hide() { if (S?.mode === 'run') pause(); }
 
+const SWIPE_PX = 12;
+// Bis zu diesem Anteil eines Schritts darf eine Kurve den eben gemachten Schritt noch umlenken (lateTurn):
+// bis zur Hälfte ist der Kopf auf dem Bildschirm noch nicht im neuen Feld
+const LATE = .5;
 function press(d) {
   const st = S; if (!st) return;
   if (st.mode === 'ready' || st.mode === 'over') { start(); turn(st.g, d); return; }
   if (st.mode === 'pause') resume();
+  if (st.acc < tickMs(st.g.score) * LATE) {
+    const tl = st.pt, r = lateTurn(st.g, d);
+    if (r) {
+      if (after(r, tl)) { gameOver(r); return; }
+      draw(); return;
+    }
+  }
   turn(st.g, d);
+}
+// Ergebnis eines Schritts anzeigen; true = Runde vorbei. tl = Schwanzende vor dem Schritt
+function after(r, tl) {
+  const st = S;
+  if (r === 'move') st.pt = tl; else if (r === 'eat') st.pt = null;   // beim Fressen bleibt der Schwanz stehen
+  if (r === 'eat') { st.el.now.textContent = String(st.g.score); buzz(8); }
+  return r === 'die' || r === 'win';
 }
 function tap() {
   const st = S; if (!st) return;
@@ -203,9 +240,7 @@ function loop() {
       st.acc -= tickMs(st.g.score);
       const tl = st.g.snake[st.g.snake.length - 1];
       r = step(st.g);
-      if (r === 'move') st.pt = tl; else if (r === 'eat') st.pt = null;   // beim Fressen bleibt der Schwanz stehen
-      if (r === 'eat') { st.el.now.textContent = String(st.g.score); buzz(8); }
-      if (r === 'die' || r === 'win') break;
+      if (after(r, tl)) break;
     }
     if (r === 'die' || r === 'win') { gameOver(r); return; }
     draw(now);

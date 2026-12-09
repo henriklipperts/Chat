@@ -173,6 +173,15 @@ const browser = await chromium.launch();
   }, [cx, cy]);
   await until(page, () => window.__sn?._state().g.dir === 'left');
   ok(true, 'Wischen nach links lenkt');
+  // Wischen lenkt schon beim Bewegen (ohne Loslassen), ab 12 px
+  await page.evaluate(([cx, cy]) => {
+    const el = document.querySelector('#games .sn-board');
+    const ev = (t, x, y) => el.dispatchEvent(new PointerEvent(t, { clientX: x, clientY: y, pointerId: 8, pointerType: 'touch', bubbles: true }));
+    ev('pointerdown', cx, cy); ev('pointermove', cx + 1, cy - 13);
+    window.__snDir = window.__sn._state().g.queue.at(-1) || window.__sn._state().g.dir;
+    ev('pointerup', cx + 1, cy - 13);
+  }, [cx, cy]);
+  ok(await page.evaluate(() => window.__snDir) === 'up', 'Wischen lenkt sofort beim Bewegen, nicht erst beim Loslassen');
   await page.waitForTimeout(400);
   await shot(page, 'handy-hell-snake');
   // Knopf „Hoch“, dann sofort „Rechts“ (zwei Wünsche im Voraus)
