@@ -141,8 +141,11 @@ export async function mount(ctx, wrap, h) {
   document.addEventListener('keydown', st.onKey);
   st.onVis = () => { if (document.hidden) pause(); };
   document.addEventListener('visibilitychange', st.onVis);
-  st.ro = new ResizeObserver(() => draw());
+  st.ro = new ResizeObserver(es => { const r = es[es.length - 1]?.contentRect; measure(r?.width, r?.height); draw(); });
   st.ro.observe(board);
+  // hell/dunkel umgeschaltet: Farben neu lesen
+  st.mo = new MutationObserver(() => { paint(); draw(); });
+  st.mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   overlay();
   draw();
@@ -153,7 +156,7 @@ export function unmount() {
   cancelAnimationFrame(st.raf);
   document.removeEventListener('keydown', st.onKey);
   document.removeEventListener('visibilitychange', st.onVis);
-  st.ro?.disconnect();
+  st.ro?.disconnect(); st.mo?.disconnect();
   if (st.mode === 'run' || st.mode === 'pause') finish(st);   // abgebrochene Runde zählt mit ihren Punkten
   S = null;
 }
@@ -174,7 +177,7 @@ function tap() {
 function start() {
   const st = S;
   st.g = newGame(); st.mode = 'run'; st.played = 0; st.sent = false;
-  st.last = performance.now(); st.acc = 0;
+  st.last = performance.now(); st.acc = 0; st.pt = null;
   st.el.now.textContent = '0';
   overlay(); loop();
 }
@@ -185,7 +188,7 @@ function pause() {
 }
 function resume() {
   const st = S; if (!st || st.mode !== 'pause') return;
-  st.mode = 'run'; st.last = performance.now(); st.acc = 0; overlay(); loop();
+  st.mode = 'run'; st.last = performance.now(); overlay(); loop();   // st.acc bleibt: es geht genau dort weiter
 }
 function loop() {
   const st = S;
@@ -198,12 +201,14 @@ function loop() {
     // feste Schritte (auch wenn ein Bild ausfällt), höchstens 3 auf einmal
     for (let n = 0; n < 3 && st.acc >= tickMs(st.g.score); n++) {
       st.acc -= tickMs(st.g.score);
+      const tl = st.g.snake[st.g.snake.length - 1];
       r = step(st.g);
+      if (r === 'move') st.pt = tl; else if (r === 'eat') st.pt = null;   // beim Fressen bleibt der Schwanz stehen
       if (r === 'eat') { st.el.now.textContent = String(st.g.score); buzz(8); }
       if (r === 'die' || r === 'win') break;
     }
     if (r === 'die' || r === 'win') { gameOver(r); return; }
-    draw();
+    draw(now);
     st.raf = requestAnimationFrame(frame);
   };
   st.raf = requestAnimationFrame(frame);
@@ -261,54 +266,103 @@ function overlay() {
 }
 
 // Zeichnen
-function draw() {
+// Flüssig: Die Regeln laufen weiter in festen Schritten (tickMs), gezeichnet wird aber jedes Bild (requestAnimationFrame).
+// Kopf und Schwanz gleiten dabei zwischen den Feldern: t = Anteil des laufenden Schritts (0..1). Der Kopf liegt zwischen
+// dem vorigen Feld (snake[1]) und dem aktuellen (snake[0]), der Schwanz zwischen dem eben verlassenen Feld (st.pt) und dem letzten Glied.
+// Teures wird nur bei Größen- oder Farbwechsel gemacht: Feldgröße messen, Farben lesen, Schachbrett in ein eigenes Canvas malen,
+// Farbverlauf der Schlange vorberechnen. Pro Bild: ein drawImage, wenige Pfade, keine DOM-Abfragen.
+const BANDS = 24;                 // Farbstufen vom Kopf zum Schwanz
+function measure(w, h) {
   const st = S; if (!st) return;
-  const cv = st.el.cv, rect = st.el.board.getBoundingClientRect();
+  if (!(w > 0 && h > 0)) { const r = st.el.board.getBoundingClientRect(); w = r.width; h = r.height; }
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const W = Math.max(1, Math.round(rect.width * dpr)), Hh = Math.max(1, Math.round(rect.height * dpr));
-  if (cv.width !== W || cv.height !== Hh) { cv.width = W; cv.height = Hh; }
-  const x = cv.getContext('2d'); if (!x) return;
-  const cs = getComputedStyle(st.el.board);
-  const col = n => cs.getPropertyValue(n).trim();
-  const c = W / COLS;
-  x.clearRect(0, 0, W, Hh);
-  // Schachbrett-Muster
-  x.fillStyle = col('--sn-a'); x.fillRect(0, 0, W, Hh);
-  x.fillStyle = col('--sn-b');
-  for (let yy = 0; yy < ROWS; yy++) for (let xx = (yy & 1); xx < COLS; xx += 2) x.fillRect(xx * c, yy * c, c, c);
-  const g = st.g;
-  // Apfel
+  const W = Math.max(1, Math.round(w * dpr)), Hh = Math.max(1, Math.round(h * dpr));
+  const cv = st.el.cv;
+  if (cv.width !== W || cv.height !== Hh) { cv.width = W; cv.height = Hh; st.ctx = null; }
+  st.ctx ||= cv.getContext('2d', { alpha: false });
+  st.v = { W, H: Hh, c: W / COLS };
+  paint();
+}
+// Farben aus snake.css lesen (hell/dunkel) und Hintergrund vorzeichnen
+function paint() {
+  const st = S; if (!st?.v) return;
+  const cs = getComputedStyle(st.el.board), col = n => cs.getPropertyValue(n).trim() || '#000';
+  const K = { a: col('--sn-a'), b: col('--sn-b'), apple: col('--sn-apple'), leaf: col('--sn-leaf'), head: col('--sn-head'), body: col('--sn-body'), tail: col('--sn-tail') };
+  K.pal = Array.from({ length: BANDS }, (_, i) => mix(K.body, K.tail, i / (BANDS - 1)));
+  st.k = K;
+  const { W, H: Hh, c } = st.v;
+  const bg = st.bg || (st.bg = document.createElement('canvas'));
+  bg.width = W; bg.height = Hh;
+  const x = bg.getContext('2d', { alpha: false });
+  x.fillStyle = K.a; x.fillRect(0, 0, W, Hh);
+  x.fillStyle = K.b;
+  for (let yy = 0; yy < ROWS; yy++) for (let xx = (yy & 1); xx < COLS; xx += 2) x.fillRect(Math.round(xx * c), Math.round(yy * c), Math.round((xx + 1) * c) - Math.round(xx * c), Math.round((yy + 1) * c) - Math.round(yy * c));
+}
+const near = (a, b) => a && b && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+function draw(now = performance.now()) {
+  const st = S; if (!st) return;
+  if (!st.v) measure();
+  const x = st.ctx; if (!x) return;
+  const { W, H: Hh, c } = st.v, K = st.k, g = st.g;
+  // Anteil des laufenden Schritts; ohne laufendes Spiel steht alles auf den Feldern
+  const t = st.mode === 'run' || st.mode === 'pause' ? (g.steps ? Math.min(1, st.acc / tickMs(g.score)) : 1) : 1;
+  x.drawImage(st.bg, 0, 0);
+  // Apfel (neuer Apfel wächst kurz auf)
   if (g.food) {
+    if (st.food !== g.food) { st.food = g.food; st.foodT = st.mode === 'run' && g.steps ? now : -1e9; }
+    const k = Math.min(1, (now - st.foodT) / 160), sc = k < 1 ? .35 + .65 * (1 - (1 - k) * (1 - k)) : 1;
     const [fx, fy] = g.food, cx = (fx + .5) * c, cy = (fy + .55) * c;
-    x.fillStyle = col('--sn-apple');
-    x.beginPath(); x.arc(cx, cy, c * .38, 0, Math.PI * 2); x.fill();
-    x.fillStyle = col('--sn-leaf');
-    x.beginPath(); x.ellipse(cx + c * .12, cy - c * .4, c * .14, c * .07, -.6, 0, Math.PI * 2); x.fill();
+    x.fillStyle = K.apple;
+    x.beginPath(); x.arc(cx, cy, c * .38 * sc, 0, Math.PI * 2); x.fill();
+    x.fillStyle = K.leaf;
+    x.beginPath(); x.ellipse(cx + c * .12 * sc, cy - c * .4 * sc, c * .14 * sc, c * .07 * sc, -.6, 0, Math.PI * 2); x.fill();
   }
-  // Schlange: Körper als runde Kästchen, Verbindungen dazwischen (zum Schwanz hin heller)
+  // Schlange als dicke Linie mit runden Ecken durch die Feldmitten
   const body = g.snake, n = body.length;
-  const pad = c * .1, r = c * .3;
-  for (let i = n - 1; i >= 0; i--) {
-    const [sx, sy] = body[i];
-    x.fillStyle = i === 0 ? col('--sn-head') : mix(col('--sn-body'), col('--sn-tail'), n > 1 ? i / (n - 1) : 0);
-    rr(x, sx * c + pad, sy * c + pad, c - 2 * pad, c - 2 * pad, r);
-    // Verbindung zum vorderen Glied (von Mitte zu Mitte)
-    if (i > 0) {
-      const [px, py] = body[i - 1];
-      if (py === sy) x.fillRect(Math.min(sx, px) * c + c / 2, sy * c + pad, c, c - 2 * pad);
-      else x.fillRect(sx * c + pad, Math.min(sy, py) * c + c / 2, c - 2 * pad, c);
+  const lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  const head = t < 1 && near(body[1], body[0]) ? lerp(body[1], body[0], t) : body[0];
+  const tail = t < 1 && near(st.pt, body[n - 1]) ? lerp(st.pt, body[n - 1], t) : body[n - 1];
+  // Punkte vom Schwanz zum Kopf: Schwanzende, Glieder n-1 … 1, Kopf
+  const P = st.P || (st.P = []); P.length = 0;
+  P.push(tail); for (let i = n - 1; i >= 1; i--) P.push(body[i]); P.push(head);
+  const segs = P.length - 1;
+  // Farbstufen wechseln immer mitten in einem geraden Stück (gerade Kante statt Naht); runde Ecken über lineJoin,
+  // das runde Schwanzende als Kreis, das Kopfende verdeckt der Kopf
+  const X = i => (P[i][0] + .5) * c, Y = i => (P[i][1] + .5) * c;
+  const bandOf = i => Math.round((segs > 1 ? 1 - i / (segs - 1) : 0) * (BANDS - 1));
+  x.lineCap = 'butt'; x.lineJoin = 'round'; x.lineWidth = c * .8;
+  x.fillStyle = K.pal[bandOf(0)];
+  x.beginPath(); x.arc(X(0), Y(0), c * .4, 0, Math.PI * 2); x.fill();
+  let band = bandOf(0);
+  x.strokeStyle = K.pal[band]; x.beginPath(); x.moveTo(X(0), Y(0));
+  for (let i = 0; i < segs; i++) {
+    // nicht benachbarte Glieder (nur wenn Tests die Schlange versetzen) nicht verbinden
+    if (Math.abs(P[i + 1][0] - P[i][0]) + Math.abs(P[i + 1][1] - P[i][1]) > 1.01) { x.moveTo(X(i + 1), Y(i + 1)); continue; }
+    const b2 = bandOf(i);
+    if (b2 !== band) {
+      const mx = (X(i) + X(i + 1)) / 2, my = (Y(i) + Y(i + 1)) / 2;
+      x.lineTo(mx, my); x.stroke();
+      band = b2; x.strokeStyle = K.pal[band]; x.beginPath(); x.moveTo(mx, my);
     }
+    x.lineTo(X(i + 1), Y(i + 1));
   }
+  x.stroke();
+  // Kopf
+  const pad = c * .1, [hx, hy] = head;
+  x.fillStyle = K.head;
+  rr(x, hx * c + pad, hy * c + pad, c - 2 * pad, c - 2 * pad, c * .3);
   // Augen
-  const [hx, hy] = body[0], d = DIRS[g.dir];
+  const d = DIRS[g.dir];
   const ex = (hx + .5) * c + d[0] * c * .14, ey = (hy + .5) * c + d[1] * c * .14;
   const px = -d[1] * c * .17, py = d[0] * c * .17;
-  for (const s of [1, -1]) {
-    x.fillStyle = '#fff'; x.beginPath(); x.arc(ex + px * s, ey + py * s, c * .11, 0, Math.PI * 2); x.fill();
-    x.fillStyle = '#111'; x.beginPath(); x.arc(ex + px * s + d[0] * c * .04, ey + py * s + d[1] * c * .04, c * .055, 0, Math.PI * 2); x.fill();
-  }
+  x.fillStyle = '#fff'; x.beginPath();
+  for (const s of [1, -1]) { x.moveTo(ex + px * s + c * .11, ey + py * s); x.arc(ex + px * s, ey + py * s, c * .11, 0, Math.PI * 2); }
+  x.fill();
+  x.fillStyle = '#111'; x.beginPath();
+  for (const s of [1, -1]) { const qx = ex + px * s + d[0] * c * .04, qy = ey + py * s + d[1] * c * .04; x.moveTo(qx + c * .055, qy); x.arc(qx, qy, c * .055, 0, Math.PI * 2); }
+  x.fill();
   if (g.over && st.mode === 'over' && g.score < MAX_SCORE) {
-    x.strokeStyle = col('--sn-apple'); x.lineWidth = Math.max(2, c * .08);
+    x.strokeStyle = K.apple; x.lineWidth = Math.max(2, c * .08);
     x.strokeRect(hx * c + pad, hy * c + pad, c - 2 * pad, c - 2 * pad);
   }
 }
