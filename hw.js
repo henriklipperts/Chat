@@ -6,7 +6,7 @@
 //     PDF (sieht überall gleich aus) und .goodnotes (jeder Strich ist echte, radierbare Tinte in GoodNotes).
 //     Nichts davon wird im Chat geteilt.
 // Rechnen: hw-engine.js (Textsatz), hw-paper.js (Vorlagen), hw-pdf.js, hw-goodnotes.js. Wird erst beim Öffnen geladen.
-import { GROUPS, ALL_KEYS, LOWER, buildFont, encodeGlyph, decodeGlyph, layout, progress, DEFAULTS } from './hw-engine.js';
+import { GROUPS, ALL_KEYS, LOWER, fontReport, encodeGlyph, decodeGlyph, layout, progress, DEFAULTS } from './hw-engine.js';
 import { SIZES, PATTERNS, SPACINGS, PAPERS, DEFAULT_PAGE, geometry, paperOps, drawPaper } from './hw-paper.js';
 import { inkOps, buildPdf } from './hw-pdf.js';
 import { buildGoodnotes, SCALE } from './hw-goodnotes.js';
@@ -50,7 +50,7 @@ const missingFn = e => /hw_|PGRST202|function|schema cache/i.test((e?.code || ''
 function readCache() {
   try {
     const c = JSON.parse(localStorage.getItem(cacheKey()) || 'null');
-    if (c?.rows) { H.rows = c.rows; H.stamp = c.stamp; H.set = { ...SET0, ...(c.settings || {}) }; H.font = buildFont(H.rows); }
+    if (c?.rows) { H.rows = c.rows; H.stamp = c.stamp; H.set = { ...SET0, ...(c.settings || {}) }; setFont(); }
   } catch {}
 }
 function writeCache() {
@@ -71,14 +71,14 @@ async function load() {
       if (error) throw error;
       H.rows = data?.glyphs || []; H.stamp = data?.stamp ?? st.data;
       H.set = { ...SET0, ...(data?.settings || {}) };
-      H.font = buildFont(H.rows);
+      setFont();
       writeCache();
     }
     H.local = false;
   } catch (e) {
     if (missingFn(e)) {
       H.local = true;
-      const l = readLocal(); H.rows = l.rows || []; H.set = { ...SET0, ...(l.settings || {}) }; H.font = buildFont(H.rows);
+      const l = readLocal(); H.rows = l.rows || []; H.set = { ...SET0, ...(l.settings || {}) }; setFont();
     } else if (!H.rows.length) C.toast('Handschrift konnte nicht geladen werden: ' + (e.message || e));
   }
   H.loaded = true; H.result = null;
@@ -106,7 +106,8 @@ async function clearAll() {
   H.rows = [];
   if (H.local) writeLocal();
 }
-function fontChanged() { H.font = buildFont(H.rows); H.stamp = null; H.result = null; if (!H.local) writeCache(); }
+function setFont() { const f = fontReport(H.rows); H.font = f.font; H.report = f.report; }
+function fontChanged() { setFont(); H.stamp = null; H.result = null; if (!H.local) writeCache(); }
 let setT = null;
 function saveSettings() {
   H.result = null;
@@ -377,7 +378,9 @@ function drawRecord(wrap) {
   for (const ch of gr.chars) {
     const n = count(ch), t = C.mk('button', 'hw-tile' + (n >= tgt ? ' full' : n ? ' part' : '')); t.type = 'button';
     t.setAttribute('aria-label', `${ch}: ${n} Varianten`);
-    t.append(C.mk('b', null, ch), C.mk('small', null, n ? String(n) : '–'));
+    const rep = H.report?.[ch], bad = rep ? rep.saved - rep.used : 0;
+    t.append(C.mk('b', null, ch), C.mk('small', null, n ? String(n) + (bad ? ` · ${bad} ⚠` : '') : '–'));
+    if (bad) { t.classList.add('warn'); t.title = `${bad} von ${n} Varianten werden nicht benutzt (antippen für Details)`; }
     t.onclick = () => openRecorder(ch);
     tiles.append(t);
   }
@@ -437,9 +440,11 @@ function buildRecorder() {
   // schon gespeicherte Varianten
   const have = H.rows.filter(r => r.ch === ch);
   const saved = C.mk('div', 'hw-saved');
-  saved.append(C.mk('span', 'hw-mut', have.length ? `Gespeichert: ${have.length}` : 'Noch keine Variante gespeichert'));
+  const rep = H.report?.[ch];
+  saved.append(C.mk('span', 'hw-mut', have.length ? `Gespeichert: ${have.length} · benutzt: ${rep?.used ?? 0}` : 'Noch keine Variante gespeichert'));
   for (const r of have) {
-    const t = C.mk('div', 'hw-mini');
+    const t = C.mk('div', 'hw-mini'), why = rep?.why?.[r.id];
+    if (why) { t.classList.add('unused'); t.title = 'Wird nicht benutzt: ' + why + '. Am besten löschen und neu schreiben.'; t.append(C.mk('span', 'hw-why', why)); }
     t.append(miniCanvas(decodeGlyph(r)));
     const x = ib('close', 'Diese Variante löschen', async () => {
       try { await deleteGlyph(r.id); fontChanged(); buildRecorder(); } catch (e) { C.toast('Löschen fehlgeschlagen: ' + (e.message || e)); }

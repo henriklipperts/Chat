@@ -88,3 +88,6 @@ body.hw-recording{overflow:hidden}
 .hw-recbtns .ghost{min-height:48px;gap:6px;flex:none}
 .hw-recbtns .gold{flex:1}
 @media (max-width:420px){.hw-recbtns .ghost span{display:none}.hw-recbtns .ghost{width:48px;padding:0}.hw-rect span{font-size:12.5px}.hw-big{font-size:32px;min-width:40px}}
+.hw-tile.warn{border-color:rgba(214,47,63,.55)}
+.hw-mini.unused{border-color:var(--danger);opacity:.85}
+.hw-why{position:absolute;left:0;right:0;bottom:1px;text-align:center;font-size:9.5px;font-weight:700;color:var(--danger);line-height:1.1;pointer-events:none}

@@ -94,20 +94,53 @@ export function decodeGlyph(g) {
   // schon gespeicherte Zeichen mit Tupfer: Breite aus den übrigen Strichen neu, links wieder auf 0
   let minX = Infinity, maxX = -Infinity;
   for (const s of strokes) for (const [x] of s) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
-  return { strokes: strokes.map(s => s.map(([x, y, p, t]) => [x - minX, y, p, t])), w: maxX - minX, id: g.id };
+  return { strokes: strokes.map(s => s.map(([x, y, p, t]) => [x - minX, y, p, t])), w: maxX - minX, id: g.id, cleaned: raw.length - strokes.length };
 }
 // rows: [{ id, ch, s, w }] aus der Datenbank → { ch: [Glyphe, …] }
 export function buildFont(rows) {
-  const font = {};
-  for (const r of rows || []) { const g = decodeGlyph({ ...r }); if (g.strokes.length) (font[r.ch] ||= []).push(g); }
-  // Sicherheitsnetz: eine Variante, die viel breiter ist als die anderen desselben Zeichens, wird nicht benutzt
-  for (const vs of Object.values(font)) {
-    if (vs.length < 3) continue;
-    const med = vs.map(g => g.w).sort((a, b) => a - b)[vs.length >> 1];
-    const ok = vs.filter(g => g.w <= med * 1.5 + 0.15);
-    if (ok.length && ok.length < vs.length) { vs.length = 0; vs.push(...ok); }
+  return fontReport(rows).font;
+}
+// Welche gespeicherten Varianten werden benutzt? Gibt { font, report: { Zeichen: { saved, used, why: { id: Grund } } } }.
+// Nicht benutzt wird eine Variante, wenn sie
+//   * leer ist (keine Striche),
+//   * beim Bereinigen Striche verloren hat und es unberührte Varianten desselben Zeichens gibt,
+//   * viel breiter ist als die anderen (≥ 3 Varianten),
+//   * ein Buchstabenpaar ist, das deutlich schmaler ist als seine zwei Einzelbuchstaben zusammen (dann fehlt meist ein
+//     Buchstabe, z. B. das i in „ie“); dann setzt die App die zwei Einzelbuchstaben.
+export function fontReport(rows) {
+  const all = {}, report = {};
+  const why = (ch, id, t) => { (report[ch] ||= { saved: 0, used: 0, why: {} }).why[id] = t; };
+  for (const r of rows || []) {
+    (report[r.ch] ||= { saved: 0, used: 0, why: {} }).saved++;
+    const g = decodeGlyph({ ...r });
+    if (!g.strokes.length || !(g.w >= 0)) { why(r.ch, r.id, 'leer'); continue; }
+    (all[r.ch] ||= []).push(g);
   }
-  return font;
+  const font = {};
+  for (const [ch, vs0] of Object.entries(all)) {
+    let vs = vs0;
+    const clean = vs.filter(g => !g.cleaned);
+    if (clean.length && clean.length < vs.length) { vs.filter(g => g.cleaned).forEach(g => why(ch, g.id, 'bereinigt')); vs = clean; }
+    if (vs.length >= 3) {
+      const med = vs.map(g => g.w).sort((a, b) => a - b)[vs.length >> 1];
+      const ok = vs.filter(g => g.w <= med * 1.5 + 0.15);
+      if (ok.length && ok.length < vs.length) { vs.filter(g => !ok.includes(g)).forEach(g => why(ch, g.id, 'zu breit')); vs = ok; }
+    }
+    font[ch] = vs;
+  }
+  const medW = ch => { const v = font[ch]; return v?.length ? v.map(g => g.w).sort((a, b) => a - b)[v.length >> 1] : null; };
+  for (const ch of Object.keys(font)) {
+    if ([...ch].length !== 2) continue;
+    const a = medW(ch[0]), b = medW(ch[1]);
+    if (a == null || b == null) continue;
+    // fehlt ein Buchstabe (z. B. das schmale i), ist das Paar kaum breiter als der breitere Einzelbuchstabe
+    const min = Math.max(0.7 * (a + b), Math.max(a, b) + 0.4 * Math.min(a, b));
+    const ok = font[ch].filter(g => g.w >= min);
+    font[ch].filter(g => !ok.includes(g)).forEach(g => why(ch, g.id, 'Paar zu schmal'));
+    if (ok.length) font[ch] = ok; else delete font[ch];
+  }
+  for (const [ch, rep] of Object.entries(report)) rep.used = font[ch]?.length || 0;
+  return { font, report };
 }
 
 /* ---------- Umlaute aus Grundbuchstaben bauen, falls nicht aufgenommen ---------- */

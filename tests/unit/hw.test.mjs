@@ -5,7 +5,7 @@
 // Aufruf: node tests/unit/hw.test.mjs [--out <ordner>]   (--out schreibt Beispiel.pdf und Beispiel.goodnotes)
 import { inflateRawSync, inflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { layout, encodeGlyph, decodeGlyph, buildFont, simplify, progress, PAIRS, ALL_KEYS, rng } from '../../hw-engine.js';
+import { layout, encodeGlyph, decodeGlyph, buildFont, fontReport, simplify, progress, PAIRS, ALL_KEYS, rng } from '../../hw-engine.js';
 import { geometry, paperOps, SIZES, PATTERNS, pageSize } from '../../hw-paper.js';
 import { inkOps, buildPdf } from '../../hw-pdf.js';
 import { buildGoodnotes, uuidPlus, keyAfter, SCALE, BALLPOINT } from '../../hw-goodnotes.js';
@@ -127,6 +127,22 @@ const long = layout(Array(500).fill('Wort').join(' '), font, ruled, { seed: 3 })
 ok(long.pages.length >= 2, 'langer Text → mehrere Seiten');
 const wideF = buildFont([0, 1, 2, 3].map(v => ({ id: 'w' + v, ch: 'n', w: v === 3 ? 220 : 90, s: [[0, 0, 50, 0, v === 3 ? 220 : 90, -100, 50, 30]] })));
 ok(wideF.n.length === 3 && wideF.n.every(g => g.w < 1), 'viel zu breite Variante wird nicht benutzt');
+// Paar „ie“: i bleibt erhalten; Paar ohne i (kaputt aufgenommen) wird nicht benutzt, dann Einzelbuchstaben
+const eBody = [[0.6, -0.4, 0.5, 0], [1.2, -0.5, 0.5, 10], [0.9, -1, 0.5, 20], [0.6, -0.3, 0.5, 30], [1.25, 0, 0.5, 40]];
+const ieG = encodeGlyph([iStem, [[0.08, -1.5, 0.5, 100]], eBody], 'ie');
+ok(ieG.s.length === 3 && decodeGlyph({ ...ieG, ch: 'ie' }).strokes.length === 3, 'Paar „ie“ behält i-Strich und i-Punkt');
+const single = ch => ({ id: ch, ch, ...encodeGlyph(ch === 'i' ? [iStem, [[0.05, -1.5, 0.5, 90]]] : ch === 'e' ? [eBody.map(([x, y, p, t]) => [x - 0.6, y, p, t])] : [aBody], ch) });
+const brokenPair = { id: 'ie-kaputt', ch: 'ie', ...encodeGlyph([eBody], 'ie') };
+const fr = fontReport([single('i'), single('e'), single('d'), brokenPair]);
+ok(!fr.font.ie && fr.report.ie.saved === 1 && fr.report.ie.used === 0 && fr.report.ie.why['ie-kaputt'] === 'Paar zu schmal', 'Paar ohne i wird nicht benutzt, mit Grund');
+const die = layout('die', fr.font, ruled, {});
+ok(die.units.map(u => u.key).join('') === 'die', '„die“ dann aus Einzelbuchstaben, i vorhanden');
+const goodPair = { id: 'ie-gut', ch: 'ie', ...ieG };
+ok(fontReport([single('i'), single('e'), goodPair]).font.ie.length === 1, 'vollständiges Paar wird benutzt');
+const cleanedRow = { id: 'a-tupfer', ch: 'a', s: [aBody.flatMap(([x, y, p, t]) => [Math.round((x + 0.3) * 100), y * 100, p * 100, t]), [170, -40, 50, 300]], w: 170 };
+const frA = fontReport([cleanedRow, { ...single('a'), id: 'a-ok' }]);
+ok(frA.font.a.length === 1 && frA.font.a[0].id === 'a-ok' && frA.report.a.why['a-tupfer'] === 'bereinigt', 'bereinigte Variante nur, wenn es keine unberührte gibt');
+ok(fontReport([{ id: 'leer', ch: 'x', s: [], w: 0 }]).report.x.why.leer === 'leer', 'leere Variante gemeldet');
 ok(progress(font).ready && progress({}).basic === 0, 'Fortschritt');
 ok(PAIRS.every(p => p.length === 2), 'Paare haben zwei Zeichen');
 
