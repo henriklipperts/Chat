@@ -4,7 +4,7 @@
 // wie in goodnotes-codec tests/test_real_document.py) sowie gegen die Regeln, ohne die GoodNotes sie nicht öffnet.
 // Aufruf: node tests/unit/hw.test.mjs [--out <ordner>]   (--out schreibt Beispiel.pdf und Beispiel.goodnotes)
 import { inflateRawSync, inflateSync } from 'node:zlib';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { layout, encodeGlyph, decodeGlyph, buildFont, simplify, progress, PAIRS, ALL_KEYS, rng } from '../../hw-engine.js';
 import { geometry, paperOps, SIZES, PATTERNS, pageSize } from '../../hw-paper.js';
 import { inkOps, buildPdf } from '../../hw-pdf.js';
@@ -35,22 +35,52 @@ const dec = decodeGlyph(enc);
 ok(dec.strokes.length === 2 && Math.abs(dec.strokes[0][1][0] - 0.5) < 1e-9 && dec.w === 1, 'Glyphe zurückgelesen');
 // Tupfer rechts neben dem „a“ (Stift kurz aufgesetzt): fliegt raus, Breite wie ohne
 const aBody = [[0, -1, 0.5, 0], [-0.3, -0.5, 0.5, 10], [0, 0, 0.5, 20], [0.6, -0.9, 0.5, 30], [0.65, 0, 0.5, 40]];
-const withDot = encodeGlyph([aBody, [[1.4, -0.4, 0.5, 300], [1.42, -0.41, 0.5, 310]]]);
+const withDot = encodeGlyph([aBody, [[1.4, -0.4, 0.5, 300], [1.42, -0.41, 0.5, 310]]], 'a');
 ok(withDot.s.length === 1 && withDot.w === 95, 'Tupfer neben dem Zeichen entfernt, Breite stimmt');
 const iDot = encodeGlyph([[[0, -1, 0.5, 0], [0, 0, 0.5, 20]], [[0.05, -1.5, 0.5, 200]]]);
 ok(iDot.s.length === 2, 'i-Punkt über dem Strich bleibt');
 ok(encodeGlyph([[[0, -0.5, 0.5, 0]], [[0, 0, 0.5, 9]]]).s.length === 2, 'Doppelpunkt bleibt');
-const dash = encodeGlyph([aBody, [[1.0, -2.6, 0.5, 300], [1.35, -2.62, 0.5, 310]]]);
-ok(dash.s.length === 1 && dash.w === 95, 'kurzer Wischer weit oben rechts entfernt');
-ok(encodeGlyph([[[0, -1.8, 0.5, 0], [0.05, -1.3, 0.5, 9]], [[0.4, -1.8, 0.5, 20], [0.45, -1.3, 0.5, 29]]]).s.length === 2, 'Anführungszeichen „"“ bleibt zweiteilig');
-ok(encodeGlyph([[[0, -1.6, 0.5, 0], [0, 0, 0.5, 9]], [[-0.4, -1, 0.5, 20], [0.4, -1, 0.5, 29]]]).s.length === 2, 't-Strich bleibt');
+// i, j, l, Satzzeichen, Umlaute: nie etwas entfernen, auch nicht einen kräftigen, zittrigen i-Punkt weit rechts
+const jitterDot = Array.from({ length: 40 }, (_, k) => [0.45 + 0.03 * Math.cos(k), -1.55 + 0.03 * Math.sin(k * 1.7), 0.5, 200 + k]);
+const iStem = [[0, -0.95, 0.5, 0], [0.02, -0.5, 0.5, 10], [0.05, 0, 0.5, 20]];
+ok(encodeGlyph([iStem, jitterDot], 'i').s.length === 2, 'i: Strich und Punkt bleiben (auch zittriger Punkt weit rechts)');
+for (const ch of ['i', 'j', 'l', 'ä', 'ü', '.', ',', ':', ';', '!', '?', '"', "'", '-', 'ie', 'ei', 'ill'.slice(0, 2), '1', '%'])
+  ok(encodeGlyph([iStem, [[1.4, -0.4, 0.5, 300], [1.42, -0.41, 0.5, 310]]], ch).s.length === 2, `„${ch}“: nie etwas entfernt`);
+ok(encodeGlyph([aBody, [[1.4, -0.4, 0.5, 300], [1.42, -0.41, 0.5, 310]]], 'a').s.length === 1, '„a“ mit Tupfer weit rechts: Tupfer weg');
+ok(encodeGlyph([aBody, [[0.85, -0.4, 0.5, 300], [0.87, -0.41, 0.5, 310]]], 'a').s.length === 2, '„a“ mit Tupfer nah dran: bleibt (könnte Absicht sein)');
+ok(encodeGlyph([aBody, [[0.3, -2.5, 0.5, 300], [0.68, -2.5, 0.5, 310]]], 'a').s.length === 1, '„a“ mit kurzem Wischer oben am Kästchenrand: weg');
+ok(encodeGlyph([aBody, [[1.4, -2.6, 0.5, 300], [2.0, -2.62, 0.5, 310]]], 'a').s.length === 2, 'großer Strich wird nie entfernt');
+ok(encodeGlyph([[[0, 0, 0.5, 0], [0.4, -1.8, 0.5, 9], [0.8, 0, 0.5, 18]], [[0.2, -0.7, 0.5, 30], [0.6, -0.7, 0.5, 40]]], 'A').s.length === 2, '„A“-Querbalken bleibt');
+ok(encodeGlyph([[[0, -1.6, 0.5, 0], [0, 0, 0.5, 9]], [[-0.4, -1, 0.5, 20], [0.4, -1, 0.5, 29]]], 't').s.length === 2, 't-Strich bleibt');
 const zz = decodeGlyph({ s: [[0, 0, 50, 0, 10, 0, 50, 5, 0, 0, 50, 6, 10, 0, 50, 7, 20, 0, 50, 9]], w: 20 });
 ok(zz.strokes[0].length === 3, 'doppelte Zickzack-Punkte entfernt');
-const old = decodeGlyph({ s: [aBody.flatMap(([x, y, p, t]) => [Math.round((x + 0.3) * 100), y * 100, p * 100, t]), [170, -40, 50, 300]], w: 170 });
+const old = decodeGlyph({ ch: 'a', s: [aBody.flatMap(([x, y, p, t]) => [Math.round((x + 0.3) * 100), y * 100, p * 100, t]), [170, -40, 50, 300]], w: 170 });
 ok(old.strokes.length === 1 && Math.abs(old.w - 0.95) < 1e-9 && Math.min(...old.strokes[0].map(q => q[0])) === 0, 'gespeichertes Zeichen mit Tupfer: beim Laden bereinigt');
 ok(encodeGlyph([]) === null && encodeGlyph([[[NaN, 1]]]) === null, 'leere Glyphe abgelehnt');
 ok(simplify([[0, 0], [1, 0.001], [2, 0], [3, 5]], 0.1).length === 3, 'Punkte vereinfacht');
 ok(simplify([[0, 0], [1, 1], [2, 0], [1, -1], [0, 0]], 0.1).length >= 4, 'geschlossener kleiner Kreis (Punkt) bleibt erhalten');
+
+// echte Schreibschrift (Hershey, tests/smoke/fixtures): kein Buchstabe verliert durch die Bereinigung einen Strich,
+// und das ganze Alphabet erscheint im Text
+{
+  const src = readFileSync(new URL('../smoke/fixtures/hershey-scripts.jhf', import.meta.url), 'latin1').replace(/\r?\n/g, '');
+  const gl = []; let p = 0;
+  while (p < src.length) { const c = parseInt(src.slice(p + 5, p + 8), 10); if (!c) break; gl.push(src.slice(p + 8, p + 8 + c * 2)); p += 8 + c * 2; }
+  const rowsH = [];
+  for (const ch of ALL_KEYS.filter(k => k.length === 1 && k.charCodeAt(0) < 127)) {
+    const body = gl[ch.charCodeAt(0) - 32]; const st = []; let cur = [];
+    for (let i = 2; i < body.length; i += 2) { if (body[i] === ' ' && body[i + 1] === 'R') { if (cur.length) st.push(cur); cur = []; continue; } cur.push([(body.charCodeAt(i) - 82) / 9, (body.charCodeAt(i + 1) - 82 - 9) / 9, 0.5, i * 10]); }
+    if (cur.length) st.push(cur);
+    const g = encodeGlyph(st, ch);
+    ok(g && g.s.length === st.length, `Hershey „${ch}“: alle ${st.length} Striche behalten`);
+    rowsH.push({ id: ch, ch, ...g });
+  }
+  const fH = buildFont(rowsH);
+  ok(rowsH.every(r => fH[r.ch]?.[0].strokes.length === r.s.length), 'beim Laden auch nichts entfernt');
+  const alpha = 'abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 die Finder Zeigefinger';
+  const lay = layout(alpha, fH, geometry({}), { pairs: 0 });
+  ok(lay.missing.length === 0 && lay.units.length === alpha.replace(/ /g, '').length, 'ganzes Alphabet im Text vorhanden, auch jedes i');
+}
 
 /* ---------- Seitenvorlagen ---------- */
 for (const size of Object.keys(SIZES)) for (const pattern of Object.keys(PATTERNS)) for (const landscape of [false, true]) {
@@ -95,6 +125,8 @@ ok(um.pages[0].strokes.length === 3 && um.missing.length === 0, 'ä aus a gebaut
 // viel Text → mehrere Seiten
 const long = layout(Array(500).fill('Wort').join(' '), font, ruled, { seed: 3 });
 ok(long.pages.length >= 2, 'langer Text → mehrere Seiten');
+const wideF = buildFont([0, 1, 2, 3].map(v => ({ id: 'w' + v, ch: 'n', w: v === 3 ? 220 : 90, s: [[0, 0, 50, 0, v === 3 ? 220 : 90, -100, 50, 30]] })));
+ok(wideF.n.length === 3 && wideF.n.every(g => g.w < 1), 'viel zu breite Variante wird nicht benutzt');
 ok(progress(font).ready && progress({}).basic === 0, 'Fortschritt');
 ok(PAIRS.every(p => p.length === 2), 'Paare haben zwei Zeichen');
 

@@ -40,27 +40,23 @@ const gaussOf = r => () => { let u = 0; while (!u) u = r(); return Math.sqrt(-2 
 
 /* ---------- Glyphen speichern und laden ---------- */
 // strokes: [[[x, y, p, t], …], …] in x-Höhen-Einheiten (vom Aufnahmefeld), wird links auf 0 geschoben
-// Versehentliche Striche entfernen: ein kleiner Strich (Tupfer, kurzer Wischer, Handballen) seitlich neben dem eigentlichen
-// Zeichen würde sonst mitgedruckt und die Breite aufblähen (Lücke mitten im Wort, z. B. „Sa nd“).
-// Zum Zeichen gehört, was sich waagerecht mit dem größten Strich überlappt (Toleranz 0,15 x-Höhe), auch über Ketten
-// (i-Punkt, Umlaut-Punkte, t-Strich). Was daneben liegt, fliegt raus, wenn es zusammen weniger als 35 % der Tinte ist
-// (zwei gleich große Teile wie bei „"“ bleiben).
-export function dropStray(strokes) {
-  if (strokes.length < 2) return strokes;
-  const info = strokes.map(s => {
-    let a = Infinity, b = -Infinity, len = 0;
-    s.forEach(([x, y], i) => { a = Math.min(a, x); b = Math.max(b, x); if (i) len += Math.hypot(x - s[i - 1][0], y - s[i - 1][1]); });
-    return { a, b, len: Math.max(len, 0.02) };
-  });
-  const total = info.reduce((t, i) => t + i.len, 0);
-  let main = 0; info.forEach((x, i) => { if (x.len > info[main].len) main = i; });
-  const inG = new Set([main]); let lo = info[main].a, hi = info[main].b, grew = true;
-  while (grew) {
-    grew = false;
-    info.forEach((x, i) => { if (!inG.has(i) && x.a <= hi + 0.15 && x.b >= lo - 0.15) { inG.add(i); lo = Math.min(lo, x.a); hi = Math.max(hi, x.b); grew = true; } });
-  }
-  const rest = info.reduce((t, x, i) => t + (inG.has(i) ? 0 : x.len), 0);
-  return rest < 0.35 * total ? strokes.filter((_, i) => inG.has(i)) : strokes;
+// Versehentliche Striche entfernen: ein kleiner Strich (Stift kurz aufgesetzt oder beim Ansetzen über den Kästchenrand
+// gewischt) abseits des Zeichens würde sonst mitgedruckt und die Breite aufblähen (Lücke mitten im Wort, z. B. „Sa nd“).
+// Vorsichtig, damit nie ein echter Teil verloren geht:
+//   * nur bei Buchstaben ohne Punkte: nie bei i, j, l, Umlauten, ß, Ziffern, Satzzeichen oder Paaren mit i/j/l,
+//   * nur kleine Striche (kürzer als 0,45 x-Höhe in jede Richtung); große Teile wie t-Strich oder Querbalken bleiben immer,
+//   * nur wenn sie den Hauptteil (Rahmen aller großen Striche, 0,25 x-Höhe Luft) nicht berühren.
+const STRAY_OK = /^[a-hkm-zA-HK-Z]{1,2}$/;
+export function dropStray(strokes, ch) {
+  if (strokes.length < 2 || ch == null || !STRAY_OK.test(ch)) return strokes;   // Zeichen unbekannt: nichts anfassen
+  const box = s => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const [x, y] of s) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); } return [a, b, c, d]; };
+  const boxes = strokes.map(box);
+  const small = boxes.map(([a, b, c, d]) => Math.max(b - a, d - c) < 0.45);
+  if (small.every(Boolean)) return strokes;
+  let lo = Infinity, hi = -Infinity, top = Infinity, bot = -Infinity;
+  boxes.forEach((bx, i) => { if (!small[i]) { lo = Math.min(lo, bx[0]); hi = Math.max(hi, bx[1]); top = Math.min(top, bx[2]); bot = Math.max(bot, bx[3]); } });
+  const m = 0.25;
+  return strokes.filter((_, i) => !small[i] || (boxes[i][0] <= hi + m && boxes[i][1] >= lo - m && boxes[i][2] <= bot + m && boxes[i][3] >= top - m));
 }
 // Doppelte Messpunkte (A, B, A, B – manche Browser liefern Zwischenpunkte doppelt) machen den Strich zittrig
 function dedupe(st) {
@@ -73,8 +69,8 @@ function dedupe(st) {
   }
   return out;
 }
-export function encodeGlyph(strokes) {
-  const clean = dropStray(strokes.map(s => dedupe(s.filter(pt => Number.isFinite(pt[0]) && Number.isFinite(pt[1])))).filter(s => s.length));
+export function encodeGlyph(strokes, ch) {
+  const clean = dropStray(strokes.map(s => dedupe(s.filter(pt => Number.isFinite(pt[0]) && Number.isFinite(pt[1])))).filter(s => s.length), ch);
   if (!clean.length) return null;
   let minX = Infinity, maxX = -Infinity;
   for (const s of clean) for (const [x] of s) { if (x < minX) minX = x; if (x > maxX) maxX = x; }
@@ -93,7 +89,7 @@ export function encodeGlyph(strokes) {
 }
 export function decodeGlyph(g) {
   const raw = (g.s || []).map(a => { const out = []; for (let i = 0; i + 3 < a.length; i += 4) out.push([a[i] / 100, a[i + 1] / 100, a[i + 2] / 100, a[i + 3]]); return out; }).filter(s => s.length);
-  const strokes = dropStray(raw.map(dedupe));
+  const strokes = dropStray(raw.map(dedupe), g.ch);
   if (strokes.length === raw.length) return { strokes, w: (g.w || 0) / 100, id: g.id };
   // schon gespeicherte Zeichen mit Tupfer: Breite aus den übrigen Strichen neu, links wieder auf 0
   let minX = Infinity, maxX = -Infinity;
@@ -103,7 +99,14 @@ export function decodeGlyph(g) {
 // rows: [{ id, ch, s, w }] aus der Datenbank → { ch: [Glyphe, …] }
 export function buildFont(rows) {
   const font = {};
-  for (const r of rows || []) { const g = decodeGlyph(r); if (g.strokes.length) (font[r.ch] ||= []).push(g); }
+  for (const r of rows || []) { const g = decodeGlyph({ ...r }); if (g.strokes.length) (font[r.ch] ||= []).push(g); }
+  // Sicherheitsnetz: eine Variante, die viel breiter ist als die anderen desselben Zeichens, wird nicht benutzt
+  for (const vs of Object.values(font)) {
+    if (vs.length < 3) continue;
+    const med = vs.map(g => g.w).sort((a, b) => a - b)[vs.length >> 1];
+    const ok = vs.filter(g => g.w <= med * 1.5 + 0.15);
+    if (ok.length && ok.length < vs.length) { vs.length = 0; vs.push(...ok); }
+  }
   return font;
 }
 

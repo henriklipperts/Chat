@@ -342,7 +342,8 @@ async function saveFile(file) {
 }
 
 /* ---------- Meine Handschrift ---------- */
-const count = k => H.font[k]?.length || 0;
+const byCh = () => { const m = {}; for (const r of H.rows) (m[r.ch] ||= []).push(r); return m; };   // gespeicherte Varianten (auch ungenutzte)
+const count = k => H.rows.reduce((n, r) => n + (r.ch === k), 0);
 function drawRecord(wrap) {
   const tgt = H.set.target || 3;
   if (H.local) {
@@ -350,7 +351,7 @@ function drawRecord(wrap) {
     n.append(C.mk('p', null, 'Die Datenbank ist noch nicht bereit (migration-38.sql fehlt). Deine Handschrift wird vorerst nur auf diesem Gerät gespeichert.'));
     wrap.append(n);
   }
-  const pr = progress(H.font, tgt);
+  const pr = progress(byCh(), tgt);
   const top = card('Deine Handschrift');
   top.append(C.mk('p', 'hw-mut', 'Schreib jedes Zeichen mehrmals, jedes Mal in ein eigenes Kästchen. Je mehr Varianten, desto echter wirkt der Text, weil sich nie zwei gleiche Buchstaben wiederholen. Buchstabenpaare (en, er, ch …) machen die Verbindungen natürlicher. Nur du kannst deine Handschrift sehen.'));
   const row = C.mk('div', 'hw-toprow');
@@ -586,7 +587,7 @@ async function saveCells() {
   try {
     for (const [ci, strokes] of [...byCell].sort((a, b) => a[0] - b[0])) {
       const c = REC.cells[ci];
-      const g = encodeGlyph(strokes.map(s => s.pts.map(([x, y, p, t]) => [(x - c.left) / c.U, (y - c.base) / c.U, p, t])));
+      const g = encodeGlyph(strokes.map(s => s.pts.map(([x, y, p, t]) => [(x - c.left) / c.U, (y - c.base) / c.U, p, t])), ch);
       if (g) await addGlyph(ch, g);
     }
     fontChanged();
