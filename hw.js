@@ -544,7 +544,14 @@ function bindPad(cv) {
   cv.addEventListener('pointermove', e => {
     const s = REC?.cur; if (!s || e.pointerId !== s.id) return;
     e.preventDefault();
-    for (const ev of (e.getCoalescedEvents?.() || [e])) { const [x, y] = pos(ev); s.pts.push([x, y, s.pen ? ev.pressure : 0.5, ev.timeStamp]); }
+    const evs = e.getCoalescedEvents?.(); 
+    for (const ev of (evs?.length ? evs : [e])) {
+      const last = s.pts[s.pts.length - 1];
+      if (ev.timeStamp < last[3]) continue;   // manche Browser liefern Zwischenpunkte doppelt oder rückwärts
+      const [x, y] = pos(ev);
+      if (x === last[0] && y === last[1]) continue;
+      s.pts.push([x, y, s.pen ? ev.pressure : 0.5, ev.timeStamp]);
+    }
     paint();
   });
   const end = e => {

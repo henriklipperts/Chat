@@ -33,6 +33,21 @@ ok(enc.w === 100 && enc.s[0][0] === 0 && enc.s[0][1] === 0 && enc.s[0][3] === 0,
 ok(enc.s[1].length === 4 && enc.s[1][2] === 40, 'Punkt-Strich mit Druck');
 const dec = decodeGlyph(enc);
 ok(dec.strokes.length === 2 && Math.abs(dec.strokes[0][1][0] - 0.5) < 1e-9 && dec.w === 1, 'Glyphe zurückgelesen');
+// Tupfer rechts neben dem „a“ (Stift kurz aufgesetzt): fliegt raus, Breite wie ohne
+const aBody = [[0, -1, 0.5, 0], [-0.3, -0.5, 0.5, 10], [0, 0, 0.5, 20], [0.6, -0.9, 0.5, 30], [0.65, 0, 0.5, 40]];
+const withDot = encodeGlyph([aBody, [[1.4, -0.4, 0.5, 300], [1.42, -0.41, 0.5, 310]]]);
+ok(withDot.s.length === 1 && withDot.w === 95, 'Tupfer neben dem Zeichen entfernt, Breite stimmt');
+const iDot = encodeGlyph([[[0, -1, 0.5, 0], [0, 0, 0.5, 20]], [[0.05, -1.5, 0.5, 200]]]);
+ok(iDot.s.length === 2, 'i-Punkt über dem Strich bleibt');
+ok(encodeGlyph([[[0, -0.5, 0.5, 0]], [[0, 0, 0.5, 9]]]).s.length === 2, 'Doppelpunkt bleibt');
+const dash = encodeGlyph([aBody, [[1.0, -2.6, 0.5, 300], [1.35, -2.62, 0.5, 310]]]);
+ok(dash.s.length === 1 && dash.w === 95, 'kurzer Wischer weit oben rechts entfernt');
+ok(encodeGlyph([[[0, -1.8, 0.5, 0], [0.05, -1.3, 0.5, 9]], [[0.4, -1.8, 0.5, 20], [0.45, -1.3, 0.5, 29]]]).s.length === 2, 'Anführungszeichen „"“ bleibt zweiteilig');
+ok(encodeGlyph([[[0, -1.6, 0.5, 0], [0, 0, 0.5, 9]], [[-0.4, -1, 0.5, 20], [0.4, -1, 0.5, 29]]]).s.length === 2, 't-Strich bleibt');
+const zz = decodeGlyph({ s: [[0, 0, 50, 0, 10, 0, 50, 5, 0, 0, 50, 6, 10, 0, 50, 7, 20, 0, 50, 9]], w: 20 });
+ok(zz.strokes[0].length === 3, 'doppelte Zickzack-Punkte entfernt');
+const old = decodeGlyph({ s: [aBody.flatMap(([x, y, p, t]) => [Math.round((x + 0.3) * 100), y * 100, p * 100, t]), [170, -40, 50, 300]], w: 170 });
+ok(old.strokes.length === 1 && Math.abs(old.w - 0.95) < 1e-9 && Math.min(...old.strokes[0].map(q => q[0])) === 0, 'gespeichertes Zeichen mit Tupfer: beim Laden bereinigt');
 ok(encodeGlyph([]) === null && encodeGlyph([[[NaN, 1]]]) === null, 'leere Glyphe abgelehnt');
 ok(simplify([[0, 0], [1, 0.001], [2, 0], [3, 5]], 0.1).length === 3, 'Punkte vereinfacht');
 ok(simplify([[0, 0], [1, 1], [2, 0], [1, -1], [0, 0]], 0.1).length >= 4, 'geschlossener kleiner Kreis (Punkt) bleibt erhalten');
