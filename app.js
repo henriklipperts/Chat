@@ -101,6 +101,7 @@ const ICONS = {
   trophy: '<path d="M8 21h8"/><line x1="12" y1="17" x2="12" y2="21"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a4 4 0 0 1-3 3.9"/><path d="M7 5H4v2a4 4 0 0 0 3 3.9"/>',
   expand: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
   shrink: '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>',
+  pen: '<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
 };
 function ico(name) {
@@ -995,7 +996,15 @@ const rankCtx = () => ({
   sb: S.sb, me: S.me, mk, iconBtn, toast, avatar, users: S.users, userOf, lsGet, lsSet,
   openProfile: id => openProfile(id), allUsers, allIds: () => ALLU.ids, crowns: () => CROWN,
 });
+// Schrift-Tab (hw.js, hw.css): eigene Handschrift aufnehmen, Text damit setzen, PDF/.goodnotes aufs Gerät
+let hwP = null;
+function hwModule() {
+  hwP ||= import('./hw.js').catch(e => { hwP = null; throw e; });
+  return hwP;
+}
+const hwCtx = () => ({ sb: S.sb, me: S.me, mk, ico, iconBtn, toast, openModal, closeModal, lsGet, lsSet });
 const TABS = {
+  hw: () => hwModule().then(m => m.show(hwCtx(), $('#hw'))).catch(e => toast('Schrift konnte nicht geladen werden: ' + (e.message || e))),
   rank: () => rankModule().then(m => m.show(rankCtx(), $('#rank'))).catch(e => toast('Rangliste konnte nicht geladen werden: ' + (e.message || e))),
   games: () => gamesModule().then(m => m.show()).catch(e => toast('Spiele konnten nicht geladen werden: ' + (e.message || e))),
   sb: () => soundsModule().then(m => m.show()).catch(e => toast('Soundboard konnte nicht geladen werden: ' + (e.message || e))),
@@ -1005,6 +1014,7 @@ const TABS = {
 const TABS_HIDE = {
   vid: () => videosP?.then(m => m.hide()).catch(() => {}),
   games: () => gamesP?.then(m => m.hide()).catch(() => {}),
+  hw: () => hwP?.then(m => m.hide()).catch(() => {}),
 };
 /* ---------- Videoanrufe (calls.js, nach dem Start geladen, damit eingehende Anrufe klingeln) ---------- */
 let callsP = null;

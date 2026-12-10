@@ -850,3 +850,26 @@ Leerzeichen weiter. Profilbild- und Gruppenbild-Buchstabe zeigen ein ganzes Emoj
 optional `supabase functions deploy send-push --no-verify-jwt` (die alte Version erkennt die übrigen Erwähnungen auch).
 Ohne die Migration gelten in der App die alten Regeln.
 Tests: `tests/sql/68-display-name-tests.sql` (in `run.sh`), `node tests/smoke/names.mjs [--shots ordner]`.
+
+## Schrift: Text in der eigenen Handschrift (`migration-38.sql`)
+
+Tab „Schrift“ (unten rechts). Wie Conwrite: Jeder nimmt seine eigene Handschrift auf, danach setzt die App jeden getippten Text damit.
+
+- **Meine Handschrift:** Jedes Zeichen 3, 4 oder 5 Mal schreiben (je ein Kästchen mit Hilfslinien), mit Finger oder Apple Pencil.
+  Reihenfolge: Kleinbuchstaben, Großbuchstaben, Umlaute/ß, Ziffern, Satzzeichen, Buchstabenpaare (en, er, ch, ei …).
+  Gespeichert werden die Striche mit Druck und Zeit (Finger/Maus: Druck aus dem Tempo). Mit Stift wird die Hand ignoriert.
+  Umlaute ohne eigene Aufnahme entstehen aus a/o/u mit zwei Punkten, ß notfalls als ss, fehlende Zeichen nennt die Vorschau.
+- **Schreiben:** Text eintippen, Vorlage (liniert, liniert mit Rand, kariert, Punkte, blanko), A4/A5/Letter, hoch/quer,
+  Zeilenabstand, Papierfarbe, Tinte, Stiftdicke, Größe, Unruhe, Neigung, Abstände; „Neu würfeln“ für andere Varianten.
+  Langer Text läuft automatisch auf mehrere Seiten. Was echt wirkt: nie zweimal dieselbe Variante hintereinander, Paare als Ganzes,
+  kleine Schwankungen bei Größe, Neigung, Drehung, Grundlinie, Abstand und Form, schiefe/wandernde Zeile, zum Seitenende lockerer.
+- **Export nur aufs Gerät** (Teilen-Menü des Geräts bzw. Download, nichts im Chat):
+  - `.goodnotes`: komplett im Browser gebaut (`hw-goodnotes.js`, nach goodnotes-codec, MIT). Jeder Strich ist Kugelschreiber-Tinte
+    und in GoodNotes einzeln radierbar; das Papier liegt als PDF-Hintergrund darunter. Format inoffiziell: kann sich mit GoodNotes-Updates ändern.
+  - PDF (`hw-pdf.js`): Vektoren, Strichbreite folgt dem Druck. In GoodNotes nur Hintergrund, nicht radierbar.
+- **Privat:** `hw_glyphs`/`hw_profile` ohne Tabellenrechte, nur `hw_font`, `hw_stamp`, `hw_glyph_add`, `hw_glyph_delete`, `hw_glyph_clear`,
+  `hw_settings_set`, alle nur fürs eigene Konto (auch der Admin sieht nichts). Grenzen: 12 Varianten je Zeichen, 1500 Zeichen, 40 Striche/24 KB je Zeichen.
+  Ohne migration-38 bleibt die Handschrift nur auf dem Gerät (localStorage).
+- Dateien: `hw.js`, `hw.css`, `hw-engine.js` (Textsatz), `hw-paper.js` (Vorlagen), `hw-pdf.js`, `hw-goodnotes.js`.
+- Tests: `node tests/unit/hw.test.mjs [--out ordner]` (prüft die .goodnotes-Datei gegen den Aufbau eines echten GoodNotes-Exports),
+  `node tests/smoke/handschrift.mjs`, `tests/sql/72-handschrift-tests.sql`.
