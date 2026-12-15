@@ -5,11 +5,14 @@
 //   * „Schreiben“: Text eintippen, Seitenvorlage und Stift wählen, Vorschau aller Seiten, Export aufs Gerät:
 //     PDF (sieht überall gleich aus) und .goodnotes (jeder Strich ist echte, radierbare Tinte in GoodNotes).
 //     Nichts davon wird im Chat geteilt.
+//   * „KI-Hilfe“ (hw-ki.js, migration-39.sql): Aufgabe per Text oder Foto, Google Gemini schreibt die Lösung,
+//     nach dem Bearbeiten geht sie mit „In Handschrift“ ins Textfeld.
 // Rechnen: hw-engine.js (Textsatz), hw-paper.js (Vorlagen), hw-pdf.js, hw-goodnotes.js. Wird erst beim Öffnen geladen.
 import { GROUPS, ALL_KEYS, LOWER, fontReport, encodeGlyph, decodeGlyph, layout, progress, DEFAULTS } from './hw-engine.js';
 import { SIZES, PATTERNS, SPACINGS, PAPERS, DEFAULT_PAGE, geometry, paperOps, drawPaper } from './hw-paper.js';
 import { inkOps, buildPdf } from './hw-pdf.js';
 import { buildGoodnotes, SCALE } from './hw-goodnotes.js';
+import { kiCard } from './hw-ki.js';
 
 let C = null, root = null;
 const INKS = {
@@ -182,6 +185,14 @@ function drawWrite(wrap) {
     wrap.append(c);
     if (!pr.basic) return;
   }
+  // KI-Hilfe (hw-ki.js, migration-39): fertiger Text landet im Textfeld unten
+  wrap.append(kiCard(C, { card, btn, select, onUse: (text, paper) => {
+    C.lsSet('hw-text', text); H.result = null; H.page = 0;
+    if (paper && H.set.pattern !== paper) { H.set.pattern = paper; saveSettings(); }
+    draw();
+    requestAnimationFrame(() => root.querySelector('.hw-prev')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    C.toast('In deiner Handschrift: unten ansehen und speichern');
+  } }));
   // Text
   const tc = card('Text');
   const ta = C.mk('textarea', 'hw-text'); ta.rows = 6; ta.maxLength = 20000; ta.placeholder = 'Hier deinen Text eintippen oder einfügen …';

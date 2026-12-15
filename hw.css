@@ -93,3 +93,25 @@ body.hw-recording{overflow:hidden}
 .hw-tile.warn{border-color:rgba(214,47,63,.55)}
 .hw-mini.unused{border-color:var(--danger);opacity:.85}
 .hw-why{position:absolute;left:0;right:0;bottom:1px;text-align:center;font-size:9.5px;font-weight:700;color:var(--danger);line-height:1.1;pointer-events:none}
+
+/* KI-Hilfe (hw-ki.js) */
+.hw-ki{padding:4px 14px}
+.hw-kidet > summary{gap:10px;min-height:46px;flex-wrap:wrap}
+.hw-kit{font:700 17px/1.25 var(--display);color:var(--ink)}
+.hw-kileft{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums}
+.hw-kibody{display:flex;flex-direction:column;gap:10px;padding:2px 0 12px}
+.hw-kibody > .hw-grid{margin-top:0}
+.hw-kitask{min-height:96px}
+.hw-kiphoto{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hw-kithumb{position:relative;flex:none}
+.hw-kithumb img{display:block;height:72px;max-width:140px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.hw-kithumb .icon{position:absolute;top:-8px;right:-8px;width:26px;height:26px;background:var(--card);border:1px solid var(--line2)}
+.hw-kithumb .icon .ico{width:14px;height:14px}
+.hw-kigo:disabled,.hw-kiacts button:disabled{opacity:.55;pointer-events:none}
+.hw-kierr{margin:0;padding:10px 12px;border-radius:var(--r-s);background:rgba(214,47,63,.1);color:var(--danger);font-size:14px;line-height:1.45}
+.hw-kires{display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid var(--line);scroll-margin-top:10px}
+.hw-kires h3{margin:6px 0 0;font:700 15px/1.25 var(--display)}
+.hw-kiout{min-height:200px}
+.hw-kiacts{display:flex;gap:8px;flex-wrap:wrap}
+.hw-kipaper{display:flex;align-items:center;gap:8px;font-size:14px;min-height:36px}
+.hw-kipaper input{width:18px;height:18px;accent-color:var(--accent)}

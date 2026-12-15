@@ -210,7 +210,7 @@ function drawOverview(wrap, s) {
     li.append(t, chev()); li.onclick = () => openGroup(g.id); top.append(li);
   });
   const two = C.mk('div', 'adm-two'); two.append(top, mix); wrap.append(two);
-  wrap.append(callCard());
+  wrap.append(callCard(), kiCard());
   const b = wrap.closest('.adm-body'); if (b) b.scrollTop = y;
 }
 // Videoanrufe: Höchstzahl der Personen pro Anruf (migration-17.sql)
@@ -240,6 +240,48 @@ function callCard() {
     catch (e) { C.toast(errText(e)); }
     finally { sel.disabled = false; }
   };
+  return card;
+}
+// KI-Hilfe im Tab „Schrift“ (migration-39.sql, Edge Function schrift-ki): Ein/Aus, Anfragen pro Person und Tag, Modell
+const KI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
+function kiCard() {
+  const card = C.mk('div', 'adm-card adm-call adm-ki');
+  card.append(C.mk('h4', null, 'KI im Tab „Schrift“'));
+  const note = C.mk('p', 'adm-note', 'Lädt …');
+  card.append(note);
+  const draw = d => {
+    card.replaceChildren(C.mk('h4', null, 'KI im Tab „Schrift“'));
+    const on = C.mk('label', 'adm-callrow');
+    const cb = C.mk('input'); cb.type = 'checkbox'; cb.checked = !!d.enabled; cb.className = 'adm-kion';
+    on.append(C.mk('span', 'grow', 'KI-Hilfe eingeschaltet'), cb);
+    const lim = C.mk('label', 'adm-callrow');
+    const sel = C.mk('select'); sel.className = 'adm-kilimit'; sel.setAttribute('aria-label', 'Anfragen pro Person und Tag');
+    for (const n of [0, 3, 5, 10, 15, 20, 30, 50, 100]) { const o = C.mk('option', null, String(n) + (n === 10 ? ' (Standard)' : '')); o.value = String(n); sel.append(o); }
+    if (![...sel.options].some(o => +o.value === d.limit)) { const o = C.mk('option', null, String(d.limit)); o.value = String(d.limit); sel.append(o); }
+    sel.value = String(d.limit);
+    lim.append(C.mk('span', 'grow', 'Anfragen pro Person und Tag'), sel);
+    const mod = C.mk('label', 'adm-callrow');
+    const inp = C.mk('input'); inp.className = 'adm-kimodel'; inp.value = d.model; inp.setAttribute('list', 'adm-kimodels'); inp.autocapitalize = 'off'; inp.spellcheck = false;
+    inp.setAttribute('aria-label', 'Gemini-Modell');
+    const dl = C.mk('datalist'); dl.id = 'adm-kimodels'; KI_MODELS.forEach(m => { const o = C.mk('option'); o.value = m; dl.append(o); });
+    mod.append(C.mk('span', 'grow', 'Modell'), inp, dl);
+    const use = C.mk('p', 'adm-note', `Heute ${num(d.today)} Anfragen von ${num(d.people_today)} ${d.people_today === 1 ? 'Person' : 'Personen'} · ${num(d.week)} in 7 Tagen`
+      + (d.top?.length ? ' · ' + d.top.map(t => `${t.username} ${t.n}`).join(', ') : ''));
+    const hint = C.mk('p', 'adm-note', 'Kostenloser Gemini-Tarif: Google begrenzt die Anfragen pro Tag für das ganze Projekt (Flash-Lite deutlich mehr als Flash). Ist es aufgebraucht, sehen alle eine freundliche Meldung bis zum nächsten Morgen. Gibt es ein Modell nicht mehr, nimmt die App automatisch das aktuelle Flash-Lite.');
+    card.append(on, lim, mod, use, hint);
+    const save = async args => {
+      cb.disabled = sel.disabled = inp.disabled = true;
+      try { const r = await rpc('admin_ki_set', args); C.toast(r.enabled ? `KI an · ${r.limit} pro Tag · ${r.model}` : 'KI-Hilfe ausgeschaltet'); draw(r); }
+      catch (e) { C.toast(errText(e)); draw(d); }
+    };
+    cb.onchange = () => save({ p_enabled: cb.checked });
+    sel.onchange = () => save({ p_limit: Number(sel.value) });
+    inp.onchange = () => { const v = inp.value.trim().toLowerCase(); if (v && v !== d.model) save({ p_model: v }); else inp.value = d.model; };
+  };
+  rpc('admin_ki_get').then(draw, e => {
+    note.classList.add('bad');
+    note.textContent = /admin_ki_get|PGRST202|schema cache|Funktion fehlt/i.test(errText(e)) ? 'Noch nicht eingerichtet: migration-39.sql im SQL Editor ausführen.' : 'Konnte nicht geladen werden: ' + errText(e);
+  });
   return card;
 }
 function chev() { const s = C.ico('chev'); s.classList.add('adm-chev'); return s; }

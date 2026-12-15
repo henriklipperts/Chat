@@ -873,3 +873,25 @@ Tab „Schrift“ (unten rechts). Wie Conwrite: Jeder nimmt seine eigene Handsch
 - Dateien: `hw.js`, `hw.css`, `hw-engine.js` (Textsatz), `hw-paper.js` (Vorlagen), `hw-pdf.js`, `hw-goodnotes.js`.
 - Tests: `node tests/unit/hw.test.mjs [--out ordner]` (prüft die .goodnotes-Datei gegen den Aufbau eines echten GoodNotes-Exports),
   `node tests/smoke/handschrift.mjs`, `tests/sql/72-handschrift-tests.sql`.
+
+## KI-Hilfe im Tab „Schrift“ (`migration-39.sql`, Edge Function `schrift-ki`)
+
+Oben in „Schreiben“: Aufgabe eintippen oder abfotografieren, Art wählen (Aufsatz/Erörterung, Mathe mit Rechenweg, Vokabeln,
+Zusammenfassung, Protokoll, Fragen beantworten), dazu Klasse, Länge und Ton. Google Gemini (kostenloser Tarif) schreibt einen
+Vorschlag, den man bearbeitet oder mit „Kürzer“, „Länger“, „Anders formulieren“, „Einfacher“ ändern lässt. „In Handschrift“
+übernimmt ihn ins Textfeld und stellt auf Wunsch die passende Vorlage ein (Mathe kariert, Vokabeln/Protokoll liniert mit Rand,
+sonst liniert). Export wie gewohnt als PDF oder .goodnotes.
+
+- **Schlüssel nur auf dem Server:** Die App ruft `schrift-ki` auf, nur dort liegt `GEMINI_API_KEY` (Supabase-Secret).
+- **Tageslimit pro Person** (Standard 10), **Ein/Aus** und **Modell** (Standard `gemini-3.5-flash-lite`, großzügigstes
+  Gratis-Kontingent) im Admin-Bereich → Übersicht → „KI im Tab Schrift“. Gibt es das Modell nicht mehr, probiert die Funktion
+  `gemini-flash-lite-latest`, dann `gemini-flash-latest`. Fehlgeschlagene Anfragen werden zurückgebucht.
+- **Kontingent von Google aufgebraucht:** freundliche Meldung („ab etwa 9 Uhr morgen früh wieder“, Google setzt um Mitternacht
+  pazifischer Zeit zurück).
+- Fotos werden im Browser auf 1600 px verkleinert und nirgends gespeichert. Gespeichert wird nur die Zahl der Anfragen pro Tag (30 Tage).
+- Ohne `migration-39.sql` oder wenn ausgeschaltet, erscheint die Karte nicht.
+
+Einrichten: `migration-39.sql` im SQL Editor ausführen, Schlüssel in Google AI Studio holen, dann
+`supabase secrets set GEMINI_API_KEY=…` und `supabase functions deploy schrift-ki --no-verify-jwt`.
+
+Tests: `tests/sql/73-ki-tests.sql` (in `run.sh`), `node --experimental-strip-types tests/unit/ki.test.mjs`, `node tests/smoke/ki.mjs [--shots ordner]`.
