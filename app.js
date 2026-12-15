@@ -1440,11 +1440,40 @@ function leaveChat() { document.body.classList.remove('in-chat'); S.active = nul
 addEventListener('popstate', () => { if (document.body.classList.contains('in-chat') && !history.state?.chat) leaveChat(); });
 $('#btn-back').onclick = () => { if (history.state?.chat) history.back(); else leaveChat(); };
 
-// Tastatur: sichtbare Höhe als CSS-Variable, damit Chat und Eingabeleiste über der Tastatur bleiben (iOS verkleinert sonst nur den sichtbaren Bereich)
+// Tastatur: sichtbare Höhe als CSS-Variable, damit Chat und Eingabeleiste über der Tastatur bleiben (iOS verkleinert sonst nur den sichtbaren Bereich).
+// Ist die Bildschirmtastatur offen, bekommt <html> die Klasse kb-open: die Tab-Leiste verschwindet (sonst bleibt z. B. auf dem iPad quer
+// über der Tastatur kaum Platz und das Textfeld ist verdeckt) und das Feld mit dem Cursor wird in seinem Bereich sichtbar gescrollt.
+const isTyping = el => !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(el.type)));
+function revealField(el) {
+  if (!el?.isConnected || el !== document.activeElement) return;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (!/(auto|scroll)/.test(cs.overflowY) || p.scrollHeight <= p.clientHeight + 1) continue;
+    const pr = p.getBoundingClientRect(), r = el.getBoundingClientRect(), pad = 12;
+    const room = pr.height - 2 * pad;
+    // Oberkante zeigen; ist das Feld höher als der Platz, wenigstens die ersten Zeilen (dort steht beim Antippen meist der Cursor)
+    if (r.top < pr.top + pad || r.height > room) p.scrollTop += r.top - pr.top - pad;
+    else if (r.bottom > pr.bottom - pad) p.scrollTop += r.bottom - pr.bottom + pad;
+    return;
+  }
+}
 if (window.visualViewport) {
   const vv = window.visualViewport, root = document.documentElement;
-  const upd = () => { if (vv.scale > 1.01) return; root.style.setProperty('--app-h', vv.height + 'px'); root.style.setProperty('--app-top', vv.offsetTop + 'px'); };
+  const full = {};   // größte gesehene Höhe je Breite (= Ausrichtung), falls der Browser auch innerHeight mit der Tastatur verkleinert
+  let kb = false, revT = 0;
+  const upd = () => {
+    if (vv.scale > 1.01) return;
+    const w = Math.round(vv.width), h = vv.height;
+    if (!isTyping(document.activeElement)) full[w] = Math.max(full[w] || 0, h, innerHeight);
+    const base = Math.max(innerHeight, full[w] || 0);
+    const open = isTyping(document.activeElement) && base - h > 120;
+    if (open !== kb) { kb = open; root.classList.toggle('kb-open', open); }
+    root.style.setProperty('--app-h', h + 'px'); root.style.setProperty('--app-top', vv.offsetTop + 'px');
+    if (open) { clearTimeout(revT); revT = setTimeout(() => revealField(document.activeElement), 80); }
+  };
   vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();
+  document.addEventListener('focusin', e => { if (isTyping(e.target)) { upd(); setTimeout(upd, 350); } });
+  document.addEventListener('focusout', () => setTimeout(upd, 60));   // Fokus springt evtl. nur ins nächste Feld
 }
 
 /* ---------- Angepinnte Nachrichten ---------- */

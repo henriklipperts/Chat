@@ -2,6 +2,8 @@
 #hw{padding:var(--safe-t) var(--safe-r) 0 var(--safe-l)}
 .hw-head,.hw-segwrap{width:100%;max-width:900px;margin:0 auto}
 .hw-segwrap{padding:2px 16px 10px}
+html.kb-open .hw-head{display:none}   /* Tastatur offen: große Überschrift weg, mehr Platz fürs Textfeld */
+html.kb-open .hw-segwrap{padding-top:8px}
 .hw-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 16px 28px}
 .hw-wrap{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .hw-mut{color:var(--mut);margin:0;font-size:14px;line-height:1.45}
