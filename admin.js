@@ -674,7 +674,7 @@ function tabReports(wrap) {
       if (!r.still_there) nm.append(C.mk('span', 'adm-pill', 'schon gelöscht'));
       t.append(nm);
       if (r.snapshot) t.append(C.mk('span', 'stat adm-wrap-text adm-snap', r.kind === 'user' ? '@' + r.snapshot : r.snapshot));
-      else if (r.media_type) t.append(C.mk('span', 'stat', { image: '📷 Foto', audio: '🎤 Sprachnachricht', sound: '🔊 Sound' }[r.media_type] || r.media_type));
+      else if (r.media_type) t.append(C.mk('span', 'stat', { image: '📷 Foto', audio: '🎤 Sprachnachricht', sound: '🔊 Sound', video: '🎬 Video', file: '📎 Datei' }[r.media_type] || r.media_type));
       t.append(C.mk('span', 'stat', `${r.kind === 'user' ? 'Person' : 'Von'}: ${r.target_name || 'gelöschtes Konto'} · Grund: ${r.reason || '–'}`));
       t.append(C.mk('span', 'stat', `gemeldet von ${r.reporter || 'gelöschtem Konto'} · ${fmtRel(r.created_at)}${r.resolved_at ? ' · erledigt ' + fmtRel(r.resolved_at) + (r.action === 'delete' ? ' (gelöscht)' : '') : ''}`));
       li.append(t);
@@ -716,7 +716,7 @@ function tabLog(wrap) {
       const top = C.mk('div', 'adm-logtop'); top.append(C.mk('b', null, ACTIONS[l.action] || l.action), C.mk('span', 'stat', fmtDateTime(l.created_at)));
       li.append(top);
       let target = '';
-      if (l.action === 'delete_message') target = `in „${d.room_name || '?'}“ von ${d.author || '?'}${d.media_type ? ' (' + (d.media_type === 'image' ? 'Bild' : 'Audio') + ')' : ''}`;
+      if (l.action === 'delete_message') target = `in „${d.room_name || '?'}“ von ${d.author || '?'}${d.media_type ? ' (' + ({ image: 'Bild', video: 'Video', file: 'Datei' }[d.media_type] || 'Audio') + ')' : ''}`;
       else if (l.action === 'remove_member') target = `${d.username || '?'} aus „${d.room_name || '?'}“`;
       else if (l.action === 'ban_user') target = `${d.username || '?'}${d.reason ? ' · Grund: ' + d.reason : ''}`;
       else if (l.action === 'unban_user') target = d.username || '?';
@@ -1248,7 +1248,19 @@ function msgEl(G, m, first, last) {
     mediaUrl(m.media_path).then(url => { if (url) au.src = url; });
     au.onclick = ev => ev.stopPropagation(); b.append(au);
   } else if (m.media_type === 'sound') b.append(C.mk('div', 'body', '🔊 ' + (m.body || 'Sound')));
-  else if (m.media_type) b.append(C.mk('div', 'ph', m.media_type === 'image' ? '📷 Bild nicht verfügbar' : '🎤 Audio nicht verfügbar'));
+  else if (m.media_type === 'video' && m.media?.length) {   // Video (migration-43.sql)
+    const it = m.media.find(x => x?.k !== 'poster'), po = m.media.find(x => x?.k === 'poster');
+    const v = C.mk('video', 'adm-vid'); v.controls = true; v.preload = 'none'; v.playsInline = true;
+    if (it?.p) mediaUrl(it.p).then(url => { if (url) v.src = url; });
+    if (po?.p) mediaUrl(po.p).then(url => { if (url) v.poster = url; });
+    v.onclick = ev => ev.stopPropagation(); b.append(v);
+  } else if (m.media_type === 'file' && m.media?.length) {   // Datei (migration-43.sql)
+    const it = m.media[0], a = C.mk('a', 'ff'); a.target = '_blank'; a.rel = 'noopener'; a.href = '#';
+    a.append(C.mk('span', 'ff-ic', '📎')); const meta = C.mk('span', 'ff-meta'); meta.append(C.mk('b', null, it.n || 'Datei'), C.mk('small', null, 'Öffnen')); a.append(meta);
+    if (it.p) mediaUrl(it.p).then(url => { if (url) a.href = url; });
+    a.onclick = ev => ev.stopPropagation(); b.append(a);
+  }
+  else if (m.media_type) b.append(C.mk('div', 'ph', m.media_type === 'image' ? '📷 Bild nicht verfügbar' : m.media_type === 'video' ? '🎬 Video nicht verfügbar' : m.media_type === 'file' ? '📎 Datei nicht verfügbar' : '🎤 Audio nicht verfügbar'));
   if (m.body && m.media_type !== 'sound') b.append(C.mk('div', 'body' + (C.isSysMsg(m.body) ? ' sys' : ''), m.body));
   const tm = C.mk('div', 'time');
   if (m.pinned) { const pm = C.mk('span', 'pinmark'); pm.append(C.ico('pin')); tm.append(pm); }

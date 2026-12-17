@@ -6,6 +6,7 @@ import { parseVideoLink, ownVideoId } from './video-links.js';
 import { initPolls, loadRoomPolls, pollCard, isPollText, canDeletePoll, deletePoll, openCreatePoll, pauseLive as pausePolls, resumeLive as resumePolls } from './polls.js';
 import { initExtras, popMenu, initMentions, initSwipe, mentionText, mentionsMe, openForward, canForward, cleanName, nameLen, firstGlyph, LOGIN_RE } from './extras.js';
 import { initVoice, voicePlayer, waveRecorder, liveWave } from './voice.js';
+import { initFiles, prepFile, prepVideo, cancelPrep, isVideoFile, upload as uploadAtt, mediaRow, tempFields, previewText as attPreview, videoEl, fileEl, draftChip, friendlyError } from './files.js';
 import { initTour, runTours, startTour, tours as tourList } from './tour.js';
 import { initFragen, check as checkFragen, pauseLive as pauseFragen, resumeLive as resumeFragen, preview as previewFrage } from './fragen.js';
 import { initStreaks, readCache as readStreakCache, clearCache as clearStreakCache, load as loadStreaks, badge as streakBadge, text as streakText, onMessage as streakMsg } from './streaks.js';
@@ -101,6 +102,7 @@ const ICONS = {
   shrink: '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>',
   pen: '<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
 };
 function ico(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -130,14 +132,10 @@ const CTX = {
   avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
   myProfile: () => S.profile,
   decor: () => DECOR, refreshAwards: () => { DECOR.at = 0; loadCrowns(true); loadDecor(true); }, openSettings: () => $('#btn-set').click(),
-  // Status (status.js, migration-37.sql)
-  compress: (f, max, q) => compress(f, max, q), signed: (p, b) => mediaUrl(p, b), renderRooms: () => renderRooms(),
-  afterDm: async () => { await loadRooms(); renderRooms(); },
 };
-// Status wie bei WhatsApp (status.js, migration-37.sql): Leiste oben in der Chatliste
-let statusMod = null, statusP = null;
-const statusModule = () => (statusP ||= import('./status.js').then(m => (statusMod = m)));
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
+// Dateien und Videos (files.js, migration-43.sql)
+initFiles({ sb: () => S.sb, mk, toast: t => toast(t), uuid, mediaUrl: p => mediaUrl(p), cachedUrl: p => cachedUrl(p), iconBtn, isSysMsg: b => isSysMsg(b) });
 // Flammen in Privatchats (streaks.js, migration-35.sql)
 initStreaks({
   get sb() { return S.sb; }, me: () => S.me,
@@ -351,6 +349,7 @@ function updateTitle() {
 function previewText(m) {
   if (m.media_type === 'audio') return '🎤 Sprachnachricht';
   if (m.media_type === 'sound') return '🔊 ' + (m.body || 'Sound');
+  if (m.media_type === 'video' || m.media_type === 'file') return attPreview(m);
   if (m.media_type === 'image') {
     const n = Array.isArray(m.media) ? m.media.length : 1;
     return m.body && !isSysMsg(m.body) ? '📷 ' + m.body : n > 1 ? `📷 ${n} Fotos` : '📷 Foto';
@@ -622,7 +621,7 @@ async function startApp(user, consent) {
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
   await roomsP;
-  statusModule().then(m => { m.init(CTX); renderRooms(); }).catch(() => {});
+  try { localStorage.removeItem('status-v1'); } catch {}   // Rest der entfernten Status-Funktion
   S.hideOnline = lsGet('hide-online:' + user.id, '0') === '1';
   subscribe();
   renderRoomsNow();
@@ -996,7 +995,7 @@ function renderRoomsNow() {
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
     .sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
-  if (!f) { reqEntry(box); statusMod?.strip(box); onlineStrip(box); }
+  if (!f) { reqEntry(box); onlineStrip(box); }
   const add = (title, arr) => { if (!arr.length) return; box.append(mk('div', 'sect', title)); arr.forEach(r => box.append(roomItem(r))); };
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
@@ -1290,7 +1289,7 @@ function renderHeader() {
   const fl = r.kind === 'dm' && !r.req && streakBadge(r.id, 't-streak');
   if (fl) { fl.setAttribute('role', 'button'); fl.tabIndex = 0; fl.onclick = ev => { ev.stopPropagation(); toast('🔥 ' + streakText(r.id)); }; t.append(fl); }
   updateReqBar();
-  const at = r.kind === 'group' ? 'Fotos, Umfrage oder Spiel' : 'Fotos oder Spiel'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
+  const at = r.kind === 'group' ? 'Fotos, Video, Datei, Umfrage oder Spiel' : 'Fotos, Video, Datei oder Spiel'; $('#btn-attach').title = at; $('#btn-attach').setAttribute('aria-label', at);
   updateSub();
 }
 function updateSub() {
@@ -1500,6 +1499,8 @@ function updDown(d = distBottom()) {
 function carryOver(o, n) {
   const a = o.querySelector('audio'), na = n.querySelector('audio');
   if (a && na && (a.currentTime > 0 || !a.paused)) na.replaceWith(a);
+  const v = o.querySelector('.fv video'), nv = n.querySelector('.fv video');   // laufendes Video nicht neu starten
+  if (v && nv && v.dataset.p && (v.currentTime > 0 || !v.paused)) nv.replaceWith(v);
   const oi = o.querySelectorAll('img.pic'), ni = n.querySelectorAll('img.pic');
   if (oi.length === ni.length) oi.forEach((im, k) => { if (im.complete && im.naturalWidth && im.dataset.p && im.dataset.p === ni[k].dataset.p) { im.onclick = ni[k].onclick; ni[k].replaceWith(im); } });
 }
@@ -1715,7 +1716,7 @@ async function loadQuote(id) {
   S.msgs.filter(x => sameId(x.reply_to, id)).forEach(x => patchMsg(x));
 }
 
-// Antwort auf einen Status (migration-37.sql): kleines Zitat über der Nachricht
+// Antwort auf einen Status (migration-37.sql, Status-Funktion entfernt): alte Antworten zeigen weiter ihr Zitat
 function statusQuote(r) {
   const own = r.o === S.me?.id, q = mk('div', 'quote st-quote');
   q.append(mk('b', null, own ? 'Antwort auf deinen Status' : `Antwort auf den Status von ${S.users.get(r.o)?.username || '…'}`),
@@ -1741,6 +1742,8 @@ function msgEl(m, first, last) {
   }
   if (m.status_ref && typeof m.status_ref === 'object') b.append(statusQuote(m.status_ref));
   if (m.media_type === 'image' && mediaList(m).length) b.append(picsEl(m));
+  else if (m.media_type === 'video') b.append(videoEl(m));
+  else if (m.media_type === 'file') b.append(fileEl(m));
   else if (m.media_type === 'audio' && m._local) {   // eigene Sprachnachricht, noch nicht gesendet
     const au = mk('audio'); au.controls = true; au.preload = 'none'; au.src = m._local;
     au.onclick = ev => ev.stopPropagation(); b.append(au);
@@ -1804,7 +1807,7 @@ function msgEl(m, first, last) {
       ev.stopPropagation(); el.classList.remove('sel');
       videosModule().then(mod => mod.postLink(videoCtx(), $('#vid'), vl.url)).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
     }));
-    if (mine && m.body && !poll && !m.game_id && !m.imp_id && !m.call_id && (!m.media_type || m.media_type === 'image')) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (mine && m.body && !poll && !m.game_id && !m.imp_id && !m.call_id && (!m.media_type || ['image', 'video', 'file'].includes(m.media_type))) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
     if (!mine && !m.game_id && !m.imp_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
@@ -1815,7 +1818,7 @@ function msgEl(m, first, last) {
   const rxRow = col.querySelector('.rx'); if (rxRow) col.append(rxRow);   // Reaktionen unter der Blase
   el.append(col);
   el.addEventListener('click', ev => {
-    if (ev.target.closest('a, button, audio')) return;
+    if (ev.target.closest('a, button, audio, video')) return;
     document.querySelectorAll('.m.sel').forEach(x => x !== el && x.classList.remove('sel'));
     const on = el.classList.toggle('sel');
     // Die Leiste schwebt über der Blase (verschiebt nichts). Ganz oben im Chat ist dafür kein Platz: dann darunter.
@@ -1898,13 +1901,13 @@ initMentions(inp);
 initSwipe($('#msgs'), id => { const m = findMsg(id); if (m && !m._state && !S.banned) setReply(m); });
 // Auf schmalen Bildschirmen reicht der Platz bei 16 px Schrift nicht für den langen Platzhalter
 const narrowMq = matchMedia('(max-width:430px)');
-const setPlaceholder = () => { inp.placeholder = DRAFT.items.length ? (narrowMq.matches ? 'Text…' : 'Text zu den Fotos…') : narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
+const setPlaceholder = () => { inp.placeholder = DRAFT.att ? (narrowMq.matches ? 'Text…' : DRAFT.att.kind === 'video' ? 'Text zum Video…' : 'Text zur Datei…') : DRAFT.items.length ? (narrowMq.matches ? 'Text…' : 'Text zu den Fotos…') : narrowMq.matches ? 'Nachricht…' : 'Nachricht schreiben…'; };
 // Feld wächst mit dem Text bis zur max-height aus dem CSS (5 Zeilen). Mit Text (oder Fotos) zeigt die Leiste „Senden“, ohne das Mikrofon.
 function autosize() {
   inp.style.height = 'auto';
   const mh = parseFloat(getComputedStyle(inp).maxHeight) || 140, border = inp.offsetHeight - inp.clientHeight;
   inp.style.height = Math.min(inp.scrollHeight + border, mh) + 'px';
-  $('#composer').classList.toggle('has-text', !!inp.value.trim() || DRAFT.items.length > 0);
+  $('#composer').classList.toggle('has-text', !!inp.value.trim() || DRAFT.items.length > 0 || !!DRAFT.att);
 }
 inp.addEventListener('input', () => { autosize(); sendTyping(); });
 inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && innerWidth >= 760) { e.preventDefault(); send(); } });
@@ -1914,6 +1917,14 @@ async function send() {
   if (!S.active || S.banned) return;
   const body = inp.value.trim();
   if (S.editing) return saveEdit(body);
+  const att = DRAFT.att;
+  if (att) {   // Video oder Datei: sofort als Nachricht zeigen, verkleinern/hochladen läuft in der Warteschlange
+    DRAFT.att = null; drawDraft();
+    const t = newTemp({ body, ...tempFields(att) });
+    inp.value = ''; autosize(); setPlaceholder();
+    S.replyTo = null; $('#replybar').classList.add('hidden');
+    return enqueue(t);
+  }
   let photos = DRAFT.items.length ? DRAFT.items.splice(0) : null;
   if (photos) { drawDraft(); await Promise.all(photos.map(p => p.ready)); photos = photos.filter(p => p.url); if (!photos.length) photos = null; }
   if (!body && !photos) return;
@@ -1993,7 +2004,7 @@ function retrySend(roomId) {
 addEventListener('online', () => retrySend());
 function discardTemp(t) {
   if (t._state === 'sending' && SQ.busy && SQ.items.find(x => x._state === 'sending') === t) return toast('Wird gerade gesendet…');
-  SQ.items = SQ.items.filter(x => x !== t);
+  SQ.items = SQ.items.filter(x => x !== t); cancelPrep(t._att);
   const up = (t.media || []).map(x => x.p).filter(Boolean).concat(t._uploaded || []);
   if (up.length) S.sb.storage.from('chat-media').remove(up).catch?.(() => {});
   removeMsgs([t.id]);
@@ -2008,6 +2019,7 @@ async function insertMsg(row) {
 }
 async function deliver(t) {
   if (t._files) await uploadPhotos(t);
+  if (t._att) await uploadAtt(t);
   if (t._blob && !t.media_path) {   // Sprachnachricht
     const path = `${t.room_id}/${uuid()}.${t._ext}`;
     const { error } = await S.sb.storage.from('chat-media').upload(path, t._blob, { contentType: t._blob.type || undefined });
@@ -2017,10 +2029,11 @@ async function deliver(t) {
   const row = { room_id: t.room_id, user_id: t.user_id, body: t.body, reply_to: t.reply_to, media_type: t.media_type, media_path: t.media_path };
   if (t._extra) Object.assign(row, t._extra);
   if (S.mig12 === false && t.media && t.media.length > 1) return deliverSplit(t, row);
-  if (S.mig12 !== false) { row.client_id = t.client_id; if (t.media) row.media = t.media.map(({ p, w, h }) => (w && h ? { p, w, h } : { p })); }
+  if (S.mig12 !== false) { row.client_id = t.client_id; if (t._att) row.media = mediaRow(t); else if (t.media) row.media = t.media.map(({ p, w, h }) => (w && h ? { p, w, h } : { p })); }
   let data;
   try { data = await insertMsg(row); }
   catch (e) {
+    if (t._att) { const f = friendlyError(e); if (f) throw new Error(f); }
     if (t._extra && Object.keys(t._extra).length && isMissingColumn(e) && !missingCol(e)) { t._extra = null; return deliver(t); }   // migration-11.sql fehlt
     if (!missingCol(e) || S.mig12 === false) throw e;
     S.mig12 = false;   // migration-12.sql fehlt noch: ohne die neuen Spalten senden
@@ -2058,7 +2071,7 @@ function confirmTemp(t, data) {
 
 /* ---------- Fotos: auswählen, Vorschau, hochladen ---------- */
 const MAX_PHOTOS = 10;
-const DRAFT = { items: [] };   // { id, file, url (kleines Vorschaubild), w, h, blob? }
+const DRAFT = { items: [], att: null };   // items: { id, file, url (kleines Vorschaubild), w, h, blob? }; att: ein Video oder eine Datei (files.js)
 setPlaceholder(); narrowMq.addEventListener?.('change', setPlaceholder);
 function compressInfo(file, max, q) {
   return loadImg(file).then(img => {
@@ -2072,6 +2085,7 @@ function compressInfo(file, max, q) {
 async function addPhotos(files) {
   if (!S.active || S.banned) return;
   if (S.editing) return toast('Erst die Bearbeitung abschließen.');
+  if (DRAFT.att) return toast('Erst das Video bzw. die Datei senden oder entfernen.');
   const list = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name || ''));
   const room = MAX_PHOTOS - DRAFT.items.length;
   if (!room) return toast(`Höchstens ${MAX_PHOTOS} Fotos pro Nachricht.`);
@@ -2086,8 +2100,9 @@ async function addPhotos(files) {
 }
 function drawDraft() {
   const bar = $('#attachbar'), n = DRAFT.items.length;
-  bar.classList.toggle('hidden', !n);
+  bar.classList.toggle('hidden', !n && !DRAFT.att);
   bar.replaceChildren();
+  if (DRAFT.att) { const a = DRAFT.att; bar.append(draftChip(a, () => { cancelPrep(a); DRAFT.att = null; drawDraft(); })); autosize(); setPlaceholder(); return; }
   DRAFT.items.forEach(it => {
     const t = mk('div', 'att' + (it.url ? '' : ' loading'));
     if (it.url) { const im = mk('img'); im.src = it.url; im.alt = ''; t.append(im); }
@@ -2098,7 +2113,22 @@ function drawDraft() {
   if (n) bar.append(mk('span', 'att-n', `${n}/${MAX_PHOTOS}`));
   autosize(); setPlaceholder();
 }
-function clearDraft() { if (DRAFT.items.length) { DRAFT.items = []; drawDraft(); } }
+function clearDraft() { if (DRAFT.att) { cancelPrep(DRAFT.att); DRAFT.att = null; } if (DRAFT.items.length) DRAFT.items = []; drawDraft(); }
+// Ein Video oder eine Datei auswählen (ersetzt nichts: erst senden oder entfernen)
+function addAttachment(file, asVideo) {
+  if (!S.active || S.banned || !file) return;
+  if (S.editing) return toast('Erst die Bearbeitung abschließen.');
+  if (DRAFT.items.length || DRAFT.att) return toast(DRAFT.att ? 'Erst das Video bzw. die Datei senden oder entfernen.' : 'Erst die Fotos senden oder entfernen.');
+  let a;
+  try { a = asVideo ?? isVideoFile(file) ? prepVideo(file, () => { if (DRAFT.att === a) drawDraft(); }) : prepFile(file); } catch (e) { return toast(e.message || String(e)); }
+  DRAFT.att = a; drawDraft();
+  a.ready.then(() => { if (DRAFT.att === a) drawDraft(); }, e => {
+    if (a.cancelled) return;
+    if (DRAFT.att === a) { DRAFT.att = null; drawDraft(); }
+    toast(e?.message && e.message !== 'abgebrochen' ? e.message : 'Das Video konnte nicht vorbereitet werden.');
+  });
+  inp.focus?.({ preventScroll: true });
+}
 function setPhoto(t, k, st) {
   t.media[k].st = st;
   if (S.active !== t.room_id) return;
@@ -2131,16 +2161,21 @@ async function uploadPhotos(t) {
 $('#btn-attach').onclick = ev => {
   const r = S.rooms.get(S.active); if (!r) return;
   ev.stopPropagation();
-  const items = [['camera', 'Fotos', () => $('#file-img').click()]];
+  const items = [['camera', 'Fotos', () => $('#file-img').click()], ['film', 'Video', () => $('#file-vid').click()], ['file', 'Datei', () => $('#file-doc').click()]];
   if (r.kind === 'group') items.push(['poll', 'Umfrage', () => openCreatePoll(r.id)]);
   items.push(['game', 'Spiel', () => openGameStart(r.id)]);
   popMenu(ev.currentTarget, items);
 };
 $('#file-img').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addPhotos(fs); };
+$('#file-vid').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) addAttachment(f, true); };
+$('#file-doc').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) addAttachment(f, isVideoFile(f)); };
+// Fotos → Fotoliste, alles andere (ein Video oder eine Datei) → addAttachment
+const isPhotoFile = f => /^image\/(jpeg|png|gif|webp|heic|heif)$/.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name || '');
+function addDropped(fs) { const ph = fs.filter(isPhotoFile), rest = fs.filter(f => !isPhotoFile(f)); if (ph.length) addPhotos(ph); else if (rest.length) { if (rest.length > 1) toast('Es geht immer eine Datei pro Nachricht.'); addAttachment(rest[0]); } }
 // Fotos einfügen (Zwischenablage) und auf den Chat ziehen (Computer)
-inp.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); addPhotos(fs); } });
+inp.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addDropped(fs); } });
 $('#chat').addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
-$('#chat').addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) { e.preventDefault(); addPhotos(fs); } });
+$('#chat').addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) { e.preventDefault(); addDropped(fs); } });
 
 /* ---------- Sprache senden ---------- */
 // extra: zusätzliche Spalten (Sprachnachricht: Dauer und Wellenform, migration-11.sql). Fehlen sie, wird ohne sie gesendet.

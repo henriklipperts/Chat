@@ -130,6 +130,8 @@ Deno.serve(async (req) => {
   const body = m.media_type === "image" ? (m.body ? `📷 ${clip(m.body)}` : nPics > 1 ? `📷 ${nPics} Fotos` : "📷 Foto")
     : m.media_type === "audio" ? "🎤 Sprachnachricht"
     : m.media_type === "sound" ? `🔊 ${clip(m.body ?? "Sound")}`
+    : m.media_type === "video" ? (m.body ? `🎬 ${clip(m.body)}` : "🎬 Video")
+    : m.media_type === "file" ? `📎 ${clip(m.body || (Array.isArray(m.media) ? String((m.media[0] as { n?: string })?.n ?? "") : "") || "Datei")}`
     : clip(m.body ?? "");
 
   // Bild der Benachrichtigung: Gruppenbild, im Privatchat das Profilbild des Absenders (öffentlicher Bucket "avatars")
