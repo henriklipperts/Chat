@@ -242,8 +242,9 @@ function callCard() {
   };
   return card;
 }
-// KI-Hilfe im Tab „Schrift“ (migration-39.sql, Edge Function schrift-ki): Ein/Aus, Anfragen pro Person und Tag, Modell
-const KI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
+// KI-Hilfe im Tab „Schrift“ (migration-39.sql + migration-40.sql, Edge Function schrift-ki):
+// Ein/Aus, Anfragen pro Person und Tag (Standard: ohne Limit), Modell für getippte Aufgaben und Modell für Fotos
+const KI_MODELS = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
 function kiCard() {
   const card = C.mk('div', 'adm-card adm-call adm-ki');
   card.append(C.mk('h4', null, 'KI im Tab „Schrift“'));
@@ -256,31 +257,41 @@ function kiCard() {
     on.append(C.mk('span', 'grow', 'KI-Hilfe eingeschaltet'), cb);
     const lim = C.mk('label', 'adm-callrow');
     const sel = C.mk('select'); sel.className = 'adm-kilimit'; sel.setAttribute('aria-label', 'Anfragen pro Person und Tag');
-    for (const n of [0, 3, 5, 10, 15, 20, 30, 50, 100]) { const o = C.mk('option', null, String(n) + (n === 10 ? ' (Standard)' : '')); o.value = String(n); sel.append(o); }
-    if (![...sel.options].some(o => +o.value === d.limit)) { const o = C.mk('option', null, String(d.limit)); o.value = String(d.limit); sel.append(o); }
-    sel.value = String(d.limit);
+    const cur = d.limit == null ? -1 : d.limit;
+    for (const n of [-1, 10, 20, 50, 100, 200, 500, 1000, 0]) {
+      const o = C.mk('option', null, n === -1 ? 'ohne Limit (Standard)' : n === 0 ? '0 (niemand)' : String(n)); o.value = String(n); sel.append(o);
+    }
+    if (![...sel.options].some(o => +o.value === cur)) { const o = C.mk('option', null, String(cur)); o.value = String(cur); sel.append(o); }
+    sel.value = String(cur);
     lim.append(C.mk('span', 'grow', 'Anfragen pro Person und Tag'), sel);
-    const mod = C.mk('label', 'adm-callrow');
-    const inp = C.mk('input'); inp.className = 'adm-kimodel'; inp.value = d.model; inp.setAttribute('list', 'adm-kimodels'); inp.autocapitalize = 'off'; inp.spellcheck = false;
-    inp.setAttribute('aria-label', 'Gemini-Modell');
     const dl = C.mk('datalist'); dl.id = 'adm-kimodels'; KI_MODELS.forEach(m => { const o = C.mk('option'); o.value = m; dl.append(o); });
-    mod.append(C.mk('span', 'grow', 'Modell'), inp, dl);
+    const modelRow = (label, cls, value, key) => {
+      const row = C.mk('label', 'adm-callrow');
+      const inp = C.mk('input'); inp.className = cls; inp.value = value || ''; inp.setAttribute('list', 'adm-kimodels'); inp.autocapitalize = 'off'; inp.spellcheck = false;
+      inp.setAttribute('aria-label', label);
+      row.append(C.mk('span', 'grow', label), inp);
+      inp.onchange = () => { const v = inp.value.trim().toLowerCase(); if (v && v !== value) save({ [key]: v }); else inp.value = value || ''; };
+      return [row, inp];
+    };
+    const [mod, inp] = modelRow('Modell für getippte Aufgaben', 'adm-kimodel', d.model, 'p_model');
+    const [pmod, pinp] = modelRow('Modell für Fotos', 'adm-kiphoto', d.photo_model, 'p_photo_model');
     const use = C.mk('p', 'adm-note', `Heute ${num(d.today)} Anfragen von ${num(d.people_today)} ${d.people_today === 1 ? 'Person' : 'Personen'} · ${num(d.week)} in 7 Tagen`
       + (d.top?.length ? ' · ' + d.top.map(t => `${t.username} ${t.n}`).join(', ') : ''));
-    const hint = C.mk('p', 'adm-note', 'Kostenloser Gemini-Tarif: Google begrenzt die Anfragen pro Tag für das ganze Projekt (Flash-Lite deutlich mehr als Flash). Ist es aufgebraucht, sehen alle eine freundliche Meldung bis zum nächsten Morgen. Gibt es ein Modell nicht mehr, nimmt die App automatisch das aktuelle Flash-Lite.');
-    card.append(on, lim, mod, use, hint);
+    const hint = C.mk('p', 'adm-note', 'Kostenloser Gemini-Tarif: Google begrenzt die Anfragen pro Tag für das ganze Projekt. Gemma (getippte Aufgaben) hat etwa 14.400 pro Tag, Flash-Lite (Fotos) etwa 500, Flash nur etwa 20. Ist ein Modell aufgebraucht oder gibt es nicht mehr, nimmt die App automatisch das nächste. Sind alle aufgebraucht, sehen alle eine freundliche Meldung bis zum nächsten Morgen.');
+    card.append(on, lim, mod, pmod, dl, use, hint);
     const save = async args => {
-      cb.disabled = sel.disabled = inp.disabled = true;
-      try { const r = await rpc('admin_ki_set', args); C.toast(r.enabled ? `KI an · ${r.limit} pro Tag · ${r.model}` : 'KI-Hilfe ausgeschaltet'); draw(r); }
-      catch (e) { C.toast(errText(e)); draw(d); }
+      cb.disabled = sel.disabled = inp.disabled = pinp.disabled = true;
+      try {
+        const r = await rpc('admin_ki_set', args);
+        C.toast(r.enabled ? `KI an · ${r.limit == null ? 'ohne Limit' : r.limit + ' pro Tag'} · ${r.model}` : 'KI-Hilfe ausgeschaltet'); draw(r);
+      } catch (e) { C.toast(errText(e)); draw(d); }
     };
     cb.onchange = () => save({ p_enabled: cb.checked });
     sel.onchange = () => save({ p_limit: Number(sel.value) });
-    inp.onchange = () => { const v = inp.value.trim().toLowerCase(); if (v && v !== d.model) save({ p_model: v }); else inp.value = d.model; };
   };
   rpc('admin_ki_get').then(draw, e => {
     note.classList.add('bad');
-    note.textContent = /admin_ki_get|PGRST202|schema cache|Funktion fehlt/i.test(errText(e)) ? 'Noch nicht eingerichtet: migration-39.sql im SQL Editor ausführen.' : 'Konnte nicht geladen werden: ' + errText(e);
+    note.textContent = /admin_ki_get|PGRST202|schema cache|Funktion fehlt/i.test(errText(e)) ? 'Noch nicht eingerichtet: migration-39.sql und migration-40.sql im SQL Editor ausführen.' : 'Konnte nicht geladen werden: ' + errText(e);
   });
   return card;
 }

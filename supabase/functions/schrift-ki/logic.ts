@@ -141,7 +141,9 @@ export function readAnswer(data: any): { text: string } | { error: string; code:
 }
 
 // Fehler von Google in freundliche deutsche Meldungen übersetzen. retry: anderes Modell probieren
-export function mapGeminiError(status: number, body: string): { status: number; code: string; error: string; retry?: boolean } {
+export function mapGeminiError(status: number, body: string, model = ""): { status: number; code: string; error: string; retry?: boolean } {
+  // Gemma kann manches nicht, was Gemini kann (z. B. Fotos): dann einfach das nächste Modell nehmen
+  if (status === 400 && isGemma(model) && !/API key|API_KEY/i.test(body)) return { status: 400, code: "bad", error: "Google konnte die Anfrage nicht verarbeiten. Versuch es noch einmal.", retry: true };
   if (status === 429) {
     const perDay = /PerDay|per day|daily/i.test(body);
     return perDay
@@ -157,7 +159,12 @@ export function mapGeminiError(status: number, body: string): { status: number; 
   return { status: 502, code: "other", error: "Die KI hat gerade ein Problem. Versuch es gleich noch einmal." };
 }
 
-// Modelle in dieser Reihenfolge probieren: eingestelltes, dann die laufend aktualisierten Kurznamen von Google
-export function modelChain(model: string): string[] {
-  return [...new Set([model, "gemini-flash-lite-latest", "gemini-flash-latest"].filter((m) => /^[a-z0-9][a-z0-9.\-]{2,59}$/.test(m)))];
+// Modelle in dieser Reihenfolge probieren (migration-40):
+//   getippte Aufgabe: eingestelltes Textmodell (Gemma, viele Gratis-Anfragen), dann das Fotomodell, dann Googles Kurznamen
+//   mit Foto: gleich das Fotomodell, denn Gemma liest über die Gemini-API gerade keine Fotos
+export const PHOTO_MODEL = "gemini-3.5-flash-lite";
+export function modelChain(model: string, photoModel: string = PHOTO_MODEL, withImage = false): string[] {
+  const list = withImage && isGemma(model) ? [photoModel, model] : [model, photoModel];
+  return [...new Set([...list, "gemini-flash-lite-latest", "gemini-flash-latest"].filter((m) => /^[a-z0-9][a-z0-9.\-]{2,59}$/.test(m ?? "")))];
 }
+export const isGemma = (m: string) => /^gemma-/.test(m ?? "");

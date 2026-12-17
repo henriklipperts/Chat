@@ -140,4 +140,4 @@ body.in-call #app{visibility:hidden}
 .adm-call{margin-top:10px}
 .adm-ki .adm-callrow{min-height:44px}
 .adm-ki .adm-callrow input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
-.adm-kimodel{min-height:40px;width:210px;max-width:55vw;padding:0 10px;border-radius:var(--r-s);border:1px solid var(--line2);background:var(--card2);color:var(--ink);font:inherit}
+.adm-kimodel,.adm-kiphoto{min-height:40px;width:210px;max-width:55vw;padding:0 10px;border-radius:var(--r-s);border:1px solid var(--line2);background:var(--card2);color:var(--ink);font:inherit}
