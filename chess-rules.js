@@ -298,9 +298,42 @@ export function evaluate(p) {
 }
 
 const MATE = 100000;
-function order(p, moves) {
+
+// ---------- Stellungs-Hash (Zobrist, zwei 32-Bit-Hälften → eine Zahl) für Wiederholungen und die Transpositionstabelle ----------
+const ZB = (() => {
+  let x = 0x9e3779b9 | 0;
+  const r = () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return x | 0; };
+  const t = new Int32Array((13 * 64 + 1 + 16 + 65) * 2);
+  for (let i = 0; i < t.length; i++) t[i] = r();
+  return t;
+})();
+const Z_TURN = 13 * 64, Z_CAS = Z_TURN + 1, Z_EP = Z_CAS + 16;
+export function hashPos(p) {
+  let a = 0, c = 0;
   const b = p.b;
-  const sc = m => { const cap = b[mTo(m)]; let v = 0; if (cap) v += 10 * VAL[typeOf(cap)] - VAL[typeOf(b[mFrom(m)])]; if (mPromo(m)) v += VAL[mPromo(m)]; return v; };
+  for (let s = 0; s < 64; s++) { const v = b[s]; if (v) { const i = (v * 64 + s) * 2; a ^= ZB[i]; c ^= ZB[i + 1]; } }
+  if (p.turn === 2) { a ^= ZB[Z_TURN * 2]; c ^= ZB[Z_TURN * 2 + 1]; }
+  const ci = (Z_CAS + p.castling) * 2; a ^= ZB[ci]; c ^= ZB[ci + 1];
+  const ei = (Z_EP + (p.ep + 1)) * 2; a ^= ZB[ei]; c ^= ZB[ei + 1];
+  return (a >>> 0) * 2097152 + ((c >>> 0) & 0x1fffff);
+}
+// Schlüssel (posKey-Text) → Hash, für die Wiederholungen aus der Partie
+function hashKey(k) {
+  const [bs, tc, ep] = k.split('|');
+  return hashPos({ b: bs.split(',').map(Number), turn: Number(tc[0]), castling: castleMask(tc.slice(1).replace('-', '')), ep: Number(ep) });
+}
+
+function order(p, moves, S, ply, ttMove) {
+  const b = p.b, k = S && S.killers[ply], h = S && S.hh;
+  const sc = m => {
+    if (m === ttMove) return 1e9;
+    const cap = b[mTo(m)]; let v = 0;
+    if (cap) v += 1e6 + 10 * VAL[typeOf(cap)] - VAL[typeOf(b[mFrom(m)])];
+    if (mPromo(m)) v += 9e5 + VAL[mPromo(m)];
+    if (!v && k) { if (k[0] === m) v = 8e5; else if (k[1] === m) v = 7e5; }
+    if (!v && h) v = h[m & 4095] || 0;
+    return v;
+  };
   return moves.map(m => [sc(m), m]).sort((a, c) => c[0] - a[0]).map(x => x[1]);
 }
 function quiesce(p, alpha, beta, S, qd) {
@@ -310,6 +343,8 @@ function quiesce(p, alpha, beta, S, qd) {
   if (stand > alpha) alpha = stand;
   if (qd <= 0) return stand;
   for (const m of order(p, legal(p, true))) {
+    // aussichtslose Schlagzüge überspringen (Delta-Pruning)
+    if (!mPromo(m) && stand + VAL[typeOf(p.b[mTo(m)])] + 200 < alpha) continue;
     const u = make(p, m);
     const v = -quiesce(p, -beta, -alpha, S, qd - 1);
     unmake(p, m, u);
@@ -318,58 +353,135 @@ function quiesce(p, alpha, beta, S, qd) {
   }
   return alpha;
 }
-function search(p, depth, alpha, beta, ply, S, hist) {
+const hasPieces = (p) => { const off = p.turn === 1 ? 0 : 6; for (let s = 0; s < 64; s++) { const v = p.b[s] - off; if (v >= KNIGHT && v <= QUEEN) return true; } return false; };
+function search(p, depth, alpha, beta, ply, S, nullOk = true) {
   if ((++S.nodes & 1023) === 0 && Date.now() > S.deadline) S.stop = true;
   if (S.stop) return 0;
+  const hash = hashPos(p);
   if (ply > 0) {
     if (p.half >= 100) return 0;
-    const k = posKey(p); if (hist.includes(k)) return 0;   // Wiederholung = Remis
+    if (S.hist.includes(hash)) return 0;   // Wiederholung = Remis
+  }
+  const chk = inCheck(p);
+  if (chk && ply < 40) depth++;            // Schach: eine Stufe weiter rechnen
+  if (depth <= 0) return S.quiesce ? quiesce(p, alpha, beta, S, 6) : evaluate(p);
+  const e = S.tt.get(hash);
+  if (e && ply > 0 && e.d >= depth && Math.abs(e.v) < MATE - 1000) {
+    if (e.f === 0) return e.v;
+    if (e.f === 1 && e.v >= beta) return e.v;
+    if (e.f === 2 && e.v <= alpha) return e.v;
   }
   const moves = legal(p);
-  if (!moves.length) return inCheck(p) ? -MATE + ply : 0;
-  if (depth <= 0) return S.quiesce ? quiesce(p, alpha, beta, S, 6) : evaluate(p);
-  let best = -Infinity;
-  const k = posKey(p); hist.push(k);
-  const ord = order(p, moves);
-  if (ply === 0 && S.pv >= 0) { const i = ord.indexOf(S.pv); if (i > 0) { ord.splice(i, 1); ord.unshift(S.pv); } }
+  if (!moves.length) return chk ? -MATE + ply : 0;
+  // Null-Zug: selbst wenn ich aussetze, steht es noch ≥ beta → abschneiden
+  if (nullOk && !chk && ply > 0 && depth >= 3 && S.nullMove && hasPieces(p) && evaluate(p) >= beta) {
+    const ep = p.ep; p.ep = -1; p.turn = 3 - p.turn;
+    const v = -search(p, depth - 3, -beta, -beta + 1, ply + 1, S, false);
+    p.turn = 3 - p.turn; p.ep = ep;
+    if (S.stop) return 0;
+    if (v >= beta && Math.abs(v) < MATE - 1000) return beta;
+  }
+  const a0 = alpha;
+  let best = -Infinity, bestM = 0;
+  S.hist.push(hash);
+  const ord = order(p, moves, S, ply, ply === 0 && S.pv >= 0 ? S.pv : e ? e.m : -1);
   for (const m of ord) {
     // an der Wurzel das Fenster um „noise“ weiter lassen, damit alle fast gleich guten Züge einen genauen Wert bekommen
-    const a = ply === 0 && best > -Infinity ? best - S.noise - 1 : alpha;
+    const a = ply === 0 && best > -Infinity ? Math.max(alpha, best) - S.noise - 1 : alpha;
+    const quiet = !p.b[mTo(m)] && !mPromo(m);
     const u = make(p, m);
-    const v = -search(p, depth - 1, -beta, -a, ply + 1, S, hist);
+    const v = -search(p, depth - 1, -beta, -a, ply + 1, S);
     unmake(p, m, u);
     if (S.stop) break;
     if (ply === 0) S.scores.set(m, v);
-    if (v > best) best = v;
+    if (v > best) { best = v; bestM = m; }
     if (v > alpha) alpha = v;
-    if (alpha >= beta) break;
+    if (alpha >= beta) {
+      if (quiet) {
+        const k = S.killers[ply] || (S.killers[ply] = [0, 0]);
+        if (k[0] !== m) { k[1] = k[0]; k[0] = m; }
+        S.hh[m & 4095] += depth * depth;
+      }
+      break;
+    }
   }
-  hist.pop();
+  S.hist.pop();
+  if (!S.stop) {
+    if (S.tt.size > 300000) S.tt.clear();
+    S.tt.set(hash, { d: depth, v: best, f: best <= a0 ? 2 : best >= beta ? 1 : 0, m: bestM });
+  }
   return best;
 }
+function newSearch(ms, keys, noise, opts = {}) {
+  // hist = Pfad aus Stellungs-Hashes (Partie bis vor der aktuellen Stellung + Suchpfad) für Remis durch Wiederholung,
+  // hh = Verlaufs-Heuristik für die Zugreihenfolge, killers = Killerzüge je Tiefe, tt = Transpositionstabelle
+  return { nodes: 0, deadline: Date.now() + ms, stop: false, quiesce: opts.quiesce !== false, scores: new Map(), pv: -1, noise,
+           tt: new Map(), killers: [], nullMove: opts.nullMove !== false, hist: keys.slice(0, -1).map(hashKey), hh: new Int32Array(4096) };
+}
+// Iterative Vertiefung. Gibt { scores: Map(Zug → Wert), best, score, depth } zurück.
+function deepen(p, S, maxDepth) {
+  let scores = null, best = -1, bestV = -Infinity, depth = 0;
+  for (let d = 1; d <= maxDepth; d++) {
+    S.scores = new Map(); S.stop = false;
+    search(p, d, -Infinity, Infinity, 0, S);
+    if (S.stop && scores) break;          // abgebrochene Tiefe verwerfen
+    scores = S.scores; depth = d;
+    bestV = -Infinity; for (const [m, v] of scores) if (v > bestV) { bestV = v; best = m; }
+    S.pv = best;
+    if (Math.abs(bestV) > MATE - 100) break;   // Matt gefunden
+    if (Date.now() > S.deadline) break;
+  }
+  return { scores, best, score: bestV, depth };
+}
 
-// Zug des Computers. level: 'easy' | 'medium' | 'hard'. keys = bisherige Stellungsschlüssel (für Remis durch Wiederholung).
-// Gibt einen UCI-Zug zurück (z. B. 'e2e4') oder null.
+// Computer-Gegner (migration-frei, läuft im Web Worker). Stufen: ältere Namen easy/medium/hard und die Computer b1–b8.
+// depth = höchste Suchtiefe, ms = Bedenkzeit, noise = Spielraum in Centipawns (zufällig unter fast gleich guten Zügen),
+// blunder = Anteil zufälliger Züge, hang = Anteil Züge, bei denen nur 1 Zug tief gerechnet wird (übersieht Drohungen)
+export const BOT_CFG = {
+  b1: { depth: 1, ms: 200, noise: 300, blunder: 0.35, hang: 0.5, quiesce: false },
+  b2: { depth: 1, ms: 300, noise: 160, blunder: 0.15, hang: 0.35 },
+  b3: { depth: 2, ms: 500, noise: 90, blunder: 0.07, hang: 0.2 },
+  b4: { depth: 3, ms: 900, noise: 45, blunder: 0.03, hang: 0.08 },
+  b5: { depth: 4, ms: 1300, noise: 22, blunder: 0, hang: 0.03 },
+  b6: { depth: 6, ms: 1800, noise: 10, blunder: 0, hang: 0 },
+  b7: { depth: 8, ms: 2600, noise: 4, blunder: 0, hang: 0 },
+  b8: { depth: 30, ms: 4000, noise: 0, blunder: 0, hang: 0 },
+};
+const OLD_LEVEL = { easy: 'b2', medium: 'b4', hard: 'b7' };
+export const botCfg = level => BOT_CFG[level] || BOT_CFG[OLD_LEVEL[level]] || BOT_CFG.b4;
+
+// Zug des Computers. keys = bisherige Stellungsschlüssel (für Remis durch Wiederholung). Gibt einen UCI-Zug zurück oder null.
 export function aiMove(pos, level = 'medium', keys = []) {
   const p = clonePos(pos), moves = legal(p);
   if (!moves.length) return null;
   const rnd = a => a[Math.floor(Math.random() * a.length)];
-  const cfg = { easy: { depth: 1, ms: 300, noise: 220, blunder: 0.25 }, medium: { depth: 3, ms: 1500, noise: 25, blunder: 0 }, hard: { depth: 6, ms: 2500, noise: 6, blunder: 0 } }[level] || { depth: 2, ms: 1000, noise: 30, blunder: 0 };
+  const cfg = botCfg(level);
   if (cfg.blunder && Math.random() < cfg.blunder) return uci(rnd(moves));
-  const S = { nodes: 0, deadline: Date.now() + cfg.ms, stop: false, quiesce: level !== 'easy', scores: new Map(), pv: -1, noise: cfg.noise };
-  let scores = null;
-  for (let d = 1; d <= cfg.depth; d++) {
-    S.scores = new Map(); S.stop = false;
-    search(p, d, -Infinity, Infinity, 0, S, keys.slice(0, -1));
-    if (S.stop && scores) break;          // abgebrochene Tiefe verwerfen
-    scores = S.scores;
-    let bestM = -1, bestV = -Infinity; for (const [m, v] of scores) if (v > bestV) { bestV = v; bestM = m; }
-    S.pv = bestM;
-    if (bestV > MATE - 100) break;        // Matt gefunden
-    if (Date.now() > S.deadline) break;
-  }
-  const list = [...scores.entries()];
+  const shallow = cfg.hang && Math.random() < cfg.hang;
+  const S = newSearch(cfg.ms, keys, cfg.noise, { quiesce: cfg.quiesce !== false && !shallow, nullMove: cfg.depth >= 4 });
+  const r = deepen(p, S, shallow ? 1 : cfg.depth);
+  const list = [...r.scores.entries()];
   const top = Math.max(...list.map(x => x[1]));
-  const good = list.filter(x => x[1] >= top - cfg.noise).map(x => x[0]);
+  // Matt nie verschenken: bei einem gefundenen Matt immer den Mattzug
+  const noise = top > MATE - 100 ? 0 : cfg.noise;
+  const good = list.filter(x => x[1] >= top - noise).map(x => x[0]);
   return uci(rnd(good.length ? good : moves));
 }
+
+// Bewertung einer Stellung für Tipp und Analyse. Gibt { best: UCI | null, score, mate, depth } zurück.
+// score in Centipawns aus Sicht von Weiß; mate = Züge bis Matt (positiv: Weiß setzt matt), sonst null.
+export function analyse(pos, keys = [], ms = 400, maxDepth = 30) {
+  const p = clonePos(pos), moves = legal(p);
+  const side = p.turn === 1 ? 1 : -1;
+  if (!moves.length) {
+    const mated = inCheck(p);
+    return { best: null, score: mated ? -side * MATE : 0, mate: mated ? 0 : null, depth: 0, over: true };
+  }
+  const S = newSearch(ms, keys, 0);
+  const r = deepen(p, S, maxDepth);
+  let mate = null;
+  if (Math.abs(r.score) > MATE - 1000) { const plies = MATE - Math.abs(r.score); mate = Math.sign(r.score) * side * Math.ceil(plies / 2); }
+  return { best: r.best >= 0 ? uci(r.best) : null, score: side * r.score, mate, depth: r.depth };
+}
+// Gewinnchance (0–100) für Weiß aus Centipawns (Formel wie bei Lichess)
+export const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1500, Math.min(1500, cp)))) - 1);

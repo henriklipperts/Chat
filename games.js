@@ -537,7 +537,7 @@ export function show() {
   }
   // Snake läuft noch (pausiert): stehen lassen, sonst wäre die Runde weg
   if (T.view === 'snake' && root.querySelector('.sn-wrap .sn-board')) return;
-  if (T.view === 'ai') drawAi(); else if (T.view === 'snake') drawSnake(); else drawHome();
+  if (T.view === 'ai') drawAi(); else if (T.view === 'bots') drawBots(); else if (T.view === 'snake') drawSnake(); else drawHome();
 }
 
 function sec(title, extra) {
@@ -561,6 +561,12 @@ function drawHome() {
   const drawTiles = () => {
     tiles.replaceChildren();
     for (const spec of Object.values(KINDS)) {
+      // Schach: eigene Gegner mit Namen und Stärke (chess-ui.js BOTS), erst auswählen
+      if (spec.chess) {
+        const b = btn('gm-tile', null, () => drawBots());
+        b.append(tileArt(spec), mk('b', null, spec.title), mk('small', null, '8 Gegner von ca. 400 bis 2000'));
+        tiles.append(b); continue;
+      }
       const st = aiStats(spec.kind, T.level);
       const b = btn('gm-tile', null, () => startAi(spec.kind, T.level));
       b.append(tileArt(spec), mk('b', null, spec.title), mk('small', null, st.w + st.l + st.d ? `${st.w} S · ${st.l} N · ${st.d} U` : 'Noch nicht gespielt'));
@@ -570,7 +576,7 @@ function drawHome() {
   drawTiles();
   const cur = loadAi();
   if (cur && cur.status === 'active') {
-    const res = btn('ghost gm-resume', `Weiterspielen: ${KINDS[cur.kind].title} (${levelName(cur.level)})`, () => { T.view = 'ai'; drawAi(); });
+    const res = btn('ghost gm-resume', `Weiterspielen: ${KINDS[cur.kind].title} (${cur.kind === 'chess' ? CS.botLabel(cur.level) : levelName(cur.level)})`, () => { T.view = 'ai'; drawAi(); });
     ai.append(res);
   }
   ai.append(lv, tiles, mk('p', 'hint', 'Ergebnisse gegen den Computer werden nur auf diesem Gerät gezählt.'));
@@ -870,6 +876,19 @@ function finishAi(g, r) {
   if (r.status === 'draw') addStat(g.kind, g.level, 'd');
   else addStat(g.kind, g.level, g.board[g.last] === 1 ? 'w' : 'l');
 }
+// Schach: Gegner wählen (vor der Partie)
+function drawBots() {
+  leaveSnake();
+  T.view = 'bots';
+  const sc = root.querySelector('.gm-scroll'); sc.replaceChildren();
+  const wrap = mk('div', 'gm-wrap gm-ai cs-ai'); sc.append(wrap);
+  const cur = loadAi();
+  CS.drawBotPick(wrap, {
+    fsBtn, stats: aiStats, current: C.lsGet('chess_bot', '') || (cur?.kind === 'chess' ? cur.level : 'b4'),
+    back: () => { T.view = 'home'; drawHome(); },
+    pick: id => { C.lsSet('chess_bot', id); startAi('chess', id); },
+  });
+}
 function drawAi(drop) {
   leaveSnake();
   const g = loadAi(); if (!g) { T.view = 'home'; return drawHome(); }
@@ -879,7 +898,8 @@ function drawAi(drop) {
     return CS.drawAi(wrap, g, {
       fsBtn, load: loadAi, save: saveAi, addStat, stats: aiStats,
       back: () => { T.view = 'home'; drawHome(); },
-      restart: lv => { T.level = lv; C.lsSet('games_level', lv); startAi('chess', lv); },
+      restart: lv => { C.lsSet('chess_bot', lv); startAi('chess', lv); },
+      pick: () => drawBots(),
       redraw: () => { if (T.view === 'ai' && document.body.dataset.tab === 'games' && loadAi()?.kind === 'chess') drawAi(); },
     });
   }

@@ -889,3 +889,20 @@ Person ablaufen lassen und Sieg, Punkte und Elo bekommen, obwohl sie nie mitgesp
 
 Einrichten: `migration-41.sql` im SQL Editor ausführen (nach migration-15 und migration-30; wird eine davon erneut ausgeführt,
 danach migration-41 noch einmal). Tests: `tests/sql/75-fair-games-tests.sql` (in `run.sh`), `node tests/smoke/chess.mjs` (Abschnitt 1e).
+
+## Schach wie im großen Schachportal: Spielgefühl, Push, Spielbericht, Computer-Gegner (`migration-42.sql`)
+
+- **Spielgefühl** (`chess-feel.js`): Figuren ziehen per Finger oder Maus (oder tippen), Gleit-Animation, eigene Töne (Web Audio,
+  keine Dateien), Vorauszüge, Pfeile und Kreise mit Rechtsklick, sechs Brettfarben, Koordinaten an/aus. Einstellungen über das
+  Zahnrad „Brett einstellen“, gespeichert in `localStorage` (`chess_prefs`).
+- **Push** (`migration-42.sql`, Tabelle `game_pushes`, Trigger `games_push_after`): „Du bist dran“ (Schach/TTT/Vier gewinnt,
+  nicht bei Blitz unter 10 Minuten, höchstens alle 3 Minuten, nicht in stummgeschalteten Chats), Remis-Angebot, Herausforderung
+  angenommen/abgelehnt, Spiel vorbei. Danach die Edge Function `send-push` neu deployen (`supabase functions deploy send-push`).
+- **Spielbericht** (`chess-review.js`): nach der Partie Züge vor- und zurückblättern, Bewertungsbalken, jeder Zug als Bester Zug /
+  Gut / Ungenau / Fehler / Patzer, Genauigkeit in Prozent und Verlaufsgrafik. Die Analyse läuft im Web Worker und wird lokal
+  gespeichert (`cs-review-v1`).
+- **Computer-Gegner**: acht Bots von Emil (400) bis Greta (2000) mit eigenen Sprüchen, Tipp-Knopf (grüner Pfeil), Zurücknehmen.
+  Stärkere Engine in `chess-rules.js` (Transpositionstabelle, Killerzüge, Nullzug, Schach-Verlängerung).
+
+Einrichten: `migration-42.sql` im SQL Editor ausführen (nach migration-41). Tests: `tests/sql/76-game-push-tests.sql`,
+`node tests/unit/chess-rules.test.mjs`, `node tests/smoke/chess.mjs`.
