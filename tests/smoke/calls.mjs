@@ -2,7 +2,8 @@
 // (Chromium mit Test-Kamera). Ein kleiner Server hier im Test spielt die Regeln aus migration-16.sql nach und leitet
 // Realtime-Ereignisse an die richtigen Seiten weiter.  Aufruf:  node tests/smoke/calls.mjs [--shots <ordner>]
 // Prüft: Anruf im Privatchat (Klingeln, Annehmen, Bild in beide Richtungen, Mikrofon/Kamera-Status, Auflegen, Karte mit Dauer),
-// Ablehnen, Gruppenanruf mit drei Personen (Mesh), später Beitreten über die Leiste, „Voll“ bei 4, verpasster Anruf, gesperrt.
+// Ablehnen, Gruppenanruf mit drei Personen (Mesh), später Beitreten über die Leiste, „Voll“ bei 4, verpasster Anruf, gesperrt,
+// Seitenchat im Anruf (Nachrichten landen im normalen Chat, Zähler, Vorschau, Spalte/Blatt, Wiederholen, Verlauf für Spätere).
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -306,6 +307,123 @@ for (const scheme of ['light', 'dark']) {
   await openChat(page, 'bob');
   ok(await page.locator('#btn-call').isHidden(), 'gesperrt: kein Anruf-Knopf');
   await ctx.close();
+}
+
+// 6) Seitenchat im Anruf: Nachrichten sind ganz normale Chat-Nachrichten (der Test leitet sie wie Realtime an die anderen weiter)
+const sent = new Set();
+async function relay(from, to) {
+  const rows = await from.evaluate(() => window.__MOCK.db.messages.filter(m => !m.call_id));
+  for (const m of rows) if (!sent.has(String(m.id)) && m.user_id === [...SV.pages].find(([, p]) => p === from)[0]) {
+    sent.add(String(m.id)); await emit(to, 'messages', 'INSERT', { media_path: null, media_type: null, reply_to: null, edited_at: null, sound_id: null, game_id: null, call_id: null, ...m });
+  }
+}
+const chatOpen = page => page.evaluate(() => { const el = document.querySelector('#callv .cv-chat'); if (!el || getComputedStyle(el).display === 'none') return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+const chatTexts = page => page.locator('#callv .cvc-m .cvc-bub').allInnerTexts();
+{
+  reset(); sent.clear();
+  const A = await newPage(browser, ALICE);
+  const B = await newPage(browser, BOB, {}, { width: 390, height: 844 }, 'light', { mobile: true });
+  const a = A.page, b = B.page;
+  await openChat(a, 'bob');
+  await a.click('#btn-call');
+  await b.waitForSelector('#callv.ring', { timeout: 5000 });
+  await b.getByRole('button', { name: 'Annehmen' }).click();
+  await waitVideo(a, 1, 'Seitenchat: Anruf verbunden');
+  ok(await b.locator('#callv .cv-bar .cv-chatb[aria-label="Chat öffnen"]').count() === 1, 'Chat-Knopf in der Anrufleiste');
+  ok(await b.locator('#callv .cv-chatb .cv-badge.hidden').count() === 1, 'am Anfang kein Zähler');
+  await a.getByRole('button', { name: 'Chat öffnen' }).click();
+  const ra = await chatOpen(a);
+  ok(ra && ra.x > 700 && ra.h > 700, `iPad quer: Chat als Spalte rechts (${JSON.stringify(ra)})`);
+  ok((await a.locator('#callv .cvc-empty').innerText()).includes('ganz normal im Chat'), 'leer: Hinweis, dass alles im Chat bleibt');
+  const tile = await a.evaluate(() => document.querySelector('#callv .cv-tile').getBoundingClientRect().right);
+  ok(tile <= ra.x + 1, 'Video rückt neben die Spalte (nichts verdeckt)');
+  await a.fill('#callv .cvc-in', 'Hallo aus dem Anruf 👋');
+  await a.press('#callv .cvc-in', 'Enter');
+  await a.waitForFunction(() => [...document.querySelectorAll('#callv .cvc-m.me')].some(x => x.textContent.includes('Hallo aus dem Anruf') && !x.classList.contains('sending')), null, { timeout: 5000 })
+    .then(() => ok(true, 'alice: eigene Nachricht im Seitenchat, gesendet'), () => ok(false, 'alice: eigene Nachricht im Seitenchat, gesendet'));
+  ok(await a.evaluate(d => window.__MOCK.db.messages.some(m => m.room_id === d && m.body === 'Hallo aus dem Anruf 👋' && m.client_id), D), 'als normale Nachricht im Privatchat gespeichert (mit client_id)');
+  ok(await a.locator('#callv .cvc-in').inputValue() === '', 'Eingabefeld danach leer');
+  await relay(a, [BOB]);
+  await b.waitForSelector('#callv .cv-peek', { timeout: 5000 }).then(() => ok(true, 'bob: Vorschau über dem Bild'), () => ok(false, 'bob: Vorschau über dem Bild'));
+  ok((await b.locator('#callv .cv-peek').innerText()).includes('Hallo aus dem Anruf'), 'Vorschau zeigt den Text');
+  ok((await b.locator('#callv .cv-chatb .cv-badge').innerText()) === '1', 'bob: Zähler „1“ am Chat-Knopf');
+  ok(!!(await b.locator('#callv .cv-chatb').getAttribute('aria-label')).includes('1 neue Nachricht'), 'Zähler auch für Bildschirmleser');
+  await shot(b, 'handy-hell-seitenchat-vorschau');
+  await b.locator('#callv .cv-peek').click();
+  const rb = await chatOpen(b);
+  ok(rb && rb.y > 300 && rb.w >= 389, `Handy: Chat als Blatt von unten (${JSON.stringify(rb)})`);
+  ok(await b.locator('#callv .cv-chatb .cv-badge.hidden').count() === 1, 'geöffnet: Zähler weg');
+  ok((await chatTexts(b)).some(t => t.includes('Hallo aus dem Anruf')), 'bob sieht die Nachricht im Seitenchat');
+  const bar = await b.evaluate(() => document.querySelector('#callv .cv-bar').getBoundingClientRect().bottom);
+  ok(bar <= rb.y + 30, 'Knöpfe bleiben über dem Blatt bedienbar');
+  // bob antwortet; alice hat den Chat offen: kein Zähler, gleich zu sehen
+  await b.fill('#callv .cvc-in', 'Hi! Ich hör dich nicht, Mikro ist aus');
+  await b.click('#callv .cvc-send');
+  await b.waitForFunction(() => [...document.querySelectorAll('#callv .cvc-m.me')].some(x => !x.classList.contains('sending')), null, { timeout: 5000 });
+  await relay(b, [ALICE]);
+  await a.waitForFunction(() => [...document.querySelectorAll('#callv .cvc-m:not(.me)')].some(x => x.textContent.includes('Mikro ist aus')), null, { timeout: 5000 })
+    .then(() => ok(true, 'alice: Antwort erscheint im offenen Seitenchat'), () => ok(false, 'alice: Antwort erscheint im offenen Seitenchat'));
+  ok(await a.locator('#callv .cv-chatb .cv-badge.hidden').count() === 1 && await a.locator('#callv .cv-peek').count() === 0, 'alice: Chat offen = kein Zähler, keine Vorschau');
+  // Senden klappt nicht: „Nicht gesendet“, Tippen schickt nochmal
+  await b.evaluate(() => { window.__MOCK.failInsert = true; });
+  await b.fill('#callv .cvc-in', 'Geht das?');
+  await b.press('#callv .cvc-in', 'Enter');
+  await b.waitForSelector('#callv .cvc-m.failed', { timeout: 5000 }).then(() => ok(true, 'Fehler: „Nicht gesendet“'), () => ok(false, 'Fehler: „Nicht gesendet“'));
+  await b.evaluate(() => { window.__MOCK.failInsert = false; });
+  await b.locator('#callv .cvc-m.failed').click();
+  await b.waitForFunction(() => !document.querySelector('#callv .cvc-m.failed, #callv .cvc-m.sending'), null, { timeout: 5000 }).then(() => ok(true, 'Tippen sendet erneut'), () => ok(false, 'Tippen sendet erneut'));
+  ok(await b.evaluate(d => window.__MOCK.db.messages.filter(m => m.room_id === d && m.body === 'Geht das?').length, D) === 1, 'genau einmal gespeichert');
+  await shot(b, 'handy-hell-seitenchat');
+  await shot(a, 'ipad-quer-hell-seitenchat');
+  // Chat zu: Video wieder groß; verkleinern: dieselben Nachrichten stehen im normalen Chat
+  await b.getByRole('button', { name: 'Chat schließen' }).first().click();
+  ok(await chatOpen(b) === null, 'Chat schließen');
+  await b.getByRole('button', { name: /Verkleinern/ }).click();
+  await b.waitForSelector('#callbar:not(.hidden)');
+  const inChat = await b.locator('#msgs').innerText();
+  ok(inChat.includes('Hallo aus dem Anruf') && inChat.includes('Mikro ist aus') && inChat.includes('Geht das?'), 'verkleinert: alle Nachrichten stehen im normalen Chat');
+  await b.locator('#callbar').getByRole('button', { name: 'Zum Anruf' }).click();
+  ok(await chatOpen(b) === null && await b.locator('#callv .cv-chatb .cv-badge.hidden').count() === 1, 'zurück im Anruf: Chat zu, kein alter Zähler');
+  await a.getByRole('button', { name: 'Auflegen' }).click();
+  await b.waitForSelector('#callv', { state: 'detached', timeout: 5000 });
+  ok(await a.locator('#callv').count() === 0, 'Auflegen schließt auch den Seitenchat');
+  await A.ctx.close(); await B.ctx.close();
+}
+// 7) Seitenchat in der Gruppe (dunkel): Namen, und wer später beitritt, sieht, was vorher geschrieben wurde
+{
+  reset(); sent.clear();
+  const A = await newPage(browser, ALICE, {}, { width: 390, height: 844 }, 'dark', { mobile: true });
+  const B = await newPage(browser, BOB, {}, { width: 820, height: 1180 }, 'dark');
+  await openChat(A.page, 'Klasse 8b');
+  await A.page.click('#btn-call');
+  await B.page.waitForSelector('#callv.ring', { timeout: 5000 });
+  const c = SV.calls[0];
+  // carl (nicht im Anruf) schreibt in die Gruppe, bevor bob beitritt
+  await sleep(50);
+  await emit([ALICE, BOB], 'messages', 'INSERT', { id: 9001, room_id: STD, user_id: CARL, body: 'Bin gleich da, schreibt hier rein', created_at: new Date().toISOString(), media_path: null, media_type: null, reply_to: null, edited_at: null, sound_id: null, game_id: null, call_id: null, reactions: [] });
+  await B.page.getByRole('button', { name: 'Annehmen' }).click();
+  await waitVideo(B.page, 1, 'Gruppe: bob ist drin');
+  await B.page.getByRole('button', { name: 'Chat öffnen' }).click();
+  const rb = await chatOpen(B.page);
+  ok(rb && rb.y > 400, `iPad hoch: Chat als Blatt von unten (${JSON.stringify(rb)})`);
+  await B.page.waitForFunction(() => document.querySelector('#callv .cvc-list')?.textContent.includes('Bin gleich da'), null, { timeout: 5000 })
+    .then(() => ok(true, 'später beigetreten: sieht, was seit Anrufbeginn geschrieben wurde'), () => ok(false, 'später beigetreten: sieht frühere Nachrichten'));
+  ok((await B.page.locator('#callv .cvc-name').first().innerText()) === 'carl', 'Gruppe: Name über der Nachricht');
+  ok(c && await B.page.evaluate(() => !document.querySelector('#callv .cvc-list').textContent.includes('📹')), 'Anruf-Karte selbst steht nicht im Seitenchat');
+  await B.page.fill('#callv .cvc-in', 'Willkommen! 🎉');
+  await B.page.press('#callv .cvc-in', 'Enter');
+  await B.page.waitForFunction(() => [...document.querySelectorAll('#callv .cvc-m.me')].some(x => !x.classList.contains('sending')), null, { timeout: 5000 });
+  await relay(B.page, [ALICE]);
+  await A.page.waitForSelector('#callv .cv-chatb .cv-badge:not(.hidden)', { timeout: 5000 });
+  ok((await A.page.locator('#callv .cv-chatb .cv-badge').innerText()) === '2', 'alice: Zähler zählt mit (2 neue)');
+  await shot(A.page, 'handy-dunkel-seitenchat-zaehler');
+  await A.page.locator('#callv .cv-bar .cv-chatb').click();
+  ok((await chatTexts(A.page)).length === 2, 'alice: beide Nachrichten im Seitenchat');
+  await shot(A.page, 'handy-dunkel-seitenchat-gruppe');
+  await shot(B.page, 'ipad-hoch-dunkel-seitenchat-gruppe');
+  await A.page.getByRole('button', { name: 'Auflegen' }).click();
+  await B.page.getByRole('button', { name: 'Auflegen' }).click();
+  await A.ctx.close(); await B.ctx.close();
 }
 
 await browser.close();
