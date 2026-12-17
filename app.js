@@ -875,9 +875,9 @@ function refreshVidBadge(force) {
 }
 setInterval(() => { if (!document.hidden) refreshVidBadge(); }, 180000);
 // Text an einen Chat schicken (geteilte Videos), ohne den Chat zu öffnen
-async function sendTextTo(rid, body) {
+async function sendTextTo(rid, body, cid) {
   const base = { room_id: rid, user_id: S.me.id, body };
-  let { data, error } = await S.sb.from('messages').insert({ ...base, client_id: crypto.randomUUID() }).select('*, reactions(emoji,user_id)').single();
+  let { data, error } = await S.sb.from('messages').insert({ ...base, client_id: cid || crypto.randomUUID() }).select('*, reactions(emoji,user_id)').single();
   if (error && isMissingColumn(error)) ({ data, error } = await S.sb.from('messages').insert(base).select('*, reactions(emoji,user_id)').single());
   if (error) throw error;
   addIncoming(data, true);
@@ -927,6 +927,8 @@ function callsModule() {
       get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, userOf, roomTitle,
       rooms: () => S.rooms, activeRoom: () => (S.tab === 'chats' ? S.active : null), isBanned: () => S.banned, isBanError, setBanned,
       openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); },
+      // Seitenchat im Anruf: ganz normale Nachrichten in diesem Chat
+      sendText: sendTextTo, markRead, richText, previewText,
     });
     return mod;
   }).catch(e => { callsP = null; throw e; });
@@ -2408,7 +2410,8 @@ function notify(m) {
   const at = r?.kind === 'group' && mentionsMe(m.body, S.profile?.username);
   try { new Notification(at ? `${u?.username || '?'} hat dich in ${r.name} erwähnt` : r?.kind === 'group' ? `${u?.username || '?'} in ${r.name}` : (u?.username || 'Neue Nachricht'), { body: previewText(m), tag: m.room_id, icon: 'icon-192.png' }); } catch {}
 }
-const reading = id => S.active === id && !document.hidden && S.tab === 'chats';
+// Der Anrufbildschirm verdeckt den Chat (body.in-call): dann liest man ihn nicht (Seitenchat zählt selbst)
+const reading = id => S.active === id && !document.hidden && S.tab === 'chats' && !document.body.classList.contains('in-call');
 // Neue Nachricht aus dem Live-Kanal oder dem Nachholen nach einer Verbindungspause
 async function ingest(m, live) {
   if (!S.rooms.has(m.room_id)) return;
@@ -2418,6 +2421,7 @@ async function ingest(m, live) {
     // Eigene Nachricht: gehört sie zu einer vorläufigen (gleiche client_id, ohne migration-12.sql gleicher Inhalt)?
     const t = SQ.items.find(x => x.room_id === m.room_id && (m.client_id ? x.client_id === m.client_id
       : x._state === 'sending' && x.body === m.body && (x.media_path || null) === (m.media_path || null)));
+    callsMod?.onMessage?.(m);   // Seitenchat im Anruf (eigene Nachricht, z. B. vom anderen Gerät)
     if (t) return confirmTemp(t, m);
     return addIncoming(m, true);
   }
@@ -2425,11 +2429,13 @@ async function ingest(m, live) {
   if (known) return;
   await usersOf([m.user_id]);
   addIncoming(m, false);
-  if (reading(m.room_id)) markRead(m.room_id);
+  // Im Anruf: offener Seitenchat = gelesen; sonst zeigt der Anruf selbst eine Vorschau (dann kein Piepen und keine Mitteilung)
+  const inCall = callsMod?.onMessage?.(m);
+  if (inCall === 'open' || reading(m.room_id)) markRead(m.room_id);
   else if (live) {
     const r = S.rooms.get(m.room_id), at = r?.kind === 'group' && mentionsMe(m.body, S.profile?.username);
     S.unread.set(m.room_id, (S.unread.get(m.room_id) || 0) + 1); if (at) S.mentions.add(m.room_id); updateTitle(); renderRooms();
-    if (!r?.muted || at) { beep(); notify(m); }   // stumm geschaltet: kein Ton, kein Hinweis (außer @-Erwähnung)
+    if (inCall !== 'shown' && (!r?.muted || at)) { beep(); notify(m); }   // stumm geschaltet: kein Ton, kein Hinweis (außer @-Erwähnung)
   }
 }
 const rxKey = m => (m.reactions || []).map(x => x.emoji + ':' + x.user_id).sort().join('|');
