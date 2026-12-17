@@ -656,27 +656,15 @@ Tests: `tests/sql/run.sh` (enthält `tests/sql/50-umfragen-tests.sql`) und `node
 vibriert im Browser nicht, Android schon), Aufnahme mit dem echten Mikrofon auf iPhone/iPad (Pegel und Wellenform), Abspieltempo und
 Sperrbildschirm-Steuerung in Safari, die Tastatur zusammen mit der @-Vorschlagsliste, Push-Nachricht bei Erwähnung.
 
-## Status wie bei WhatsApp (`migration-37.sql`)
+## Status (entfernt)
 
-Oben in der Chatliste steht die Leiste **Status**: „Mein Status“ mit ＋, danach alle anderen mit Status. Farbiger Ring =
-etwas Neues, grauer Ring = schon gesehen (ein Abschnitt je Status).
-
-- **Posten:** Text auf farbigem Hintergrund (12 Farben, 4 Schriften, bis 700 Zeichen) oder ein Foto mit Bildunterschrift.
-  Fotos werden stark verkleinert (lange Seite höchstens 1080 px, JPEG, Ziel unter 180 KB) und liegen im **privaten**
-  Speicher `status/<id>/<zufall>.jpg` (höchstens 400 KB je Datei, 40 Dateien je Person).
-- **24 Stunden** sichtbar, höchstens 30 gleichzeitig und 10 in 10 Minuten je Person.
-- **Ansehen** im Vollbild: Balken oben, Tippen rechts/links = weiter/zurück, Gedrückthalten = Pause, läuft von selbst weiter.
-- **Gesehen von:** nur die Person, die gepostet hat, sieht, wer ihren Status angesehen hat (und wann).
-- **Antworten** kommen als Privatnachricht mit Zitat „Antwort auf deinen Status“ an (bei Nicht-Kontakten als Chat-Anfrage).
-- **Wer sieht meinen Status?** Alle oder Nur Kontakte (Knopf oben in „Neuer Status“). Blockieren gilt in beide Richtungen,
-  Status gesperrter Konten sind unsichtbar. Site-Admins können jeden Status löschen (steht im Protokoll).
-- **Aufräumen ohne Bezahl-Funktionen:** Die App ruft beim Öffnen (höchstens stündlich) `status_cleanup()` auf. Das löscht
-  abgelaufene Status und gibt die zugehörigen Fotos zurück, die die App dann über den Speicher löscht. Jeder, der den
-  Status hätte sehen dürfen, räumt mit auf, auch wenn die Person selbst die App nicht mehr öffnet.
-
-Kein Live-Kanal: neu geladen beim Start, beim Zurückkommen in die App und alle 2 Minuten. Ohne `migration-37.sql` gibt es
-keine Leiste. Dateien: `status.js`, `status.css`. Tests: `tests/sql/71-status-tests.sql` (in `run.sh`),
-`node tests/smoke/status.mjs [--shots ordner]`.
+Die Status-Funktion wie bei WhatsApp (`migration-37.sql`) ist wieder aus der App entfernt: keine Leiste in der Chatliste,
+kein `status.js`/`status.css`, kein stündliches `status_cleanup()` mehr. Alte Nachrichten mit Antwort auf einen Status
+(`messages.status_ref`) zeigen ihr Zitat weiter an. In der Datenbank bleiben die Tabellen `status_posts`/`status_views`,
+die RPCs, `privacy_settings.status_policy` und der Speicher `status` stehen (keine Migration wird gelöscht);
+`migration-43.sql` leert nur die Tabellen. Die Fotos im Speicher `status` löscht man einmal von Hand im Supabase-Dashboard
+(Storage → status → Empty bucket), weil die Datenbank keine Speicherdateien löschen darf. `tests/sql/71-status-tests.sql`
+prüft die Datenbank-Seite weiter.
 
 ## Chat-Anfragen, Blockieren, Stummschalten (`migration-24.sql`)
 

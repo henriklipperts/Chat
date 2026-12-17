@@ -130,13 +130,7 @@ const CTX = {
   avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
   myProfile: () => S.profile,
   decor: () => DECOR, refreshAwards: () => { DECOR.at = 0; loadCrowns(true); loadDecor(true); }, openSettings: () => $('#btn-set').click(),
-  // Status (status.js, migration-37.sql)
-  compress: (f, max, q) => compress(f, max, q), signed: (p, b) => mediaUrl(p, b), renderRooms: () => renderRooms(),
-  afterDm: async () => { await loadRooms(); renderRooms(); },
 };
-// Status wie bei WhatsApp (status.js, migration-37.sql): Leiste oben in der Chatliste
-let statusMod = null, statusP = null;
-const statusModule = () => (statusP ||= import('./status.js').then(m => (statusMod = m)));
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 // Flammen in Privatchats (streaks.js, migration-35.sql)
 initStreaks({
@@ -622,7 +616,7 @@ async function startApp(user, consent) {
   if (!cached) setTab(lsGet('tab', 'chats'), false);
   openVideoFromHash();
   await roomsP;
-  statusModule().then(m => { m.init(CTX); renderRooms(); }).catch(() => {});
+  try { localStorage.removeItem('status-v1'); } catch {}   // Rest der entfernten Status-Funktion
   S.hideOnline = lsGet('hide-online:' + user.id, '0') === '1';
   subscribe();
   renderRoomsNow();
@@ -996,7 +990,7 @@ function renderRoomsNow() {
   const f = S.filter.toLowerCase();
   const list = [...S.rooms.values()].filter(r => !f || roomTitle(r).toLowerCase().includes(f))
     .sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
-  if (!f) { reqEntry(box); statusMod?.strip(box); onlineStrip(box); }
+  if (!f) { reqEntry(box); onlineStrip(box); }
   const add = (title, arr) => { if (!arr.length) return; box.append(mk('div', 'sect', title)); arr.forEach(r => box.append(roomItem(r))); };
   add('Gruppen', list.filter(r => r.kind === 'group')); add('Privat', list.filter(r => r.kind === 'dm'));
   if (!list.length) box.append(mk('p', 'sect', f ? 'Nichts gefunden.' : 'Noch keine Chats. Starte mit ＋'));
@@ -1715,7 +1709,7 @@ async function loadQuote(id) {
   S.msgs.filter(x => sameId(x.reply_to, id)).forEach(x => patchMsg(x));
 }
 
-// Antwort auf einen Status (migration-37.sql): kleines Zitat über der Nachricht
+// Antwort auf einen Status (migration-37.sql, Status-Funktion entfernt): alte Antworten zeigen weiter ihr Zitat
 function statusQuote(r) {
   const own = r.o === S.me?.id, q = mk('div', 'quote st-quote');
   q.append(mk('b', null, own ? 'Antwort auf deinen Status' : `Antwort auf den Status von ${S.users.get(r.o)?.username || '…'}`),
