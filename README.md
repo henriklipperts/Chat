@@ -656,6 +656,27 @@ Tests: `tests/sql/run.sh` (enthält `tests/sql/50-umfragen-tests.sql`) und `node
 vibriert im Browser nicht, Android schon), Aufnahme mit dem echten Mikrofon auf iPhone/iPad (Pegel und Wellenform), Abspieltempo und
 Sperrbildschirm-Steuerung in Safari, die Tastatur zusammen mit der @-Vorschlagsliste, Push-Nachricht bei Erwähnung.
 
+## Dateien und Videos im Chat (`migration-43.sql`)
+
+Im ＋-Menü des Chats gibt es neben „Fotos“ jetzt **Video** und **Datei** (auch per Einfügen oder Ziehen auf den Chat).
+Pro Nachricht geht ein Video oder eine Datei, mit Text darunter.
+
+- **Videos** bekommen ein Vorschaubild (JPEG) und ihre Dauer. Ist ein Video größer als 12 MB (und höchstens 5 Minuten
+  lang), verkleinert die App es vor dem Senden im Browser (lange Seite 960 px, Bitrate passend für ~18 MB, MP4 wo der
+  Browser es kann, sonst WebM). Das dauert so lange wie das Video; der Fortschritt steht im Entwurf und in der Nachricht.
+  Höchstens 25 MB nach dem Verkleinern.
+- **Dateien** bis 25 MB. Programme und Webseiten-Dateien (.exe, .apk, .html, .svg …) gehen nicht. PDF und Text öffnen
+  sich im Browser, alles andere wird als `application/octet-stream` hochgeladen und nur heruntergeladen.
+- **Speicher (Free-Plan 1 GB):** Videos und Dateien zählen je Person höchstens 150 MB; neue gibt es nur, solange der
+  ganze Speicher unter 900 MB liegt (Fotos und Sprachnachrichten gehen immer). Regel `chat_media_quota` auf
+  `storage.objects`, Stand über `chat_media_usage()`. Löschen einer Nachricht gibt den Platz frei.
+- Speicherort `chat-media/<raum>/v-<zufall>.<endung>` (+ `-poster.jpg`) bzw. `f-<zufall>.<endung>`;
+  `messages.media`: Video `[{p,w,h,d,s},{p,k:'poster'}]`, Datei `[{p,n,s,m}]`. Weiterleiten behält `v-`/`f-`.
+- Push zeigt „🎬 Video“ bzw. „📎 Dateiname“, sobald `send-push` neu hochgeladen ist.
+
+Dateien: `files.js` (Auswahl, Verkleinern, Hochladen, Anzeige). Tests: `tests/sql/77-files-tests.sql` (in `run.sh`),
+`node tests/smoke/files.mjs [--shots ordner]`.
+
 ## Status (entfernt)
 
 Die Status-Funktion wie bei WhatsApp (`migration-37.sql`) ist wieder aus der App entfernt: keine Leiste in der Chatliste,

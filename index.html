@@ -116,10 +116,10 @@
       <div id="recbar" class="recbar hidden"><span class="rec-dot"></span><span id="rec-time">0:00</span><span class="grow">Aufnahme läuft…</span><button class="ghost" id="rec-cancel">Abbrechen</button></div>
       <div id="reqbar" class="reqbar hidden" role="status"></div>
       <div id="banbar" class="banbar hidden" role="status">Dein Konto ist gesperrt. Du kannst weiter lesen, aber nichts mehr senden.</div>
-      <div id="attachbar" class="attachbar hidden" aria-label="Ausgewählte Fotos"></div>
+      <div id="attachbar" class="attachbar hidden" aria-label="Ausgewählte Fotos, Video oder Datei"></div>
       <footer class="composer" id="composer">
         <button class="icon" id="btn-emo" title="Emoji" aria-label="Emoji" data-ico="smile"></button>
-        <button class="icon" id="btn-attach" title="Fotos, Umfrage oder Spiel" aria-label="Fotos, Umfrage oder Spiel" data-ico="plus"></button>
+        <button class="icon" id="btn-attach" title="Fotos, Video, Datei, Umfrage oder Spiel" aria-label="Fotos, Video, Datei, Umfrage oder Spiel" data-ico="plus"></button>
         <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…" aria-label="Nachricht"></textarea>
         <button class="icon" id="btn-mic" title="Sprachnachricht" aria-label="Sprachnachricht aufnehmen" data-ico="mic stop"></button>
         <button class="send" id="btn-send" title="Senden" aria-label="Senden" data-ico="send"></button>
@@ -151,6 +151,8 @@
 </div>
 
 <input type="file" id="file-img" accept="image/*" multiple class="hidden">
+<input type="file" id="file-vid" accept="video/*" class="hidden">
+<input type="file" id="file-doc" class="hidden">
 <input type="file" id="file-av" accept="image/*" class="hidden">
 <input type="file" id="file-gav" accept="image/*" class="hidden">
 

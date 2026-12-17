@@ -212,7 +212,8 @@ export function openForward(m) {
 async function forwardTo(m, rid) {
   const st = C.sb.storage.from('chat-media'), copied = [];
   const copy = async p => {
-    const to = `${rid}/${crypto.randomUUID()}.${extOf(p)}`;
+    const pre = /\/([vf])-[^/]+$/.exec(p)?.[1];   // Videos/Dateien (v-…/f-…) zählen weiter zum Kontingent (migration-43.sql)
+    const to = `${rid}/${pre ? pre + '-' : ''}${crypto.randomUUID()}${pre && p.endsWith('-poster.jpg') ? '-poster' : ''}.${extOf(p)}`;
     const { error } = await st.copy(p, to);
     if (error) {   // Rückfall: herunterladen und neu hochladen
       const url = await C.mediaUrl(p); if (!url) throw new Error('Datei nicht erreichbar');
