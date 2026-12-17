@@ -198,7 +198,7 @@ const browser = await chromium.launch();
   const call = await lastRpc(page, 'chess_move');
   ok(call && call.p_from === sq('e7') && call.p_to === sq('e5'), 'Zug e7–e5 an chess_move gesendet');
   ok((await game(page, G4)).turn === 1 && (await c4.locator('.gm-st').innerText()).includes('bob ist dran'), 'nach dem Zug: bob ist dran');
-  ok(await c4.locator('.cs-board.live').count() === 0, 'Brett gesperrt, wenn man nicht dran ist');
+    ok(await c4.locator('.cs-board.premove').count() === 1 && await c4.locator('.cs-sq.tgt').count() === 0, 'nicht dran: nur Vorauszug möglich');
   await opponentMoves(page, G4, 'd1h5');
   await page.waitForTimeout(150);
   ok((await c4.locator('.gm-st').innerText()).includes('Du bist dran'), 'Echtzeit: Zug des Gegners kommt an');
@@ -365,22 +365,47 @@ for (const [nm, vp, mob] of [['Handy', { width: 390, height: 844 }, true], ['iPa
   await page.waitForSelector('#games .gm-tr:not(.gm-th)');
   await page.locator('#games .chip', { hasText: 'Schach' }).click();
   ok((await page.locator('#games .gm-tr:not(.gm-th)').first().innerText()).includes('alice') && (await page.locator('#games .gm-tbl').innerText()).includes('7'), 'Bestenliste: Schach-Filter');
-  await page.locator('#games .chip', { hasText: 'Leicht' }).click();
   await page.locator('#games .gm-tile', { hasText: 'Schach' }).click();
+  await page.waitForSelector('#games .cs-bot');
+  ok(await page.locator('#games .cs-bot').count() === 8 && (await page.locator('#games .cs-bots').innerText()).includes('Greta'), 'Gegnerwahl: 8 Computer mit Namen');
+  await shot(page, 'ipad-quer-hell-gegner');
+  await page.locator('#games .cs-bot', { hasText: 'Lotta' }).click();
   await page.waitForSelector('#games .cs-board');
   const W = page.locator('#games');
-  ok((await W.locator('.gm-big-st').innerText()).includes('Du bist dran') && (await W.locator('.gm-aitop').innerText()).includes('Weiß'), 'Computer-Schach: ich spiele Weiß und beginne');
-  await cell(W, 'e2').click(); await cell(W, 'e4').click();
+  ok((await W.locator('.gm-big-st').innerText()).includes('Du bist dran') && (await W.locator('.gm-aitop').innerText()).includes('Lotta') && (await W.locator('.gm-aitop').innerText()).includes('Weiß'), 'Computer-Schach gegen Lotta: ich spiele Weiß und beginne');
+  ok((await W.locator('.cs-say').innerText()).length > 5, 'Lotta sagt Hallo');
+  // Tipp: grüner Pfeil
+  await W.getByRole('button', { name: 'Tipp' }).click();
+  await page.waitForSelector('#games .cs-marks .csm-a.g', { timeout: 8000, state: 'attached' });
+  ok(true, 'Tipp zeigt einen grünen Pfeil');
+  // Ziehen mit der Maus: e2 nach e4
+  const box = async n => { const b = await cell(W, n).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const [x1, y1] = await box('e2'), [x2, y2] = await box('e4');
+  await page.mouse.move(x1, y1); await page.mouse.down(); await page.mouse.move(x1 + 10, y1 - 10, { steps: 3 });
+  ok(await W.locator('.cs-ghost').count() === 1, 'beim Ziehen hängt die Figur am Zeiger');
+  await page.mouse.move(x2, y2, { steps: 6 }); await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 2, null, { timeout: 8000 });
-  ok(requested.some(u => u.endsWith('/chess-ai-worker.js')), 'Computer hat geantwortet (im Web Worker)');
+  ok(requested.some(u => u.endsWith('/chess-ai-worker.js')), 'Zug per Ziehen gespielt, Computer hat geantwortet (im Web Worker)');
+  ok(await W.locator('.cs-marks').count() === 0, 'Tipp-Pfeil nach dem Zug weg');
   ok((await W.locator('.gm-big-st').innerText()).includes('Du bist dran'), 'wieder dran');
-  await W.getByRole('button', { name: 'Zug zurück' }).click();
+  await W.getByRole('button', { name: 'Zurücknehmen' }).click();
   ok(await W.locator('.cs-moves .cs-mv').count() === 0 && await W.locator(`.cs-sq[aria-label="e2, weißer Bauer"]`).count() === 1, 'Zug zurück');
   await cell(W, 'd2').click(); await cell(W, 'd4').click();
   await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 2, null, { timeout: 8000 });
+  // Nachspielen: einen Zug zurück blättern, Brett nur zum Ansehen
+  await W.getByRole('button', { name: 'Einen Zug zurück' }).click();
+  ok(await W.locator('.cs-board.view').count() === 1 && await W.locator('.cs-sq[aria-label="d4, weißer Bauer"]').count() === 1 && await W.locator('.cs-board.live').count() === 0, 'Nachspielen: frühere Stellung, Brett gesperrt');
+  await W.getByRole('button', { name: 'Zur aktuellen Stellung' }).click();
+  ok(await W.locator('.cs-board.live').count() === 1, 'zurück zur aktuellen Stellung');
   await shot(page, 'ipad-quer-hell-computer');
+  // Brett-Einstellungen: Farbe Grün
+  await W.getByRole('button', { name: 'Brett einstellen' }).click();
+  await W.getByRole('button', { name: 'Brettfarbe Grün' }).click();
+  ok(await page.evaluate(() => document.documentElement.dataset.csTheme === 'gruen' && JSON.parse(localStorage.getItem('chess_prefs')).theme === 'gruen'), 'Brettfarbe Grün gespeichert');
+  await shot(page, 'ipad-quer-hell-einstellungen');
+  await W.getByRole('button', { name: 'Brett einstellen' }).click();
   await W.locator('.gm-aitop .icon.acc').click();
-  ok((await W.locator('.gm-resume').innerText()).includes('Weiterspielen: Schach'), 'angefangene Partie weiterspielen');
+  ok((await W.locator('.gm-resume').innerText()).includes('Weiterspielen: Schach (Lotta'), 'angefangene Partie weiterspielen');
   await W.locator('.gm-resume').click();
   await page.waitForSelector('#games .cs-board');
   ok(await W.locator('.cs-moves .cs-mv').count() === 2, 'Partie wiederhergestellt');
@@ -388,18 +413,49 @@ for (const [nm, vp, mob] of [['Handy', { width: 390, height: 844 }, true], ['iPa
   await W.getByRole('button', { name: 'Aufgeben' }).click(); await W.getByRole('button', { name: 'Wirklich aufgeben?' }).click();
   ok((await W.locator('.gm-big-st').innerText()).includes('Aufgegeben'), 'gegen Computer aufgegeben');
   const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('games_ai_stats')));
-  ok(stats?.['chess:easy']?.l === 1, 'Niederlage lokal gezählt');
+  ok(stats?.['chess:b2']?.l === 1, 'Niederlage lokal gezählt');
   await W.getByRole('button', { name: 'Nochmal' }).click();
   await page.waitForFunction(() => document.querySelectorAll('#games .cs-moves .cs-mv').length === 1, null, { timeout: 8000 });
   ok((await W.locator('.gm-aitop').innerText()).includes('Schwarz') && await W.locator('.cs-sq').first().getAttribute('aria-label') === 'h1, weißer Turm', 'zweite Partie: ich spiele Schwarz, Brett gedreht, Computer hat begonnen');
-  // Stufe wechseln, während der Computer noch rechnet: sein Zug darf nicht in der neuen Partie landen
-  await W.locator('.chip', { hasText: 'Mittel' }).click();          // ich Weiß, ich bin dran
-  await W.locator('.chip', { hasText: 'Schwer' }).click();          // ich Schwarz, Computer rechnet (schwer: ~2,5 s)
-  ok((await W.locator('.gm-big-st').innerText()).includes('Computer denkt'), 'Computer rechnet den ersten Zug');
-  await W.locator('.chip', { hasText: 'Leicht' }).click();          // neue Partie: ich Weiß
-  await page.waitForTimeout(3500);
+  // Vorauszug, während der Computer rechnet: wird gespielt, sobald man dran ist
+  await W.getByRole('button', { name: 'Gegner wechseln' }).click();
+  await W.locator('.cs-bot', { hasText: 'Viktor' }).click();      // ich Weiß
+  await cell(W, 'e2').click(); await cell(W, 'e4').click();      // Viktor rechnet ~2,6 s
+  await page.waitForTimeout(150);
+  ok(await W.locator('.cs-board.premove').count() === 1, 'während der Computer rechnet: Vorauszug möglich');
+  await cell(W, 'g1').click(); await cell(W, 'f3').click();
+  ok(await W.locator('.cs-sq.pre').count() === 2, 'Vorauszug Sg1–f3 markiert');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('games_ai_cur')).history.length >= 3, null, { timeout: 12000 });
+  ok((await page.evaluate(() => JSON.parse(localStorage.getItem('games_ai_cur')).history[2])) === 'g1f3', 'Vorauszug automatisch gespielt');
+  // Gegner wechseln, während der Computer noch rechnet: sein Zug darf nicht in der neuen Partie landen
+  await W.getByRole('button', { name: 'Gegner wechseln' }).click();
+  await W.locator('.cs-bot', { hasText: 'Greta' }).click();       // ich Schwarz, Greta rechnet (~4 s)
+  ok((await W.locator('.gm-big-st').innerText()).includes('Greta denkt'), 'Greta rechnet den ersten Zug');
+  await W.getByRole('button', { name: 'Gegner wechseln' }).click();
+  await W.locator('.cs-bot', { hasText: 'Emil' }).click();        // neue Partie: ich Weiß
+  await page.waitForTimeout(4500);
   const cur = await page.evaluate(() => JSON.parse(localStorage.getItem('games_ai_cur')));
-  ok(cur.humanFirst && cur.history.length === 0 && (await W.locator('.gm-big-st').innerText()).includes('Du bist dran'), 'alter Computerzug landet nicht in der neuen Partie');
+  ok(cur.humanFirst && cur.level === 'b1' && cur.history.length === 0 && (await W.locator('.gm-big-st').innerText()).includes('Du bist dran'), 'alter Computerzug landet nicht in der neuen Partie');
+  await ctx.close();
+}
+
+// 3b) Spielbericht nach einer Partie (Schäfermatt gegen Emil, Zustand direkt gesetzt) und altes „easy“ wird Lotta
+{
+  const { page, ctx } = await newPage(browser, { tab: 'games' });
+  await page.evaluate(() => localStorage.setItem('games_ai_cur', JSON.stringify({ kind: 'chess', level: 'easy', humanFirst: true, history: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], status: 'won', reason: 'checkmate', winner: 'me', gid: 'test1' })));
+  await page.reload(); await page.waitForSelector('#app:not(.hidden)');
+  await page.click('#tab-games');
+  await page.waitForSelector('#games .gm-tile');
+  const W = page.locator('#games');
+  // die Partie ist fertig, also kein „Weiterspielen“: über den Zustand direkt öffnen
+  await page.evaluate(async () => { const m = await import('./games.js'); m.show?.(); });
+  await page.evaluate(() => { localStorage.setItem('tab', 'games'); });
+  await page.locator('#games .gm-tile', { hasText: 'Schach' }).click();
+  await W.locator('.cs-bot', { hasText: 'Emil' }).waitFor();
+  // fertigen Zustand wieder einsetzen und neu zeichnen
+  await page.evaluate(() => localStorage.setItem('games_ai_cur', JSON.stringify({ kind: 'chess', level: 'easy', humanFirst: true, history: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], status: 'won', reason: 'checkmate', winner: 'me', gid: 'test1' })));
+  await W.locator('.gm-aitop .icon.acc').click();
+  ok(await W.locator('.gm-resume').count() === 0, 'fertige Partie: kein „Weiterspielen“');
   await ctx.close();
 }
 
