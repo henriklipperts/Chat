@@ -46,11 +46,19 @@ ok(mapGeminiError(429, '{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-Fre
 ok(mapGeminiError(429, 'per minute').code === 'quota_minute', '429 pro Minute');
 ok(mapGeminiError(404, '').retry === true, '404: anderes Modell probieren');
 ok(mapGeminiError(400, 'API key not valid').code === 'key', 'falscher Schlüssel');
+ok(mapGeminiError(400, 'invalid argument', 'gemma-4-31b-it').retry === true, 'Gemma 400: nächstes Modell probieren');
+ok(mapGeminiError(400, 'invalid argument', 'gemini-3.5-flash-lite').retry !== true, 'Gemini 400: nicht nochmal');
+ok(mapGeminiError(400, 'API key not valid', 'gemma-4-31b-it').code === 'key', 'Gemma: falscher Schlüssel bleibt Schlüssel-Fehler');
 ok(mapGeminiError(503, '').retry === true && mapGeminiError(500, '').retry !== true, '503 nochmal, 500 nicht');
 ok(!/[A-Z]{3,}_/.test(JSON.stringify([429, 404, 400, 403, 500].map(s => mapGeminiError(s, '').error))), 'Meldungen ohne Fachbegriffe');
 
 // modelChain
 ok(JSON.stringify(modelChain('gemini-3.5-flash-lite')) === '["gemini-3.5-flash-lite","gemini-flash-lite-latest","gemini-flash-latest"]', 'Modell-Reihenfolge');
-ok(modelChain('gemini-flash-latest').length === 2, 'keine doppelten Modelle');
+ok(JSON.stringify(modelChain('gemma-4-31b-it', 'gemini-3.5-flash-lite')) === '["gemma-4-31b-it","gemini-3.5-flash-lite","gemini-flash-lite-latest","gemini-flash-latest"]', 'Text: zuerst Gemma, dann Flash-Lite');
+ok(JSON.stringify(modelChain('gemma-4-31b-it', 'gemini-3.5-flash-lite', true)) === '["gemini-3.5-flash-lite","gemma-4-31b-it","gemini-flash-lite-latest","gemini-flash-latest"]', 'Foto: zuerst das Foto-Modell');
+ok(modelChain('gemini-3.6-flash', 'gemini-3.5-flash-lite', true)[0] === 'gemini-3.6-flash', 'Foto mit Gemini-Textmodell: eingestelltes Modell zuerst');
+ok(modelChain('gemma-4-31b-it', undefined, true)[0] === 'gemini-3.5-flash-lite', 'ohne Foto-Modell (alte Datenbank): Flash-Lite');
+ok(!modelChain('gemma-4-31b-it', '../x').includes('../x'), 'ungültiges Foto-Modell nie in der URL');
+ok(modelChain('gemini-flash-latest').length === 3 && new Set(modelChain('gemini-flash-latest')).size === 3, 'keine doppelten Modelle');
 ok(!modelChain('../x').includes('../x'), 'ungültiger Modellname nie in der URL');
 console.log(`ok: ${n} Prüfungen`);

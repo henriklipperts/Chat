@@ -1,7 +1,8 @@
 // KI-Hilfe im Tab „Schrift“: Aufgabe eintippen oder abfotografieren, Google Gemini schreibt eine Lösung,
 // man bearbeitet sie und gibt sie dann in der eigenen Handschrift aus (weiter in hw.js: Vorschau, PDF, .goodnotes).
 //   * Die App fragt nur die Edge Function „schrift-ki“ (supabase/functions/schrift-ki). Der Gemini-Schlüssel liegt dort.
-//   * Tageslimit pro Person und Ein/Aus stellt der Admin ein (migration-39.sql, Admin-Bereich → Übersicht).
+//   * Ein/Aus und ein optionales Tageslimit pro Person stellt der Admin ein (migration-39.sql/-40.sql, Admin-Bereich → Übersicht).
+//     limit = null heißt „ohne Limit“ (Standard seit migration-40).
 //   * Ohne migration-39 oder wenn ausgeschaltet: Die Karte erscheint gar nicht.
 // Fotos werden vor dem Senden verkleinert (längste Seite 1600 px, JPEG) und nirgends gespeichert.
 
@@ -52,12 +53,12 @@ const set = (k, v) => C.lsSet('hw-ki-' + k, v);
 
 function build(c, { onUse, btn, select }) {
   c.replaceChildren();
-  const st = K.status, left = Math.max(0, st.limit - st.used);
+  const st = K.status, free = st.limit == null, left = free ? Infinity : Math.max(0, st.limit - st.used);
   const det = C.mk('details', 'hw-more hw-kidet');
   det.open = get('open', '1') === '1';
   det.ontoggle = () => set('open', det.open ? '1' : '0');
   const sum = C.mk('summary');
-  sum.append(C.mk('span', 'hw-kit', 'KI-Hilfe: Aufgabe lösen lassen'), C.mk('span', 'hw-kileft', `heute noch ${left} von ${st.limit}`));
+  sum.append(C.mk('span', 'hw-kit', 'KI-Hilfe: Aufgabe lösen lassen'), C.mk('span', 'hw-kileft', free ? '' : `heute noch ${left} von ${st.limit}`));
   det.append(sum);
 
   const body = C.mk('div', 'hw-kibody');
@@ -152,7 +153,10 @@ async function ask(c, h, action) {
       set('result', data.text);
       if (!action) K.image = null;
     } else K.err = 'Die KI hat nichts geschickt. Versuch es noch einmal.';
-    if (typeof data?.left === 'number' && K.status) K.status = { ...K.status, used: Math.max(0, (data.limit ?? K.status.limit) - data.left), limit: data.limit ?? K.status.limit };
+    if (K.status && data && 'limit' in data) {
+      if (data.limit == null) K.status = { ...K.status, limit: null };   // ohne Tageslimit
+      else if (typeof data.left === 'number') K.status = { ...K.status, used: Math.max(0, data.limit - data.left), limit: data.limit };
+    }
   } catch (e) { K.err = 'Keine Verbindung zur KI: ' + (e.message || e); }
   K.busy = false;
   if (!c.isConnected) c = document.querySelector('#hw .hw-ki') || c;   // Ansicht wurde inzwischen neu gezeichnet
