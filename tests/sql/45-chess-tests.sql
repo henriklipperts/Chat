@@ -47,6 +47,11 @@ begin
   set local role authenticated;
   g := public.game_create('ad100000-0000-0000-0000-000000000001', 'chess');
   reset role;
+  -- seit migration-41 erst eine Einladung: die andere Person nimmt an
+  perform set_config('request.jwt.claim.sub', (select player_o::text from public.games where id = g), true);
+  set local role authenticated;
+  perform public.game_join(g);
+  reset role;
   return g;
 end $$;
 create table test.cids (k text primary key, id uuid);
@@ -187,7 +192,7 @@ reset role;
 
 -- Patt, Material, 50 Züge: direkt auf Stellungen (als postgres in die Tabelle geschrieben, dann ein Zug über chess_move)
 insert into test.cids values ('s9', test.chess_new());
-update public.games set turn = 1, castling = '-', positions = '{}', halfmove = 0, board =
+update public.games set moves = 10, turn = 1, castling = '-', positions = '{}', halfmove = 0, board =
   array[0,0,0,0,0,0,0,12, 0,0,0,0,0,0,0,0, 0,0,0,0,5,0,6,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0]::smallint[]
   where id = (select id from test.cids where k = 's9');
 do $$ declare r public.games; begin
@@ -195,7 +200,7 @@ do $$ declare r public.games; begin
   perform test.ok(r.status = 'draw' and r.reason = 'stalemate', 'Patt erkannt');
 end $$;
 insert into test.cids values ('s10', test.chess_new());
-update public.games set turn = 1, castling = '-', positions = '{}', halfmove = 0, board =
+update public.games set moves = 10, turn = 1, castling = '-', positions = '{}', halfmove = 0, board =
   array[0,0,0,0,0,0,0,12, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,9,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,6,0,0,3]::smallint[]
   where id = (select id from test.cids where k = 's10');
 do $$ declare r public.games; begin
@@ -205,7 +210,7 @@ do $$ declare r public.games; begin
   perform test.ok(r.status = 'draw' and r.reason = 'material', 'zu wenig Material');
 end $$;
 insert into test.cids values ('s11', test.chess_new());
-update public.games set turn = 1, castling = '-', positions = '{}', halfmove = 99, board =
+update public.games set moves = 10, turn = 1, castling = '-', positions = '{}', halfmove = 99, board =
   array[0,0,0,0,0,0,0,12, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 4,0,0,0,0,0,0,6]::smallint[]
   where id = (select id from test.cids where k = 's11');
 do $$ declare r public.games; begin
@@ -223,6 +228,11 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', 'ac200000-0000-0000-0000-000000000002', false);
 select test.ok((select status = 'active' and player_o = 'ac200000-0000-0000-0000-000000000002' from public.game_join((select id from test.cids where k = 'g1'))), 'Gruppe: lena spielt mit (Schwarz)');
 select test.fails($q$select public.chess_move((select id from test.cids where k = 'g1'), 12, 28, null)$q$, 'nicht am Zug', 'Schwarz wartet auf Weiß');
+reset role;
+-- seit migration-41 zählt Aufgeben erst, wenn beide gezogen haben
+select test.chess_seq((select id from test.cids where k = 'g1'), 'e2e4 e7e5');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'ac200000-0000-0000-0000-000000000002', false);
 select public.game_resign((select id from test.cids where k = 'g1'));
 select test.ok((select status = 'won' and resigned and winner = 'ac300000-0000-0000-0000-000000000003' from public.games where id = (select id from test.cids where k = 'g1')), 'Aufgeben');
 insert into test.cids values ('g2', public.game_rematch((select id from test.cids where k = 'g1')));

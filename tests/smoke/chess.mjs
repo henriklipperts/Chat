@@ -19,6 +19,7 @@ const ok = (c, what) => { console.log((c ? 'ok   ' : 'FAIL ') + what); if (!c) f
 
 const ALICE = '10000000-0000-0000-0000-000000000001', BOB = '20000000-0000-0000-0000-000000000002', CARL = '30000000-0000-0000-0000-000000000003';
 const STD = '00000000-0000-0000-0000-000000000001', D = 'd0000000-0000-0000-0000-00000000000d';
+const G9 = 'cc000000-0000-0000-0000-000000000009', G10 = 'cc000000-0000-0000-0000-00000000000a';
 const G4 = 'cc000000-0000-0000-0000-000000000004', G5 = 'cc000000-0000-0000-0000-000000000005', G6 = 'cc000000-0000-0000-0000-000000000006', G7 = 'cc000000-0000-0000-0000-000000000007', G8 = 'cc000000-0000-0000-0000-000000000008';
 // Spielzeile aus einer Zugliste (wie sie die Datenbank speichert)
 function row(id, x, o, moves, extra = {}) {
@@ -40,6 +41,9 @@ const GAMES = [
   // alice (Weiß): König am Rand (h3) steht im Schach (Springer f4)
   // alice (Weiß) darf kurz rochieren
   row(G8, ALICE, BOB, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6'], { message_id: 28 }),
+  // Einladungen von bob (migration-41: Schach startet erst nach Annahme)
+  row(G9, BOB, ALICE, [], { message_id: 33, status: 'waiting', created_at: new Date(Date.now() - 2e6).toISOString() }),
+  row(G10, BOB, ALICE, [], { message_id: 34, status: 'waiting', created_at: new Date(Date.now() - 1e6).toISOString() }),
   row(G7, ALICE, BOB, 'f2f3 b8a6 e1f2 f7f6 b2b3 a6b4 b1a3 a7a6 a1b1 f6f5 e2e3 b4d3 f2g3 g8f6 b1a1 d3e5 a1b1 f6h5 g3h3 e5g4 b1a1 e7e5 f1c4 e5e4 c2c3 d8g5 c4d3 a6a5 d1e2 h5f4'.split(' '), { message_id: 29 }),
 ];
 
@@ -62,7 +66,9 @@ function setup(sc) {
   const messages = [
     { id: 10, room_id: STD, user_id: BOB, body: 'Wer spielt Schach?', created_at: iso(6e6), ...M0, game_id: null },
     { id: 28, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9.8e6), ...M0, game_id: games[3].id },
-    { id: 29, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9.5e6), ...M0, game_id: games[4].id },
+    { id: 29, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9.5e6), ...M0, game_id: games[6].id },
+    { id: 33, room_id: D, user_id: BOB, body: '🎮 Schach', created_at: iso(2e6), ...M0, game_id: games[4].id },
+    { id: 34, room_id: D, user_id: BOB, body: '🎮 Schach', created_at: iso(1e6), ...M0, game_id: games[5].id },
     { id: 30, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(9e6), ...M0, game_id: games[2].id },
     { id: 32, room_id: D, user_id: ALICE, body: '🎮 Schach', created_at: iso(5e6), ...M0, game_id: games[1].id },
     { id: 31, room_id: D, user_id: BOB, body: '🎮 Schach', created_at: iso(4e6), ...M0, game_id: games[0].id },
@@ -74,7 +80,7 @@ function setup(sc) {
   const create = async (room, kind, x, o, rematch) => {
     const id = crypto.randomUUID(), mid = Date.now();
     const R = await rules();
-    const g = { id, room_id: room, kind, created_by: me, player_x: x, player_o: o, board: R.START.slice(), turn: 1, status: o ? 'active' : 'waiting', winner: null, win_line: null,
+    const g = { id, room_id: room, kind, created_by: me, player_x: x, player_o: o, board: R.START.slice(), turn: 1, status: 'waiting', winner: null, win_line: null,
       resigned: false, moves: 0, last_move: null, last_from: null, rematch_of: rematch || null, message_id: mid, castling: 'KQkq', ep: null, halfmove: 0, history: [], draw_offer: null, reason: null,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
     db.games.push(g);
@@ -93,7 +99,7 @@ function setup(sc) {
         const other = r.kind === 'dm' ? db.room_members.find(m => m.room_id === p_room && m.user_id !== me).user_id : null;
         return create(p_room, p_kind, me, other, null);
       },
-      game_join: ({ p_game }) => { const g = G(p_game); g.player_o = me; g.status = 'active'; return touch(g); },
+      game_join: ({ p_game }) => { const g = G(p_game); if (g.status !== 'waiting' || (g.player_o && g.player_o !== me)) throw new Error('Diese Einladung ist für jemand anderen'); g.player_o = me; g.status = 'active'; return touch(g); },
       chess_move: async ({ p_game, p_from, p_to, p_promo }) => {
         const R = await rules(), g = G(p_game), pc = g.player_x === me ? 1 : g.player_o === me ? 2 : 0;
         if (g.status !== 'active') throw new Error('Das Spiel ist schon vorbei');
@@ -113,7 +119,13 @@ function setup(sc) {
         else g.draw_offer = null;
         return touch(g);
       },
-      game_resign: ({ p_game }) => { const g = G(p_game); g.status = 'won'; g.resigned = true; g.winner = g.player_x === me ? g.player_o : g.player_x; return touch(g); },
+      game_resign: ({ p_game }) => {
+        const g = G(p_game);
+        if (g.status === 'waiting') Object.assign(g, { status: 'cancelled', reason: g.player_o === me ? 'declined' : null });
+        else if (g.moves < 2) Object.assign(g, { status: 'cancelled', reason: 'aborted' });
+        else Object.assign(g, { status: 'won', resigned: true, winner: g.player_x === me ? g.player_o : g.player_x });
+        return touch(g);
+      },
       game_rematch: ({ p_game }) => { const g = G(p_game); const ex = db.games.find(x => x.rematch_of === p_game); return ex ? ex.id : create(g.room_id, g.kind, g.player_o, g.player_x, p_game); },
       game_leaderboard: () => [
         { user_id: ALICE, kind: 'chess', played: 4, wins: 2, losses: 1, draws: 1, points: 7 },
@@ -237,6 +249,30 @@ const browser = await chromium.launch();
   const re = await page.evaluate(id => window.__MOCK.db.games.find(g => g.rematch_of === id), G6);
   ok(re && re.kind === 'chess' && re.player_x === BOB && await page.locator(`.gm-card[data-game="${re.id}"]`).count() === 1, 'Revanche: neues Schachspiel, bob hat Weiß');
   ok(await page.locator('#modal').isHidden(), 'Fenster nach Revanche zu');
+  await ctx.close();
+}
+
+// 1e) Einladung annehmen / ablehnen, Abbrechen vor dem ersten Zug (migration-41)
+{
+  const { page, ctx } = await newPage(browser, {});
+  await page.locator('.ri').filter({ hasText: 'bob' }).click();
+  const c9 = page.locator(`.gm-card[data-game="${G9}"]`), c10 = page.locator(`.gm-card[data-game="${G10}"]`), c4 = page.locator(`.gm-card[data-game="${G4}"]`);
+  await c9.locator('.cs-board').waitFor();
+  ok((await c9.locator('.gm-st').innerText()).includes('bob fordert dich heraus'), 'Einladung: „bob fordert dich heraus“');
+  ok(await c9.getByRole('button', { name: 'Annehmen' }).count() === 1 && await c9.getByRole('button', { name: 'Ablehnen' }).count() === 1
+    && await c9.getByRole('button', { name: 'Mitspielen' }).count() === 0, 'Einladung: Annehmen und Ablehnen');
+  ok(await c9.locator('.cs-board.live').count() === 0, 'vor der Annahme kein Zug möglich');
+  await shot(page, 'ipad-quer-hell-einladung');
+  await c9.getByRole('button', { name: 'Annehmen' }).click(); await page.waitForTimeout(200);
+  ok((await game(page, G9)).status === 'active' && (await c9.locator('.gm-st').innerText()).includes('bob ist dran'), 'angenommen: Partie läuft, bob (Weiß) beginnt');
+  await c10.getByRole('button', { name: 'Ablehnen' }).click(); await page.waitForTimeout(200);
+  ok((await game(page, G10)).status === 'cancelled' && (await c10.locator('.gm-st').innerText()).includes('Abgelehnt'), 'abgelehnt');
+  ok(await c4.getByRole('button', { name: 'Abbrechen' }).count() === 1 && await c4.getByRole('button', { name: 'Aufgeben' }).count() === 0,
+    'nur bob hat gezogen: „Abbrechen“ statt „Aufgeben“');
+  await c4.getByRole('button', { name: 'Abbrechen' }).click(); await c4.getByRole('button', { name: 'Wirklich abbrechen?' }).click(); await page.waitForTimeout(200);
+  ok((await c4.locator('.gm-st').innerText()).includes('Abgebrochen · zählt nicht'), 'abgebrochen: zählt nicht');
+  const c8 = page.locator(`.gm-card[data-game="${G8}"]`);
+  ok(await c8.getByRole('button', { name: 'Aufgeben' }).count() === 1, 'nach Zügen beider Seiten: „Aufgeben“');
   await ctx.close();
 }
 

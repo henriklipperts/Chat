@@ -28,6 +28,11 @@ begin
   set local role authenticated;
   g := public.chess_create('af100000-0000-0000-0000-000000000001', base, inc);
   reset role;
+  -- seit migration-41 erst eine Einladung: tom nimmt an
+  perform set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', true);
+  set local role authenticated;
+  perform public.game_join(g);
+  reset role;
   return g;
 end $$;
 -- Uhr der Person am Zug um sek Sekunden zurückdrehen (als ob sie so lange nachgedacht hätte)
@@ -110,10 +115,10 @@ select test.ok((select games = 1 and losses = 1 and wins = 0 and peak = 1200 fro
 -- ---------- Zeit abgelaufen: beim nächsten Zugversuch ----------
 insert into test.cids values ('t2', test.blitz(180));
 do $$ declare r public.games; begin
-  r := test.chess(test.cid('t2'), 'ae100000-0000-0000-0000-000000000001', 'd2d4');
+  r := test.chess_seq(test.cid('t2'), 'd2d4 d7d5 c2c4');   -- beide haben gezogen (sonst Abbruch, migration-41)
   perform test.wait(test.cid('t2'), 200);
-  r := test.chess(test.cid('t2'), 'ae200000-0000-0000-0000-000000000002', 'd7d5');
-  perform test.ok(r.status = 'won' and r.reason = 'timeout' and r.winner = 'ae100000-0000-0000-0000-000000000001' and r.history = '{d2d4}' and r.clock_o = 0,
+  r := test.chess(test.cid('t2'), 'ae200000-0000-0000-0000-000000000002', 'e7e6');
+  perform test.ok(r.status = 'won' and r.reason = 'timeout' and r.winner = 'ae100000-0000-0000-0000-000000000001' and r.history = '{d2d4,d7d5,c2c4}' and r.clock_o = 0,
     'zu spät gezogen: Zug zählt nicht, Weiß gewinnt auf Zeit');
 end $$;
 select test.ok(test.elo('ae100000-0000-0000-0000-000000000001') = 1202 and test.elo('ae200000-0000-0000-0000-000000000002') = 1198,
@@ -122,7 +127,7 @@ select test.ok(test.elo('ae100000-0000-0000-0000-000000000001') = 1202 and test.
 -- ---------- Zeit abgelaufen geht vor Aufgeben und Remis ----------
 insert into test.cids values ('t3', test.blitz(60));
 do $$ declare r public.games; begin
-  r := test.chess(test.cid('t3'), 'ae100000-0000-0000-0000-000000000001', 'e2e4');
+  r := test.chess_seq(test.cid('t3'), 'e2e4 e7e5 g1f3');
   perform test.wait(test.cid('t3'), 61);
 end $$;
 set role authenticated;
@@ -132,7 +137,7 @@ select test.ok((select status = 'won' and reason = 'timeout' and not resigned an
 reset role;
 insert into test.cids values ('t4', test.blitz(60));
 do $$ declare r public.games; begin
-  r := test.chess(test.cid('t4'), 'ae100000-0000-0000-0000-000000000001', 'e2e4');
+  r := test.chess_seq(test.cid('t4'), 'e2e4 e7e5 g1f3');
   perform test.wait(test.cid('t4'), 70);
 end $$;
 set role authenticated;
@@ -144,7 +149,7 @@ reset role;
 -- ---------- Zeit abgelaufen, aber Gegner kann nicht mehr matt setzen → Remis ----------
 insert into test.cids values ('t5', test.blitz(60));
 -- Weiß: nur König + Springer, Schwarz: König + Turm, Schwarz ist dran und hat keine Zeit mehr
-update public.games set turn = 2, castling = '-', turn_started = now() - interval '2 minutes', board =
+update public.games set moves = 10, turn = 2, castling = '-', turn_started = now() - interval '2 minutes', board =
   array[12,0,0,0,0,0,0,10, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,2,0,0,6,0,0,0]::smallint[]
   where id = test.cid('t5');
 set role authenticated;
@@ -160,12 +165,12 @@ select test.ok(public.chess_cannot_mate(array[12,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
 -- ---------- Beim Laden der Bestenliste werden abgelaufene Partien beendet ----------
 insert into test.cids values ('t6', test.blitz(60));
 do $$ declare r public.games; begin
-  r := test.chess(test.cid('t6'), 'ae100000-0000-0000-0000-000000000001', 'g1f3');
+  r := test.chess_seq(test.cid('t6'), 'g1f3 g8f6 b1c3');
   perform test.wait(test.cid('t6'), 90);
 end $$;
 insert into test.cids values ('t7', test.blitz(600));   -- läuft weiter
 do $$ declare r public.games; begin
-  r := test.chess(test.cid('t7'), 'ae100000-0000-0000-0000-000000000001', 'g1f3');
+  r := test.chess_seq(test.cid('t7'), 'g1f3 g8f6 b1c3');
   perform test.wait(test.cid('t7'), 90);
 end $$;
 set role authenticated;
@@ -180,6 +185,8 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', 'ae100000-0000-0000-0000-000000000001', false);
 insert into test.cids values ('t8', public.game_create('af100000-0000-0000-0000-000000000001', 'chess'));
 insert into test.cids values ('t9', public.chess_create('af100000-0000-0000-0000-000000000001', null, 0));
+select set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', false);
+select public.game_join(test.cid('t8'));   -- seit migration-41: erst annehmen
 reset role;
 select test.ok((select tc_base is null and clock_x is null and turn_started is null from public.games where id = test.cid('t8'))
   and (select tc_base is null and tc_inc = 0 from public.games where id = test.cid('t9')), 'ohne Zeitlimit: keine Uhr');
@@ -199,6 +206,8 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', false);
 insert into test.cids values ('r1', public.game_rematch(test.cid('t1')));
+select set_config('request.jwt.claim.sub', 'ae100000-0000-0000-0000-000000000001', false);
+select public.game_join(test.cid('r1'));   -- seit migration-41: Revanche ist eine Einladung
 reset role;
 select test.ok((select tc_base = 300 and tc_inc = 2 and clock_x = 300000 and clock_o = 300000 and turn_started is null and status = 'active'
   and player_x = 'ae200000-0000-0000-0000-000000000002' from public.games where id = test.cid('r1')), 'Revanche: gleiches Zeitlimit, Farben getauscht');
@@ -227,6 +236,10 @@ end $$;
 do $$ declare b int := test.elo('ae200000-0000-0000-0000-000000000002'); r public.games; begin
   perform set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', true);
   set local role authenticated;
+  reset role;
+  perform test.chess_seq(test.cid('r1'), 'e2e4 e7e5');
+  perform set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', true);
+  set local role authenticated;
   r := public.game_resign(test.cid('r1'));
   reset role;
   perform test.ok(r.resigned and r.elo_dx < 0 and test.elo('ae200000-0000-0000-0000-000000000002') = b + r.elo_dx, 'Elo: Aufgeben zählt als Niederlage');
@@ -245,7 +258,7 @@ do $$ declare n int := (select sum(games) from public.chess_ratings); g uuid; r 
   r := public.game_join(g);
   r := public.game_resign(g);
   reset role;
-  perform test.ok(r.status = 'won' and r.elo_dx is null and (select sum(games) from public.chess_ratings) = n, 'Tic Tac Toe: keine Elo');
+  perform test.ok(r.status = 'cancelled' and r.reason = 'aborted' and r.elo_dx is null and (select sum(games) from public.chess_ratings) = n, 'Tic Tac Toe: keine Elo');
 end $$;
 -- Gruppe mit Zeitlimit: Uhr startet erst mit dem ersten Zug, auch nach „Mitspielen“
 do $$ declare g uuid; r public.games; begin
@@ -304,3 +317,5 @@ select test.ok((select sum(games) from public.chess_ratings) = 2 * (select count
   and (select sum(games) from public.chess_ratings) = (select sum(games) from elo_before), 'Nachrechnen: gleiche Zahl an Partien wie vorher');
 select test.ok((select bool_and(rating >= 100 and peak >= rating and wins + draws + losses = games) from public.chess_ratings), 'Nachrechnen: Zahlen stimmig');
 select test.ok((select status = 'active' and turn_started is null from public.games where id = test.cid('g9')), 'laufende Partien bleiben unverändert');
+-- migration-15 überschreibt game_insert/game_join/game_resign/chess_score: migration-41 danach wieder einspielen (steht so in migration-41)
+\ir ../../migration-41.sql

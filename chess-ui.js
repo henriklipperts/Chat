@@ -225,10 +225,25 @@ function eloOf(g, pc) {
 const signed = d => (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(d);
 
 /* ---------- Spiel-Karte im Chat ---------- */
+// Einladung (migration-41): im Privatchat und bei Revanchen steht die eingeladene Person schon in player_o
+export function waitText(g) {
+  const me = H.C.me.id, name = H.name;
+  if (!g.player_o) return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
+  if (g.player_x === me) return `Warte, bis ${name(g.player_o)} annimmt…`;
+  if (g.player_o === me) return `${name(g.player_x)} fordert dich heraus`;
+  return `${name(g.player_x)} fordert ${name(g.player_o)} heraus`;
+}
+export function cancelText(g) {
+  if (g.reason === 'declined') return 'Abgelehnt';
+  if (g.reason === 'aborted') return 'Abgebrochen · zählt nicht';
+  return 'Zurückgezogen';
+}
+// Haben beide schon gezogen? Vorher ist „Aufgeben“ ein Abbruch ohne Wertung (migration-41)
+export const started = g => (g.moves || 0) >= (g.kind === 'rps' ? 1 : 2);
 export function statusText(g) {
   const me = H.C.me.id, name = H.name, mine = H.pieceOf(g) > 0;
-  if (g.status === 'waiting') return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
-  if (g.status === 'cancelled') return 'Zurückgezogen';
+  if (g.status === 'waiting') return waitText(g);
+  if (g.status === 'cancelled') return cancelText(g);
   if (g.status === 'draw') return 'Remis · ' + (g.reason === 'timeout' ? 'Zeit abgelaufen, zu wenig Material' : REASON[g.reason] || 'Unentschieden');
   if (g.status === 'won') {
     const loser = g.winner === g.player_x ? g.player_o : g.player_x;
@@ -316,7 +331,8 @@ export function drawChessCard(slot, g, big = false) {
   }
   // Knöpfe
   const acts = mk('div', 'gm-acts');
-  if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(H.btn('gold sm', 'Mitspielen', () => H.act.join(g.id)));
+  if (g.status === 'waiting' && g.player_x !== me && !g.player_o && !C.isBanned()) acts.append(H.btn('gold sm', 'Mitspielen', () => H.act.join(g.id)));
+  if (g.status === 'waiting' && g.player_o === me && !C.isBanned()) acts.append(H.btn('gold sm', 'Annehmen', () => H.act.join(g.id)), H.btn('ghost', 'Ablehnen', () => H.act.resign(g.id)));
   if (g.status === 'waiting' && g.player_x === me) acts.append(H.btn('ghost', 'Zurückziehen', () => H.act.resign(g.id)));
   if (!big && g.status !== 'waiting' && g.status !== 'cancelled') {
     const b = H.fullBtn(() => H.openBig(g.id)); b.classList.add('cs-open');
@@ -324,8 +340,10 @@ export function drawChessCard(slot, g, big = false) {
   }
   if (g.status === 'active' && mine && !C.isBanned()) {
     if (!g.draw_offer) acts.append(H.btn('ghost', 'Remis anbieten', () => H.act.draw(g.id, 'offer')));
-    const b = H.btn('ghost danger', 'Aufgeben', () => {
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich aufgeben?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Aufgeben'; } }, 3500); return; }
+    // vor dem ersten Zug beider Seiten zählt nichts: „Abbrechen“ statt „Aufgeben“
+    const t = started(g) ? 'Aufgeben' : 'Abbrechen', q = started(g) ? 'Wirklich aufgeben?' : 'Wirklich abbrechen?';
+    const b = H.btn('ghost danger', t, () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = q; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = t; } }, 3500); return; }
       H.act.resign(g.id);
     });
     acts.append(b);
