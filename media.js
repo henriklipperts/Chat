@@ -3,8 +3,8 @@
 // Datenvolumen (Gratis-Plan): Fotos werden seitenweise geholt und erst beim Sichtbarwerden geladen (loading=lazy),
 // signierte URLs teilen sich den Zwischenspeicher mit dem Chat, damit der Browser bereits geladene Bilder wiederverwendet.
 let C = null, G = null;
-const PAGE = { photos: 36, links: 60, voice: 30 };
-const TABS = [['photos', 'Fotos'], ['links', 'Links'], ['voice', 'Sprachnachrichten']];
+const PAGE = { photos: 36, links: 60, voice: 30, files: 30 };
+const TABS = [['photos', 'Fotos'], ['files', 'Videos & Dateien'], ['links', 'Links'], ['voice', 'Sprache']];
 const monthOf = t => new Date(t).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
 const dayTime = t => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 // Fotos einer Nachricht: mehrere Fotos (Spalte media, [{p, w, h}]) oder das eine media_path
@@ -14,11 +14,11 @@ export function openMedia(ctx, roomId, tab = 'photos') {
   C = ctx;
   if (G) close();
   const r = C.rooms().get(roomId); if (!r) return;
-  G = { room: roomId, tab: '', photos: [], photoMsgs: 0, links: [], linkMsgs: 0, voice: [], done: {}, busy: false, viewer: null };
+  G = { room: roomId, tab: '', photos: [], photoMsgs: 0, links: [], linkMsgs: 0, voice: [], files: [], done: {}, busy: false, viewer: null };
   const root = C.mk('div', 'adm mg'); root.id = 'media'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Geteilte Medien');
   const head = C.mk('header', 'adm-head');
   const back = C.iconBtn('back', 'Zurück zum Chat', () => goBack()); back.classList.add('icon', 'acc');
-  const tt = C.mk('div', 'grow'); tt.append(C.mk('div', 'adm-title', 'Medien, Links, Sprache'), C.mk('div', 'adm-sub', C.roomTitle(r)));
+  const tt = C.mk('div', 'grow'); tt.append(C.mk('div', 'adm-title', 'Medien, Dateien, Links'), C.mk('div', 'adm-sub', C.roomTitle(r)));
   head.append(back, tt);
   const tabs = C.mk('nav', 'adm-tabs'); tabs.setAttribute('role', 'tablist');
   G.tabBtns = TABS.map(([k, t]) => { const b = C.mk('button', null, t); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = k; b.onclick = () => select(k); tabs.append(b); return b; });
@@ -58,16 +58,16 @@ function select(k) {
   G.tab = k; G.body.scrollTop = 0;
   G.tabBtns.forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   draw();
-  if (!G.done[k] && !(k === 'photos' ? G.photoMsgs : k === 'links' ? G.linkMsgs : G.voice.length)) more();
+  if (!G.done[k] && !(k === 'photos' ? G.photoMsgs : k === 'links' ? G.linkMsgs : k === 'files' ? G.files.length : G.voice.length)) more();
 }
 function draw() {
   const k = G.tab, box = G.body; box.replaceChildren();
-  const list = k === 'photos' ? G.photos : k === 'links' ? G.links : G.voice;
+  const list = k === 'photos' ? G.photos : k === 'links' ? G.links : k === 'files' ? G.files : G.voice;
   if (!list.length) {
-    box.append(C.mk('p', 'mg-empty', G.done[k] ? ({ photos: 'Noch keine Fotos in diesem Chat.', links: 'Noch keine Links in diesem Chat.', voice: 'Noch keine Sprachnachrichten in diesem Chat.' })[k] : 'Lade…'));
+    box.append(C.mk('p', 'mg-empty', G.done[k] ? ({ photos: 'Noch keine Fotos in diesem Chat.', links: 'Noch keine Links in diesem Chat.', voice: 'Noch keine Sprachnachrichten in diesem Chat.', files: 'Noch keine Videos oder Dateien in diesem Chat.' })[k] : 'Lade…'));
     return;
   }
-  if (k === 'photos') drawPhotos(box); else if (k === 'links') drawLinks(box); else drawVoice(box);
+  if (k === 'photos') drawPhotos(box); else if (k === 'links') drawLinks(box); else if (k === 'files') drawFiles(box); else drawVoice(box);
   if (!G.done[k]) box.append(C.mk('p', 'mg-more', 'Lade weitere…'));
 }
 
@@ -79,6 +79,7 @@ async function more() {
     let q = C.sb.from('messages').select('*').eq('room_id', room).order('created_at', { ascending: false });
     if (k === 'photos') q = q.eq('media_type', 'image').range(G.photoMsgs, G.photoMsgs + PAGE.photos - 1);
     else if (k === 'voice') q = q.eq('media_type', 'audio').range(G.voice.length, G.voice.length + PAGE.voice - 1);
+    else if (k === 'files') q = q.in('media_type', ['video', 'file']).range(G.files.length, G.files.length + PAGE.files - 1);
     else q = q.or('body.ilike.%http%,body.ilike.%www.%').range(G.linkMsgs, G.linkMsgs + PAGE.links - 1);
     const { data, error } = await q;
     if (!G || G.room !== room) return;
@@ -91,6 +92,7 @@ async function more() {
       rows.forEach(m => photosOf(m).forEach((p, i) => G.photos.push({ m, p, i })));
       await sign(rows.flatMap(photosOf));
     } else if (k === 'voice') G.voice.push(...rows.filter(m => m.media_path));
+    else if (k === 'files') G.files.push(...rows);
     else {
       G.linkMsgs += rows.length;
       rows.forEach(m => C.linkSegments(m.body || '').forEach(s => { if (s.href && /^https?:/i.test(s.href)) G.links.push({ m, url: s.href, text: s.text }); }));
@@ -215,6 +217,21 @@ function drawVoice(box) {
     const jump = C.iconBtn('chev', 'Im Chat zeigen', () => { const id = m.id; close(); C.jumpTo(id); }); jump.classList.add('icon', 'mg-go');
     head.append(jump);
     row.append(head, C.voicePlayer(m));
+    box.append(row);
+  });
+}
+
+/* ---------- Videos und Dateien (migration-43.sql) ---------- */
+function drawFiles(box) {
+  let month = '';
+  G.files.forEach(m => {
+    const mo = monthOf(m.created_at);
+    if (mo !== month) { month = mo; box.append(C.mk('h4', 'mg-month', mo)); }
+    const row = C.mk('div', 'mg-voice mg-file');
+    const head = C.mk('div', 'mg-vhead'); head.append(C.avatar(C.users().get(m.user_id), 'sm'), C.mk('b', 'grow', C.nameOf(m.user_id)), C.mk('small', null, dayTime(m.created_at)));
+    const jump = C.iconBtn('chev', 'Im Chat zeigen', () => { const id = m.id; close(); C.jumpTo(id); }); jump.classList.add('icon', 'mg-go');
+    head.append(jump);
+    row.append(head, C.attEl(m));
     box.append(row);
   });
 }

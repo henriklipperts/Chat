@@ -49,7 +49,7 @@ function setup(sc) {
   messages.push({ id: 8, room_id: D, user_id: BOB, body: 'Vom Ausflug', created_at: iso(3e5), media_type: 'video', media_path: D + '/v-alt.webm', media: [{ p: D + '/v-alt.webm', w: 640, h: 360, d: 14, s: 3100000 }, { p: D + '/v-alt-poster.jpg', k: 'poster' }], reply_to: null, edited_at: null });
   window.__calls = [];
   window.__MOCK = {
-    me: ALICE, banned: false, presence: { [BOB]: [{}] }, noMig12: !!sc.noMig12,
+    me: ALICE, banned: false, presence: { [BOB]: [{}] }, noMig12: !!sc.noMig12, accessToken: sc.token || undefined,
     db: { profiles, rooms, room_members, messages, reactions: [{ message_id: 1100, emoji: '👍', user_id: BOB }], room_pins: [] },
     rpc: {
       is_site_admin: () => false,
@@ -223,6 +223,58 @@ for (const [vp, scheme, tag, mobile] of [[{ width: 1180, height: 820 }, 'light',
   ok((await toastText(page)).includes('Lösch alte'), 'Speicher voll: Hinweis');
   ok(await page.locator('#msgs .m.me.failed .ff').count() === 1 && (await uploads(page)).length === 0, 'Nichts hochgeladen, Nachricht „nicht gesendet“');
   await shot(page, 'handy-hell-speicher-voll');
+  await ctx.close();
+}
+
+// 6) Hochladen mit Fortschritt in % und Abbrechen (Storage-API direkt, migration-44-Thread), Reiter „Videos & Dateien“
+{
+  const { page, ctx } = await newPage(browser, { token: 'tok-test' });
+  const reqs = []; let hold = 0;
+  await page.route('https://rikdgmekrzedxjkjosdl.supabase.co/storage/v1/object/chat-media/**', async r => {
+    const q = r.request(); reqs.push({ path: decodeURIComponent(new URL(q.url()).pathname.split('/chat-media/')[1]), type: q.headers()['content-type'], auth: q.headers().authorization, upsert: q.headers()['x-upsert'] });
+    if (hold) await new Promise(res => setTimeout(res, hold));
+    try { await r.fulfill({ status: 200, contentType: 'application/json', body: '{"Key":"x"}' }); } catch {}
+  });
+  await openChat(page, 'Allgemein');
+  const big = { name: 'Präsentation.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(3 * 1024 * 1024, 65) };
+  // Fortschritt: XMLHttpRequest meldet ihn, die Blase zeigt „Wird hochgeladen… N %“
+  await page.evaluate(() => {
+    const O = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (b) { const up = this.upload; setTimeout(() => up.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 }), 50); return O.call(this, b); };
+  });
+  hold = 1500;
+  await page.setInputFiles('#file-doc', big); await page.waitForTimeout(100);
+  await page.click('#btn-send'); await page.waitForTimeout(500);
+  ok((await page.locator('#msgs .m.me.sending .ff .fv-prog').innerText().catch(() => '')).includes('Wird hochgeladen… 50 %'), 'Große Datei: Fortschritt „Wird hochgeladen… 50 %“');
+  await shot(page, 'ipad-quer-hell-hochladen');
+  await page.waitForTimeout(1600);
+  const row = (await sent(page)).at(-1);
+  ok(row?.media_type === 'file' && reqs.some(x => x.path === row.media_path && x.type === 'application/pdf' && x.auth === 'Bearer tok-test' && x.upsert === 'false'), 'Hochgeladen über die Storage-API (angemeldet, ohne Überschreiben)');
+  ok(await page.locator('#msgs .m.me .ff .fv-prog:not(.hidden)').count() === 0, 'Nach dem Senden kein Fortschritt mehr');
+  // Abbrechen während des Hochladens
+  hold = 5000;
+  const before = (await sent(page)).length;
+  await page.setInputFiles('#file-doc', { ...big, name: 'Abbrechen.pdf' }); await page.waitForTimeout(100);
+  await page.click('#btn-send'); await page.waitForTimeout(400);
+  const tmp = page.locator('#msgs .m.me.sending');
+  await tmp.locator('.time').click();
+  await tmp.locator('.acts button[title="Verwerfen"]').click(); await page.waitForTimeout(400);
+  ok(await page.locator('#msgs .m.me.sending, #msgs .m.me.failed').count() === 0 && (await sent(page)).length === before, 'Verwerfen bricht das Hochladen ab, nichts gesendet');
+  ok(!(await toastText(page)).startsWith('Nicht gesendet'), 'Abbrechen ohne Fehlermeldung');
+  // Medien-Übersicht
+  await page.click('#btn-media'); await page.waitForSelector('#media');
+  await page.locator('#media .adm-tabs button', { hasText: 'Videos & Dateien' }).click(); await page.waitForTimeout(400);
+  ok(await page.locator('#media .mg-file .ff').count() >= 1, 'Medien-Übersicht: Reiter „Videos & Dateien“ zeigt Dateien');
+  await shot(page, 'ipad-quer-hell-medien-dateien');
+  await ctx.close();
+}
+{
+  const { page, ctx } = await newPage(browser, {}, { width: 820, height: 1180 }, 'dark');
+  await openChat(page, 'bob');
+  await page.click('#btn-media'); await page.waitForSelector('#media');
+  await page.locator('#media .adm-tabs button', { hasText: 'Videos & Dateien' }).click(); await page.waitForTimeout(500);
+  ok(await page.locator('#media .mg-file .fv').count() === 1 && await page.locator('#media .mg-file .ff', { hasText: 'Hausaufgaben Mathe.pdf' }).count() === 1, 'Medien-Übersicht: Video und Datei des Privatchats');
+  await shot(page, 'ipad-hoch-dunkel-medien-dateien');
   await ctx.close();
 }
 

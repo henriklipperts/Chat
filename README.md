@@ -673,8 +673,14 @@ Pro Nachricht geht ein Video oder eine Datei, mit Text darunter.
 - Speicherort `chat-media/<raum>/v-<zufall>.<endung>` (+ `-poster.jpg`) bzw. `f-<zufall>.<endung>`;
   `messages.media`: Video `[{p,w,h,d,s},{p,k:'poster'}]`, Datei `[{p,n,s,m}]`. Weiterleiten behält `v-`/`f-`.
 - Push zeigt „🎬 Video“ bzw. „📎 Dateiname“, sobald `send-push` neu hochgeladen ist.
+- **Hochladen mit Fortschritt:** Videos und Dateien gehen per `XMLHttpRequest` direkt an die Storage-API; die Nachricht
+  zeigt „Wird hochgeladen… N %“, „Verwerfen“ bricht das Hochladen ab und räumt auf.
+- **Schutz (`migration-44.sql`):** Regel `chat_media_guard` auf `storage.objects`: kein Hochladen in `chat-media` für
+  gesperrte Konten, in Privatchats mit Blockieren (egal wer wen) und solange eine Chat-Anfrage offen ist.
+  Meldungen von Video-/Datei-Nachrichten ohne Text zeigen „🎬 Video“ bzw. „📎 Datei: Name“.
+- **Medien-Übersicht:** eigener Reiter „Videos & Dateien“.
 
-Dateien: `files.js` (Auswahl, Verkleinern, Hochladen, Anzeige). Tests: `tests/sql/77-files-tests.sql` (in `run.sh`),
+Dateien: `files.js` (Auswahl, Verkleinern, Hochladen, Anzeige). Tests: `tests/sql/77-files-tests.sql` und `78-upload-guard-tests.sql` (in `run.sh`),
 `node tests/smoke/files.mjs [--shots ordner]`.
 
 ## Status (entfernt)

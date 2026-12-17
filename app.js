@@ -132,6 +132,7 @@ const CTX = {
   avatarUrl: p => avatarUrl(p), crowns: () => CROWN, isSiteAdmin: () => S.siteAdmin, lsGet: (k, d) => lsGet(k, d), lsSet: (k, v) => lsSet(k, v),
   myProfile: () => S.profile,
   decor: () => DECOR, refreshAwards: () => { DECOR.at = 0; loadCrowns(true); loadDecor(true); }, openSettings: () => $('#btn-set').click(),
+  attEl: m => (m.media_type === 'video' ? videoEl(m) : fileEl(m)),   // Videos und Dateien (files.js) für die Medien-Übersicht
 };
 initPolls(CTX); initExtras(CTX); initVoice(CTX);
 // Dateien und Videos (files.js, migration-43.sql)
@@ -1988,6 +1989,7 @@ async function pumpQueue() {
       const t = SQ.items.find(x => x._state === 'sending'); if (!t) break;
       try { await deliver(t); }
       catch (e) {
+        if (t._cancel) { t._state = 'failed'; discardTemp(t); continue; }   // vom Nutzer abgebrochen: still entfernen
         // Was danach kommt, würde genauso scheitern: alles als „nicht gesendet“ markieren, Reihenfolge bleibt beim Wiederholen erhalten
         SQ.items.filter(x => x._state === 'sending').forEach(x => { x._state = 'failed'; if (S.active === x.room_id) patchMsg(x); });
         if (isBanError(e)) { setBanned(true); toast('Dein Konto ist gesperrt'); }
@@ -2003,7 +2005,10 @@ function retrySend(roomId) {
 }
 addEventListener('online', () => retrySend());
 function discardTemp(t) {
-  if (t._state === 'sending' && SQ.busy && SQ.items.find(x => x._state === 'sending') === t) return toast('Wird gerade gesendet…');
+  if (t._state === 'sending' && SQ.busy && SQ.items.find(x => x._state === 'sending') === t) {
+    if (t._att?.abort && !t._inserting) { t._cancel = true; t._att.abort(); return; }   // Hochladen eines Videos/einer Datei abbrechen (files.js)
+    return toast('Wird gerade gesendet…');
+  }
   SQ.items = SQ.items.filter(x => x !== t); cancelPrep(t._att);
   const up = (t.media || []).map(x => x.p).filter(Boolean).concat(t._uploaded || []);
   if (up.length) S.sb.storage.from('chat-media').remove(up).catch?.(() => {});
@@ -2031,14 +2036,17 @@ async function deliver(t) {
   if (S.mig12 === false && t.media && t.media.length > 1) return deliverSplit(t, row);
   if (S.mig12 !== false) { row.client_id = t.client_id; if (t._att) row.media = mediaRow(t); else if (t.media) row.media = t.media.map(({ p, w, h }) => (w && h ? { p, w, h } : { p })); }
   let data;
+  t._inserting = true;
   try { data = await insertMsg(row); }
   catch (e) {
+    t._inserting = false;
     if (t._att) { const f = friendlyError(e); if (f) throw new Error(f); }
     if (t._extra && Object.keys(t._extra).length && isMissingColumn(e) && !missingCol(e)) { t._extra = null; return deliver(t); }   // migration-11.sql fehlt
     if (!missingCol(e) || S.mig12 === false) throw e;
     S.mig12 = false;   // migration-12.sql fehlt noch: ohne die neuen Spalten senden
     return deliver(t);
   }
+  t._inserting = false;
   confirmTemp(t, data);
 }
 // Ohne migration-12.sql: mehrere Fotos als einzelne Nachrichten, der Text am letzten Foto
@@ -3128,7 +3136,7 @@ function openInfo() {
   openModal(box => {
     if (r.kind === 'dm') box.append(mk('h3', null, roomTitle(r))); else groupHead(r, box);
     const md = mk('div', 'li mg-entry'); md.setAttribute('role', 'button'); md.tabIndex = 0;
-    const mt = mk('div', 'grow'); mt.append(mk('b', null, 'Medien, Links und Sprachnachrichten'));
+    const mt = mk('div', 'grow'); mt.append(mk('b', null, 'Medien, Dateien, Links und Sprache'));
     md.append(ico('image'), mt, ico('chev')); md.onclick = () => openMediaView('photos');
     md.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openMediaView('photos'); } };
     box.append(md);
