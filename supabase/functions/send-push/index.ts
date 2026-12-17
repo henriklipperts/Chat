@@ -5,6 +5,8 @@
 // und neue Videos von Leuten, denen man folgt, an genau eine Person (abschaltbar in video_prefs).
 // Außerdem (migration-27.sql): Trigger "site_questions_push" / "site_questions_remind_push" bei einer neuen Frage
 // vom Admin bzw. einer Erinnerung → Push an alle, an die die Frage geht und die noch nicht geantwortet haben.
+// Außerdem (migration-42.sql): Trigger "game_pushes_push" → „Du bist dran“, Remis-Angebot, Herausforderung angenommen/abgelehnt,
+// Spiel vorbei, jeweils an genau eine Person.
 //
 // Deploy:  supabase functions deploy send-push --no-verify-jwt
 // Secrets: WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
@@ -88,6 +90,10 @@ Deno.serve(async (req) => {
   if (payload.table === "video_notifications") {
     if (payload.type !== "INSERT") return json(200, { skipped: "not new" });
     return await videoPush(payload.record as unknown as VideoNotification);
+  }
+  if (payload.table === "game_pushes") {
+    if (payload.type !== "INSERT") return json(200, { skipped: "not new" });
+    return await gamePush(payload.record as unknown as GamePushRecord);
   }
   if (payload.table === "site_questions") return await questionPush(payload.type ?? "", payload.record as unknown as QuestionRecord);
   const m = payload.record;
@@ -293,4 +299,55 @@ async function videoPush(n: VideoNotification): Promise<Response> {
     }
   }));
   return json(200, { sent, removed, video: true });
+}
+
+// ---------- Spiele (migration-42.sql) ----------
+interface GamePushRecord { id: number; user_id: string; game_id: string; kind: string; actor: string | null }
+const GAME_TITLE: Record<string, string> = { chess: "Schach", ttt: "Tic Tac Toe", c4: "Vier gewinnt", rps: "Schere, Stein, Papier" };
+const REASON: Record<string, string> = {
+  checkmate: "Schachmatt", stalemate: "Patt", material: "zu wenig Material", repetition: "dreifache Wiederholung",
+  fifty: "50-Züge-Regel", agreed: "Remis vereinbart", timeout: "Zeit abgelaufen",
+};
+
+async function gamePush(n: GamePushRecord): Promise<Response> {
+  if (!n?.user_id || !n.game_id) return json(200, { skipped: "invalid" });
+  const [{ data: g }, { data: subs, error: eS }] = await Promise.all([
+    sb.from("games").select("id,room_id,kind,status,reason,winner,resigned,player_x,player_o,turn").eq("id", n.game_id).maybeSingle(),
+    sb.from("push_subscriptions").select("endpoint,p256dh,auth").eq("user_id", n.user_id),
+  ]);
+  if (eS) { console.error("push_subscriptions", eS); return json(500, { error: "db error" }); }
+  if (!g || !subs?.length) return json(200, { sent: 0 });
+  // „Du bist dran“ nur, wenn es noch stimmt (der Push kommt evtl. Sekunden später)
+  const me = n.user_id, pc = g.player_x === me ? 1 : g.player_o === me ? 2 : 0;
+  if (n.kind === "turn" && (g.status !== "active" || g.turn !== pc)) return json(200, { skipped: "not your turn anymore" });
+  const opp = pc === 1 ? g.player_o : g.player_x;
+  const { data: who } = await sb.from("profiles").select("username,avatar_path").eq("id", n.actor ?? opp ?? "").maybeSingle();
+  const name = (who as { username?: string } | null)?.username ?? "Dein Gegner";
+  const game = GAME_TITLE[g.kind as string] ?? "Spiel";
+  const icon = (who as { avatar_path?: string } | null)?.avatar_path
+    ? `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/public/avatars/${(who as { avatar_path: string }).avatar_path}` : undefined;
+  let title = "", body = "";
+  if (n.kind === "turn") { title = `♟️ Du bist dran`; body = `${game} gegen ${name}`; }
+  else if (n.kind === "draw") { title = `🤝 ${name} bietet Remis an`; body = `${game} · Tippe zum Annehmen oder Ablehnen`; }
+  else if (n.kind === "accepted") { title = `✅ ${name} hat angenommen`; body = `${game} läuft. ${g.turn === pc ? "Du bist dran." : ""}`.trim(); }
+  else if (n.kind === "declined") { title = `${name} hat abgelehnt`; body = game; }
+  else if (n.kind === "over") {
+    if (g.status === "cancelled") { title = `${game} abgebrochen`; body = `gegen ${name} · zählt nicht`; }
+    else if (g.status === "draw") { title = `🤝 Remis gegen ${name}`; body = `${game}${g.reason && REASON[g.reason] ? " · " + REASON[g.reason] : ""}`; }
+    else if (g.winner === me) { title = `🏆 Du hast gewonnen`; body = `${game} gegen ${name}${g.resigned ? " · aufgegeben" : g.reason && REASON[g.reason] ? " · " + REASON[g.reason] : ""}`; }
+    else { title = `${game}: ${name} hat gewonnen`; body = g.reason && REASON[g.reason] ? REASON[g.reason] : "Revanche?"; }
+  } else return json(200, { skipped: "unknown kind" });
+  const msg = JSON.stringify({ title, body, tag: `game-${g.id}`, url: `#room=${g.room_id}`, icon });
+  let sent = 0, removed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, msg, { TTL: 60 * 60 * 24, urgency: "high" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) { await sb.from("push_subscriptions").delete().eq("endpoint", s.endpoint); removed++; }
+      else console.error("push failed", code, (e as Error).message);
+    }
+  }));
+  return json(200, { sent, removed, game: true });
 }
