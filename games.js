@@ -202,8 +202,8 @@ function redraw(id) {
 }
 function statusText(g) {
   const me = C.me.id, mine = pieceOf(g) > 0;
-  if (g.status === 'waiting') return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
-  if (g.status === 'cancelled') return 'Zurückgezogen';
+  if (g.status === 'waiting') return CS.waitText(g);
+  if (g.status === 'cancelled') return CS.cancelText(g);
   if (g.status === 'draw') return 'Unentschieden';
   if (g.status === 'won') {
     const loser = g.winner === g.player_x ? g.player_o : g.player_x;
@@ -239,11 +239,13 @@ function drawCard(slot, g) {
   const acts = mk('div', 'gm-acts');
   const me = C.me.id;
   if (!big && g.status !== 'waiting' && g.status !== 'cancelled') acts.append(fullBtn(() => openBig(g.id)));
-  if (g.status === 'waiting' && g.player_x !== me && !C.isBanned()) acts.append(btn('gold sm', 'Mitspielen', () => join(g.id)));
+  if (g.status === 'waiting' && g.player_x !== me && !g.player_o && !C.isBanned()) acts.append(btn('gold sm', 'Mitspielen', () => join(g.id)));
+  if (g.status === 'waiting' && g.player_o === me && !C.isBanned()) acts.append(btn('gold sm', 'Annehmen', () => join(g.id)), btn('ghost', 'Ablehnen', () => resign(g.id)));
   if (g.status === 'waiting' && g.player_x === me) acts.append(btn('ghost', 'Zurückziehen', () => resign(g.id)));
   if (g.status === 'active' && mine) {
-    const b = btn('ghost danger', 'Aufgeben', () => {
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich aufgeben?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Aufgeben'; } }, 3500); return; }
+    const t = CS.started(g) ? 'Aufgeben' : 'Abbrechen', q = CS.started(g) ? 'Wirklich aufgeben?' : 'Wirklich abbrechen?';
+    const b = btn('ghost danger', t, () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = q; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = t; } }, 3500); return; }
       resign(g.id);
     });
     acts.append(b);
@@ -426,6 +428,11 @@ export function onGameChange(p) {
   if (cur && isMyTurn(row) && !isMyTurn(cur) && (C.activeRoom() !== row.room_id || document.body.dataset.tab !== 'chats')) {
     const opp = pieceOf(row) === 1 ? row.player_o : row.player_x;
     C.toast(`Du bist dran: ${KINDS[row.kind]?.title || 'Spiel'} gegen ${name(opp)}`);
+  }
+  // Einladung angenommen oder abgelehnt (migration-40)
+  if (cur && cur.status === 'waiting' && row.player_x === C.me.id && row.player_o) {
+    if (row.status === 'active') C.toast(`${name(row.player_o)} hat angenommen: ${KINDS[row.kind]?.title || 'Spiel'} läuft`);
+    else if (row.status === 'cancelled' && row.reason === 'declined') C.toast(`${name(row.player_o)} hat abgelehnt`);
   }
   // Remis-Angebot des Gegners
   if (cur && row.kind === 'chess' && row.status === 'active' && row.draw_offer && row.draw_offer !== cur.draw_offer && pieceOf(row) && row.draw_offer !== pieceOf(row)
@@ -646,9 +653,10 @@ function drawMine() {
     row.append(u ? C.avatar(u, 'sm') : mk('div', 'avatar sm gm-q', '?'));
     const t = mk('div', 'grow');
     const where = r && r.kind === 'group' ? ' · ' + C.roomTitle(r) : '';
-    t.append(mk('b', null, (spec?.title || 'Spiel') + (g.kind === 'chess' && g.tc_base ? ' · ' + CS.tcLabel(g) : '')), mk('small', null, (g.status === 'waiting' ? 'wartet auf Mitspieler' : 'gegen ' + name(opp)) + where));
+    t.append(mk('b', null, (spec?.title || 'Spiel') + (g.kind === 'chess' && g.tc_base ? ' · ' + CS.tcLabel(g) : '')), mk('small', null, (g.status === 'waiting' ? (g.player_o === C.me.id ? 'fordert dich heraus' : g.player_o ? 'wartet auf ' + name(g.player_o) : 'wartet auf Mitspieler') : 'gegen ' + name(opp)) + where));
     row.append(t);
     if (isMyTurn(g)) row.append(mk('span', 'gm-badge', 'Du bist dran'));
+    else if (g.status === 'waiting' && g.player_o === C.me.id) row.append(mk('span', 'gm-badge', 'Einladung'));
     row.append(C.ico('chev'));
     box.append(row);
   });

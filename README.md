@@ -873,3 +873,19 @@ Einrichten: `migration-39.sql` im SQL Editor ausführen, Schlüssel in Google AI
 `supabase secrets set GEMINI_API_KEY=…` und `supabase functions deploy schrift-ki --no-verify-jwt`.
 
 Tests: `tests/sql/73-ki-tests.sql` (in `run.sh`), `node --experimental-strip-types tests/unit/ki.test.mjs`, `node tests/smoke/ki.mjs [--shots ordner]`.
+
+## Faire Spiele: Schach erst nach Annahme (`migration-40.sql`)
+
+Bisher lief eine Schachpartie im Privatchat sofort los. Mit Zeitlimit konnte man so einen Zug machen, die Uhr der anderen
+Person ablaufen lassen und Sieg, Punkte und Elo bekommen, obwohl sie nie mitgespielt hatte.
+
+- **Schach ist zuerst eine Einladung.** Im Privatchat und bei jeder Revanche sieht die andere Person „… fordert dich heraus“ mit
+  **Annehmen** und **Ablehnen**. Erst nach dem Annehmen läuft die Partie (die Uhr startet wie bisher erst nach dem ersten Zug von Weiß).
+  In Gruppen kann weiter jedes Mitglied „Mitspielen“.
+- **Abbruch statt Wertung:** Endet ein Spiel, bevor beide mindestens einmal gezogen haben (Aufgeben, Zeit, Remis), heißt es
+  „Abgebrochen · zählt nicht“. Keine Elo, keine Punkte, nicht in Bestenliste, Rangliste oder Wochensieger. Gilt für alle Spiele
+  (Schere, Stein, Papier: vor der ersten aufgedeckten Runde). Der Knopf heißt dann „Abbrechen“ statt „Aufgeben“.
+- **Alte Farm-Partien** werden beim Einspielen einmal abgebrochen; war Schach dabei, werden alle Elo-Zahlen einmal neu gerechnet.
+
+Einrichten: `migration-40.sql` im SQL Editor ausführen (nach migration-15 und migration-30; wird eine davon erneut ausgeführt,
+danach migration-40 noch einmal). Tests: `tests/sql/74-fair-games-tests.sql` (in `run.sh`), `node tests/smoke/chess.mjs` (Abschnitt 1e).

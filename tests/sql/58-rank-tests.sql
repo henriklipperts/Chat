@@ -55,9 +55,9 @@ insert into public.games (id, room_id, kind, created_by, player_x, player_o, boa
    '5b000000-0000-0000-0000-000000000001', '5b000000-0000-0000-0000-000000000002', array_fill(0::smallint, array[42]), 'draw',
    null, test.t('old'));
 -- Schach über den Elo-Auslöser beenden (active -> won), damit elo_dx gesetzt wird
-insert into public.games (id, room_id, kind, created_by, player_x, player_o, board, status)
+insert into public.games (id, room_id, kind, created_by, player_x, player_o, board, status, moves)
 values ('5b200000-0000-0000-0000-000000000003', '5b100000-0000-0000-0000-000000000001', 'chess', '5b000000-0000-0000-0000-000000000002',
-        '5b000000-0000-0000-0000-000000000002', '5b000000-0000-0000-0000-000000000001', public.chess_start(), 'active');
+        '5b000000-0000-0000-0000-000000000002', '5b000000-0000-0000-0000-000000000001', public.chess_start(), 'active', 20);
 update public.games set status = 'won', winner = '5b000000-0000-0000-0000-000000000002', finished_at = now()
  where id = '5b200000-0000-0000-0000-000000000003';
 -- wartendes Spiel zählt nicht
