@@ -229,7 +229,7 @@ for (const scheme of ['light', 'dark']) {
   const tag = scheme === 'light' ? 'hell' : 'dunkel';
   const { page, ctx } = await newPage(browser, { rows: FONT.filter((r, i) => scheme === 'light' || r.ch !== 'z') }, null, scheme, { device: devices['iPhone 13'], text: TEXT });
   const fit = await page.locator('#tabbar button').evaluateAll(bs => bs.map(b => b.scrollWidth <= b.clientWidth + 1));
-  ok(fit.length === 6 && fit.every(Boolean), `Handy ${tag}: sechs Tabs, alle Beschriftungen passen`);
+  ok(fit.length === 5 && fit.every(Boolean), `Handy ${tag}: fünf Tabs, alle Beschriftungen passen`);
   await openTab(page);
   await shot(page, `handy-${tag}-schreiben`);
   await page.locator('#hw .hw-prev').scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
