@@ -120,16 +120,12 @@
       <footer class="composer" id="composer">
         <button class="icon" id="btn-emo" title="Emoji" aria-label="Emoji" data-ico="smile"></button>
         <button class="icon" id="btn-attach" title="Fotos, Umfrage oder Spiel" aria-label="Fotos, Umfrage oder Spiel" data-ico="plus"></button>
-        <button class="icon" id="btn-snd" title="Sound senden" aria-label="Sound aus dem Soundboard senden" data-ico="sound"></button>
         <textarea id="inp" rows="1" maxlength="2000" placeholder="Nachricht schreiben…" aria-label="Nachricht"></textarea>
         <button class="icon" id="btn-mic" title="Sprachnachricht" aria-label="Sprachnachricht aufnehmen" data-ico="mic stop"></button>
         <button class="send" id="btn-send" title="Senden" aria-label="Senden" data-ico="send"></button>
       </footer>
     </div>
   </section>
-
-  <!-- Soundboard (Inhalt baut sounds.js beim ersten Öffnen) -->
-  <section id="sb" class="tabview" data-view="sb" aria-label="Soundboard"></section>
 
   <!-- Videos (Inhalt baut videos.js beim ersten Öffnen) -->
   <section id="vid" class="tabview" data-view="vid" aria-label="Videos"></section>
@@ -144,10 +140,9 @@
   <section id="hw" class="tabview" data-view="hw" aria-label="Schrift"></section>
  </div>
 
-  <!-- Tab-Leiste unten: Chats / Soundboard / Videos -->
+  <!-- Tab-Leiste unten: Chats / Videos / Spiele / Rangliste / Schrift -->
   <nav id="tabbar" role="tablist" aria-label="Bereiche">
     <button type="button" role="tab" id="tab-chats" data-tab="chats" data-tico="chat" aria-selected="true"><span>Chats</span><b id="tab-badge" class="hidden"></b></button>
-    <button type="button" role="tab" id="tab-sb" data-tab="sb" data-tico="pads" aria-selected="false"><span>Soundboard</span></button>
     <button type="button" role="tab" id="tab-vid" data-tab="vid" data-tico="film" aria-selected="false"><span>Videos</span><b id="tab-vid-badge" class="hidden"></b></button>
     <button type="button" role="tab" id="tab-games" data-tab="games" data-tico="game" aria-selected="false"><span>Spiele</span></button>
     <button type="button" role="tab" id="tab-rank" data-tab="rank" data-tico="trophy" aria-selected="false"><span>Rangliste</span></button>
