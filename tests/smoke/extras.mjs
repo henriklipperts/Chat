@@ -271,7 +271,7 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
   const links = await page.locator('#media .mg-link').evaluateAll(as => as.map(a => a.href));
   ok(links.length === 2 && links[0].includes('zoo-berlin.de') && links[1] === 'https://www.schule.de/plan', 'Links: alle Links aus den Nachrichten');
   ok(await page.locator('#media .mg-link[target=_blank][rel*=noopener]').count() === 2, 'Links öffnen in neuem Tab (noopener)');
-  await page.getByRole('tab', { name: 'Sprachnachrichten' }).click();
+  await page.getByRole('tab', { name: 'Sprache' }).click();
   await page.waitForSelector('#media .mg-voice');
   ok(await page.locator('#media .mg-voice .vp').count() === 2, 'Sprachnachrichten: Liste mit Player');
   await shot(page, 'medien-sprache-ipad-quer-hell');

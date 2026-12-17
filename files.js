@@ -5,6 +5,7 @@
 //   hochgeladen und nur heruntergeladen, nie im Browser angezeigt.
 // Speicherort wie bei Fotos: chat-media/<raum-id>/v-<zufall>.mp4 (+ -poster.jpg) bzw. f-<zufall>.<endung>.
 // media: Video [{p, w, h, d, s}, {p, k: 'poster'}], Datei [{p, n, s, m}].
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 let C = null;
 export function initFiles(ctx) { C = ctx; }
 
@@ -45,7 +46,8 @@ export async function checkQuota(size) {
 }
 export function friendlyError(e) {
   const t = String(e?.message || e || '');
-  if (/chat_media_quota|row-level security/i.test(t)) return 'Speicher voll: Lösch alte Videos oder Dateien.';
+  if (/chat_media_quota/i.test(t)) return 'Speicher voll: Lösch alte Videos oder Dateien.';
+  if (/row-level security|unauthorized|^403$/i.test(t)) return 'Hochladen nicht möglich: Speicher voll oder in diesem Chat gerade nicht erlaubt.';
   if (/messages_media_type_check|messages_att_media_check/i.test(t)) return 'Dateien und Videos gehen erst nach dem Datenbank-Update (migration-43.sql).';
   if (/mime type|not supported/i.test(t)) return 'Diese Art Datei geht nicht (Datenbank-Update migration-43.sql fehlt?).';
   if (/exceeded the maximum|too large|payload/i.test(t)) return `Zu groß: höchstens ${fmtSize(MAX_BYTES)}.`;
@@ -97,11 +99,43 @@ export function cancelPrep(it) {
   if (!it) return;
   it.cancelled = true; it.abort?.();
 }
-function setProg(it, p) {
-  it.prog = p;
+// Fortschritt: beim Verkleinern eines Videos und beim Hochladen (it.up = true)
+const progText = it => it.prog == null ? '' : `${it.up ? 'Wird hochgeladen…' : 'Video wird verkleinert…'} ${Math.round(it.prog * 100)} %`;
+function setProg(it, p, up = false) {
+  it.prog = p; it.up = up;
   document.querySelectorAll(`[data-att="${it.id}"] .fv-prog`).forEach(el => {
-    el.textContent = p == null ? '' : `Video wird verkleinert… ${Math.round(p * 100)} %`;
+    el.textContent = progText(it);
     el.classList.toggle('hidden', p == null);
+  });
+}
+// Hochladen mit Fortschritt (XMLHttpRequest an die Storage-API). Ohne Anmelde-Token (Test-Attrappe) über supabase-js.
+async function putWithProgress(path, blob, type, it) {
+  const sb = C.sb(), tok = (await sb.auth.getSession())?.data?.session?.access_token;
+  if (!tok || typeof XMLHttpRequest === 'undefined') {
+    const { error } = await sb.storage.from('chat-media').upload(path, blob, { contentType: type });
+    if (error) throw new Error(friendlyError(error) || error.message || String(error));
+    return;
+  }
+  await new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `${SUPABASE_URL}/storage/v1/object/chat-media/${path.split('/').map(encodeURIComponent).join('/')}`);
+    x.setRequestHeader('Authorization', 'Bearer ' + tok);
+    x.setRequestHeader('apikey', SUPABASE_ANON_KEY);
+    x.setRequestHeader('x-upsert', 'false');
+    x.setRequestHeader('cache-control', 'max-age=3600');
+    x.setRequestHeader('Content-Type', type);
+    x.upload.onprogress = e => { if (e.lengthComputable && blob.size > 512 * 1024) setProg(it, Math.min(.99, e.loaded / e.total), true); };
+    const done = () => { it.abort = null; if (it.up) setProg(it, null); };
+    x.onload = () => {
+      done();
+      if (x.status >= 200 && x.status < 300) return res();
+      let msg = ''; try { const j = JSON.parse(x.responseText); msg = j.message || j.error || ''; } catch {}
+      rej(new Error(friendlyError({ message: msg, statusCode: String(x.status) }) || msg || `Hochladen fehlgeschlagen (${x.status})`));
+    };
+    x.onerror = () => { done(); rej(new Error('Failed to fetch')); };
+    x.onabort = () => { done(); rej(new Error('abgebrochen')); };
+    it.abort = () => x.abort();   // „Verwerfen“ bricht das Hochladen ab
+    x.send(blob);
   });
 }
 
@@ -198,22 +232,25 @@ export async function upload(t) {
     if (msg) throw new Error(msg);
     t._quotaOk = true;
   }
-  const put = async (path, blob, type) => {
-    const { error } = await sb.storage.from('chat-media').upload(path, blob, { contentType: type });
-    if (error) throw new Error(friendlyError(error) || error.message || String(error));
+  const put = async (path, blob, type, big) => {
+    if (big) await putWithProgress(path, blob, type, a);
+    else {
+      const { error } = await sb.storage.from('chat-media').upload(path, blob, { contentType: type });
+      if (error) throw new Error(friendlyError(error) || error.message || String(error));
+    }
     (t._uploaded ||= []).push(path);
     return path;
   };
   const base = `${t.room_id}/${a.kind === 'video' ? 'v' : 'f'}-${C.uuid()}`;
   if (a.kind === 'video') {
     const v = t.media[0];
-    if (!v.p) { v.p = await put(`${base}.${a.ext || 'mp4'}`, a.blob, a.mime); }
+    if (!v.p) { v.p = await put(`${base}.${a.ext || 'mp4'}`, a.blob, a.mime, true); }
     if (a.poster && t.media.length < 2) t.media.push({ p: null, k: 'poster', local: a.posterUrl });
     if (a.poster && !t.media[1].p) t.media[1].p = await put(`${t.media[0].p.replace(/\.[a-z0-9]+$/, '')}-poster.jpg`, a.poster, 'image/jpeg');
     Object.assign(v, { w: a.w, h: a.h, d: Math.round(a.d * 10) / 10, s: a.size });
   } else {
     const f = t.media[0];
-    if (!f.p) f.p = await put(base + (a.ext ? '.' + a.ext : ''), a.file, a.mime);
+    if (!f.p) f.p = await put(base + (a.ext ? '.' + a.ext : ''), a.file, a.mime, true);
   }
   t.media_path = t.media[0].p;
 }
@@ -253,7 +290,7 @@ export function videoEl(m) {
   box.append(v);
   if (it.d) box.append(C.mk('span', 'fv-d', fmtDur(it.d)));
   const pr = C.mk('div', 'fv-prog hidden'); box.append(pr);
-  if (m._att && m._att.prog != null) { pr.textContent = `Video wird verkleinert… ${Math.round(m._att.prog * 100)} %`; pr.classList.remove('hidden'); }
+  if (m._att && m._att.prog != null) { pr.textContent = progText(m._att); pr.classList.remove('hidden'); }
   return box;
 }
 
@@ -261,8 +298,10 @@ export function fileEl(m) {
   const it = m.media?.[0] || { p: m.media_path };
   const name = it.n || 'Datei';
   const a = C.mk('a', 'ff'); a.rel = 'noopener'; a.target = '_blank';
+  if (m._att) a.dataset.att = m._att.id;
   a.append(C.mk('span', 'ff-ic', kindLabel(name, it.m)));
   const meta = C.mk('span', 'ff-meta'); meta.append(C.mk('b', null, name), C.mk('small', null, [fmtSize(it.s), INLINE.includes(it.m) ? 'Öffnen' : 'Herunterladen'].filter(Boolean).join(' · ')));
+  if (m._att) { const pr = C.mk('small', 'fv-prog' + (m._att.prog == null ? ' hidden' : ''), progText(m._att)); meta.append(pr); }
   a.append(meta);
   const local = it.local || m._loc?.[it.p];
   if (local) { a.href = local; a.download = name; }
@@ -289,7 +328,7 @@ export function draftChip(a, onRemove) {
   } else t.append(C.mk('span', 'att-ic', kindLabel(a.name, a.mime)));
   const info = C.mk('div', 'att-info');
   info.append(C.mk('b', null, a.kind === 'video' ? 'Video' + (a.d ? ' · ' + fmtDur(a.d) : '') : a.name), C.mk('small', null, fmtSize(a.size)));
-  const pr = C.mk('small', 'fv-prog' + (a.prog == null ? ' hidden' : ''), a.prog == null ? '' : `Video wird verkleinert… ${Math.round(a.prog * 100)} %`);
+  const pr = C.mk('small', 'fv-prog' + (a.prog == null ? ' hidden' : ''), progText(a));
   info.append(pr);
   const x = C.iconBtn('close', a.kind === 'video' ? 'Video entfernen' : 'Datei entfernen', ev => { ev.stopPropagation(); onRemove(); });
   x.className = 'att-x';
