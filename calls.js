@@ -364,6 +364,7 @@ async function enter(callId, roomId) {
   if (!others.length) K.waitT = setTimeout(() => { if (K.id === callId && !K.peers.size) { hangup(); C.toast(isDm(roomId) ? 'Keine Antwort' : 'Niemand ist beigetreten'); } }, RING_MS);
   for (const u of others) offerTo(u);
   want(callId);
+  loadChat();
   render();
   drawBar(roomId);
 }
@@ -388,6 +389,7 @@ function cleanup() {
   const rid = K.room;
   Object.assign(K, { id: null, room: null, phase: 'idle', cam: null, mic: null, camOn: true, micOn: false, ice: null, outgoing: false, chain: Promise.resolve() });
   holdScreen(false);
+  resetChat();
   closeUi();
   if (rid && rid === C.activeRoom()) drawBar(rid);
 }
@@ -711,6 +713,7 @@ function openUi() {
 }
 function closeUi() {
   if (!ui) return;
+  T.el = null; T.open = false;
   cancelAnimationFrame(drawRaf); clearTimeout(drawT); drawRaf = 0;
   ui.querySelectorAll('video').forEach(v => { v.srcObject = null; });
   ui.remove(); ui = null; document.body.classList.remove('in-call');
@@ -723,7 +726,8 @@ function minimize() {
   if (!ui) return; ui.classList.add('hidden'); document.body.classList.remove('in-call');
   ui.querySelectorAll('video').forEach(v => v.pause());
   pushView();
-  if (K.room && C.activeRoom() !== K.room) C.openRoom(K.room); else drawBar(K.room);
+  if (K.room && C.activeRoom() !== K.room) C.openRoom(K.room); else { drawBar(K.room); C.markRead?.(K.room); }
+  T.unread = 0;   // was im Seitenchat neu war, steht jetzt sichtbar im Chat
 }
 
 function drawRing() {
@@ -802,6 +806,7 @@ function draw() {
   if (!ui || ui.classList.contains('ring') || K.phase === 'idle') return;
   const n = K.peers.size;
   ui.classList.toggle('alone', !n);
+  ui.classList.toggle('chat-open', T.open);
   const top = mk('header', 'cv-top');
   top.append(btn('cv-min', 'Verkleinern (Anruf läuft weiter)', 'chevd', minimize));
   const tt = mk('div', 'cv-tt'); tt.append(mk('b', null, callTitle(K.room, room(K.room)?.kind === 'dm' ? (C.rooms().get(K.room)?.members || []).find(x => x !== me()) : null)), mk('span', 'cv-time', n ? fmtDur(Date.now() - K.since) : statusText()));
@@ -835,17 +840,176 @@ function draw() {
   mic.setAttribute('aria-pressed', String(!K.micOn));
   bar.append(cam, mic);
   if (K.canFlip) bar.append(btn('cv-b', 'Kamera wechseln', 'flip', flipCam));
+  bar.append(chatBtn());
   bar.append(btn('cv-b red', 'Auflegen', 'hangup', hangup));
   let hint = null;
   if (isIOS() && !n) hint = mk('p', 'cv-hint', 'iPhone/iPad: Lass die App offen und den Bildschirm an, sonst stoppt die Kamera.');
   else if (n >= 4 && !ui.dataset.bigHint) { ui.dataset.bigHint = '1'; hint = mk('p', 'cv-hint fade', `${n + 1} Personen: Jedes Gerät schickt sein Bild an alle. Die Bildqualität passt sich automatisch an; auf älteren Handys kann es ruckeln.`); }
   else if (!K.micOn && n && !ui.dataset.micHint) { ui.dataset.micHint = '1'; hint = mk('p', 'cv-hint fade', 'Ton ist aus. Tippe auf das Mikrofon, um ihn einzuschalten.'); }
   // Kacheln und eigenes Bild bleiben im Dokument; Kopf- und Fußleiste werden ersetzt
-  if (grid.parentNode !== ui || self.parentNode !== ui) ui.replaceChildren(grid, self, top, bar);
+  if (grid.parentNode !== ui || self.parentNode !== ui) ui.replaceChildren(...[grid, self, top, bar, T.el].filter(Boolean));
   else { ui.querySelector(':scope > .cv-top')?.replaceWith(top); ui.querySelector(':scope > .cv-bar')?.replaceWith(bar); }
   if (hint) { ui.querySelector(':scope > .cv-hint:not(.fade)')?.remove(); ui.append(hint); }
   else if (!(isIOS() && !n)) ui.querySelector(':scope > .cv-hint:not(.fade)')?.remove();
   // Videos, die (z. B. beim ersten Einhängen) angehalten wurden, wieder starten; verkleinert bleibt alles angehalten
   if (!ui.classList.contains('hidden')) ui.querySelectorAll('video').forEach(v => { if (v.paused) v.play().catch(() => {}); });
   if (n) pushView();
+}
+
+/* ---------- Seitenchat im Anruf ----------
+   Was man im Anruf schreibt, ist eine ganz normale Nachricht im Chat dieses Anrufs (Henrik, 2026-12-17): sie bleibt danach
+   im Verlauf, Melden, Admin und Push funktionieren wie immer, und es braucht keine eigene Tabelle. Der Seitenchat zeigt die
+   Nachrichten seit Beginn des Anrufs (auch wer später beitritt, sieht, was vorher geschrieben wurde). Neue Nachrichten kommen
+   über app.js (ingest → onMessage). Zu: Knopf mit Zähler und kurze Vorschau über dem Bild. Breit: Spalte rechts, schmal: Blatt von unten. */
+const T = { open: false, list: [], unread: 0, loaded: null, el: null, peekT: 0, sending: false };
+const CHAT_MAX = 2000;   // wie messages.body (migration-2.sql)
+function resetChat() { clearTimeout(T.peekT); Object.assign(T, { open: false, list: [], unread: 0, loaded: null, el: null, peekT: 0 }); }
+const sameMsg = (a, b) => String(a.id) === String(b.id) || (!!a.client_id && a.client_id === b.client_id);
+// Nachricht übernehmen; false = war schon da (nur aktualisiert)
+function addChatMsg(m) {
+  if (!m || m.call_id || m.room_id && m.room_id !== K.room) return false;
+  const i = T.list.findIndex(x => sameMsg(x, m));
+  if (i >= 0) { T.list[i] = { ...T.list[i], ...m, _st: m._st || null }; return false; }
+  T.list.push(m);
+  T.list.sort((a, b) => (a.created_at > b.created_at ? 1 : a.created_at < b.created_at ? -1 : 0));
+  if (T.list.length > 200) T.list.splice(0, T.list.length - 200);
+  return true;
+}
+async function loadChat() {
+  const id = K.id, rid = K.room; if (!id || T.loaded === id) return;
+  T.loaded = id;
+  let from = CARDS.get(id)?.call.created_at;
+  if (!from) { const { data } = await C.sb.from('calls').select('created_at').eq('id', id).maybeSingle(); from = data?.created_at; }
+  if (!from || K.id !== id) return;
+  const { data, error } = await C.sb.from('messages').select('id,room_id,user_id,body,created_at,media_type,media,call_id,client_id,sound_id')
+    .eq('room_id', rid).gt('created_at', from).order('created_at', { ascending: false }).limit(80);
+  if (error || K.id !== id) return;
+  const miss = [...new Set((data || []).map(m => m.user_id).filter(u => u && !C.users.has(u)))];
+  if (miss.length) await Promise.all(miss.map(u => C.userOf(u).catch(() => {})));
+  (data || []).reverse().forEach(addChatMsg);
+  drawChat();
+}
+// Aus app.js für jede neue Nachricht. Antwort: 'open' = im offenen Seitenchat gelesen, 'shown' = Vorschau im Anruf gezeigt
+// (dann kein Piepen und keine Mitteilung), sonst nichts.
+export function onMessage(m) {
+  if (!K.id || K.phase !== 'in' || m.room_id !== K.room || m.call_id) return;
+  const fresh = addChatMsg(m);
+  const shown = !!ui && !ui.classList.contains('hidden') && !ui.classList.contains('ring');
+  if (!fresh || m.user_id === me() || !shown) { drawChat(); return; }   // verkleinert: man sieht den Chat selbst
+  if (T.open && !document.hidden) { drawChat(true); return 'open'; }
+  T.unread++;
+  drawChat(); chatBadge();
+  if (document.hidden) return;   // App im Hintergrund: normale Mitteilung
+  peek(m); return 'shown';
+}
+function chatBtn() {
+  const b = btn('cv-b cv-chatb' + (T.open ? ' on' : ''), T.open ? 'Chat schließen' : 'Chat öffnen', 'chat', () => setChat(!T.open));
+  b.setAttribute('aria-expanded', String(T.open));
+  const n = mk('span', 'cv-badge' + (T.unread && !T.open ? '' : ' hidden'), T.unread > 99 ? '99+' : String(T.unread));
+  n.setAttribute('aria-hidden', 'true');
+  b.append(n);
+  if (T.unread && !T.open) b.setAttribute('aria-label', `Chat öffnen, ${T.unread} neue ${T.unread === 1 ? 'Nachricht' : 'Nachrichten'}`);
+  return b;
+}
+function chatBadge() { const b = ui?.querySelector('.cv-bar .cv-chatb'); if (b) b.replaceWith(chatBtn()); }
+function setChat(open) {
+  if (!ui) return;
+  T.open = open;
+  ui.querySelector(':scope > .cv-peek')?.remove(); clearTimeout(T.peekT);
+  if (open) { T.unread = 0; if (K.room) C.markRead?.(K.room); }
+  ui.classList.toggle('chat-open', open);
+  drawChat(true);
+  chatBadge();
+  if (open) setTimeout(() => { if (!matchMedia('(pointer:coarse)').matches) T.el?.querySelector('.cvc-in')?.focus(); }, 60);
+  else T.el?.querySelector('.cvc-in')?.blur();
+  pushView();   // Kacheln werden kleiner/größer: passende Bildgröße anfordern
+}
+const nameOf = id => id === me() ? 'Du' : (C.users.get(id)?.username || '…');
+const timeOf = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+function chatText(m) {
+  if (m.body && !m.media_type) return C.richText ? C.richText(m.body) : document.createTextNode(m.body);
+  return document.createTextNode(C.previewText ? C.previewText(m) : (m.body || 'Nachricht'));
+}
+// Panel bauen bzw. Liste neu zeichnen (das Eingabefeld bleibt dabei erhalten, samt Entwurf und Fokus)
+function drawChat(toEnd) {
+  if (!ui || K.phase === 'idle') return;
+  if (!T.el) {
+    const el = T.el = mk('aside', 'cv-chat'); el.setAttribute('aria-label', 'Chat im Anruf');
+    const head = mk('header', 'cvc-head');
+    const tt = mk('div', 'cvc-tt'); tt.append(mk('b', null, 'Chat'), mk('small', null, 'Bleibt auch danach im Chat'));
+    head.append(tt, btn('cvc-x', 'Chat schließen', 'close', () => setChat(false)));
+    const list = mk('div', 'cvc-list'); list.setAttribute('role', 'log'); list.setAttribute('aria-live', 'polite');
+    const form = mk('form', 'cvc-form');
+    const inp = mk('textarea', 'cvc-in'); inp.rows = 1; inp.maxLength = CHAT_MAX; inp.placeholder = 'Nachricht…'; inp.setAttribute('aria-label', 'Nachricht schreiben');
+    inp.setAttribute('enterkeyhint', 'send');
+    const fit = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 110) + 'px'; form.classList.toggle('has-text', !!inp.value.trim()); };
+    inp.addEventListener('input', fit);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    const send = btn('cvc-send', 'Senden', 'send'); send.type = 'submit';
+    form.append(inp, send);
+    form.onsubmit = e => { e.preventDefault(); const v = inp.value.trim(); if (!v) return; inp.value = ''; fit(); sendChat(v); };
+    if (C.isBanned()) { inp.disabled = true; inp.placeholder = 'Dein Konto ist gesperrt'; send.disabled = true; }
+    el.append(head, list, form);
+    if (ui.lastChild !== el) ui.append(el);
+  } else if (T.el.parentNode !== ui) ui.append(T.el);
+  const list = T.el.querySelector('.cvc-list');
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const grp = room(K.room)?.kind === 'group';
+  const out = [];
+  if (!T.list.length) out.push(mk('p', 'cvc-empty', 'Noch keine Nachrichten. Was du hier schreibst, steht danach auch ganz normal im Chat.'));
+  let prev = null;
+  for (const m of T.list) {
+    const mine = m.user_id === me();
+    const row = mk('div', 'cvc-m' + (mine ? ' me' : '') + (m._st ? ' ' + m._st : ''));
+    if (grp && !mine && prev?.user_id !== m.user_id) { const nm = mk('b', 'cvc-name', nameOf(m.user_id)); const u = C.users.get(m.user_id); if (u?.color != null) nm.style.setProperty('--h', u.color); row.append(nm); }
+    const bub = mk('div', 'cvc-bub'); bub.append(chatText(m));
+    const meta = mk('small', 'cvc-meta', m._st === 'failed' ? 'Nicht gesendet · Tippen zum Wiederholen' : m._st === 'sending' ? 'Wird gesendet…' : timeOf(m.created_at));
+    row.append(bub, meta);
+    if (m._st === 'failed') { row.tabIndex = 0; row.setAttribute('role', 'button'); row.onclick = () => retryChat(m); row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); retryChat(m); } }; }
+    out.push(row); prev = m;
+  }
+  list.replaceChildren(...out);
+  if (toEnd || atEnd) list.scrollTop = list.scrollHeight;
+}
+async function sendChat(body) {
+  if (!K.id || !K.room) return;
+  if (C.isBanned()) return C.toast('Dein Konto ist gesperrt');
+  const cid = crypto.randomUUID();
+  const t = { id: 'tmp-' + cid, client_id: cid, room_id: K.room, user_id: me(), body, created_at: new Date().toISOString(), _st: 'sending' };
+  addChatMsg(t); drawChat(true);
+  await deliverChat(t);
+}
+async function deliverChat(t) {
+  const rid = t.room_id;
+  try {
+    const m = await C.sendText(rid, t.body, t.client_id);
+    if (K.room !== rid) return;
+    const i = T.list.findIndex(x => x.client_id === t.client_id);
+    if (i >= 0) T.list[i] = { ...m, _st: null };
+    T.list.sort((a, b) => (a.created_at > b.created_at ? 1 : a.created_at < b.created_at ? -1 : 0));
+  } catch (e) {
+    t._st = 'failed';
+    const i = T.list.findIndex(x => x.client_id === t.client_id); if (i >= 0) T.list[i]._st = 'failed';
+    if (C.isBanError(e)) { C.setBanned(true); C.toast('Dein Konto ist gesperrt'); }
+    else C.toast(navigator.onLine === false ? 'Keine Verbindung: Nachricht nicht gesendet' : 'Nicht gesendet: ' + (e?.message || e));
+  }
+  drawChat();
+}
+function retryChat(m) {
+  const t = T.list.find(x => x.client_id === m.client_id); if (!t || t._st !== 'failed') return;
+  t._st = 'sending'; drawChat(); deliverChat(t);
+}
+// Kurze Vorschau über dem Bild, wenn der Chat zu ist (Tippen öffnet ihn)
+function peek(m) {
+  if (!ui || ui.classList.contains('hidden')) return;
+  ui.querySelector(':scope > .cv-peek')?.remove(); clearTimeout(T.peekT);
+  const p = mk('button', 'cv-peek'); p.type = 'button';
+  p.setAttribute('aria-label', `Neue Nachricht von ${nameOf(m.user_id)}: Chat öffnen`);
+  const u = C.users.get(m.user_id);
+  p.append(C.avatar(u, 'sm'));
+  const tx = mk('span', 'cvp-tx'); tx.append(mk('b', null, nameOf(m.user_id)), mk('span', null, m.body && !m.media_type ? m.body : (C.previewText?.(m) || 'Nachricht')));
+  p.append(tx);
+  p.onclick = ev => { ev.stopPropagation(); setChat(true); };
+  ui.append(p);
+  T.peekT = setTimeout(() => p.remove(), 3500);
 }

@@ -874,7 +874,7 @@ Einrichten: `migration-39.sql` im SQL Editor ausführen, Schlüssel in Google AI
 
 Tests: `tests/sql/73-ki-tests.sql` (in `run.sh`), `node --experimental-strip-types tests/unit/ki.test.mjs`, `node tests/smoke/ki.mjs [--shots ordner]`.
 
-## Faire Spiele: Schach erst nach Annahme (`migration-40.sql`)
+## Faire Spiele: Schach erst nach Annahme (`migration-41.sql`)
 
 Bisher lief eine Schachpartie im Privatchat sofort los. Mit Zeitlimit konnte man so einen Zug machen, die Uhr der anderen
 Person ablaufen lassen und Sieg, Punkte und Elo bekommen, obwohl sie nie mitgespielt hatte.
@@ -887,5 +887,5 @@ Person ablaufen lassen und Sieg, Punkte und Elo bekommen, obwohl sie nie mitgesp
   (Schere, Stein, Papier: vor der ersten aufgedeckten Runde). Der Knopf heißt dann „Abbrechen“ statt „Aufgeben“.
 - **Alte Farm-Partien** werden beim Einspielen einmal abgebrochen; war Schach dabei, werden alle Elo-Zahlen einmal neu gerechnet.
 
-Einrichten: `migration-40.sql` im SQL Editor ausführen (nach migration-15 und migration-30; wird eine davon erneut ausgeführt,
-danach migration-40 noch einmal). Tests: `tests/sql/74-fair-games-tests.sql` (in `run.sh`), `node tests/smoke/chess.mjs` (Abschnitt 1e).
+Einrichten: `migration-41.sql` im SQL Editor ausführen (nach migration-15 und migration-30; wird eine davon erneut ausgeführt,
+danach migration-41 noch einmal). Tests: `tests/sql/75-fair-games-tests.sql` (in `run.sh`), `node tests/smoke/chess.mjs` (Abschnitt 1e).

@@ -28,7 +28,7 @@ begin
   set local role authenticated;
   g := public.chess_create('af100000-0000-0000-0000-000000000001', base, inc);
   reset role;
-  -- seit migration-40 erst eine Einladung: tom nimmt an
+  -- seit migration-41 erst eine Einladung: tom nimmt an
   perform set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', true);
   set local role authenticated;
   perform public.game_join(g);
@@ -115,7 +115,7 @@ select test.ok((select games = 1 and losses = 1 and wins = 0 and peak = 1200 fro
 -- ---------- Zeit abgelaufen: beim nächsten Zugversuch ----------
 insert into test.cids values ('t2', test.blitz(180));
 do $$ declare r public.games; begin
-  r := test.chess_seq(test.cid('t2'), 'd2d4 d7d5 c2c4');   -- beide haben gezogen (sonst Abbruch, migration-40)
+  r := test.chess_seq(test.cid('t2'), 'd2d4 d7d5 c2c4');   -- beide haben gezogen (sonst Abbruch, migration-41)
   perform test.wait(test.cid('t2'), 200);
   r := test.chess(test.cid('t2'), 'ae200000-0000-0000-0000-000000000002', 'e7e6');
   perform test.ok(r.status = 'won' and r.reason = 'timeout' and r.winner = 'ae100000-0000-0000-0000-000000000001' and r.history = '{d2d4,d7d5,c2c4}' and r.clock_o = 0,
@@ -186,7 +186,7 @@ select set_config('request.jwt.claim.sub', 'ae100000-0000-0000-0000-000000000001
 insert into test.cids values ('t8', public.game_create('af100000-0000-0000-0000-000000000001', 'chess'));
 insert into test.cids values ('t9', public.chess_create('af100000-0000-0000-0000-000000000001', null, 0));
 select set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', false);
-select public.game_join(test.cid('t8'));   -- seit migration-40: erst annehmen
+select public.game_join(test.cid('t8'));   -- seit migration-41: erst annehmen
 reset role;
 select test.ok((select tc_base is null and clock_x is null and turn_started is null from public.games where id = test.cid('t8'))
   and (select tc_base is null and tc_inc = 0 from public.games where id = test.cid('t9')), 'ohne Zeitlimit: keine Uhr');
@@ -207,7 +207,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', 'ae200000-0000-0000-0000-000000000002', false);
 insert into test.cids values ('r1', public.game_rematch(test.cid('t1')));
 select set_config('request.jwt.claim.sub', 'ae100000-0000-0000-0000-000000000001', false);
-select public.game_join(test.cid('r1'));   -- seit migration-40: Revanche ist eine Einladung
+select public.game_join(test.cid('r1'));   -- seit migration-41: Revanche ist eine Einladung
 reset role;
 select test.ok((select tc_base = 300 and tc_inc = 2 and clock_x = 300000 and clock_o = 300000 and turn_started is null and status = 'active'
   and player_x = 'ae200000-0000-0000-0000-000000000002' from public.games where id = test.cid('r1')), 'Revanche: gleiches Zeitlimit, Farben getauscht');
@@ -317,5 +317,5 @@ select test.ok((select sum(games) from public.chess_ratings) = 2 * (select count
   and (select sum(games) from public.chess_ratings) = (select sum(games) from elo_before), 'Nachrechnen: gleiche Zahl an Partien wie vorher');
 select test.ok((select bool_and(rating >= 100 and peak >= rating and wins + draws + losses = games) from public.chess_ratings), 'Nachrechnen: Zahlen stimmig');
 select test.ok((select status = 'active' and turn_started is null from public.games where id = test.cid('g9')), 'laufende Partien bleiben unverändert');
--- migration-15 überschreibt game_insert/game_join/game_resign/chess_score: migration-40 danach wieder einspielen (steht so in migration-40)
-\ir ../../migration-40.sql
+-- migration-15 überschreibt game_insert/game_join/game_resign/chess_score: migration-41 danach wieder einspielen (steht so in migration-41)
+\ir ../../migration-41.sql

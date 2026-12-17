@@ -429,7 +429,7 @@ export function onGameChange(p) {
     const opp = pieceOf(row) === 1 ? row.player_o : row.player_x;
     C.toast(`Du bist dran: ${KINDS[row.kind]?.title || 'Spiel'} gegen ${name(opp)}`);
   }
-  // Einladung angenommen oder abgelehnt (migration-40)
+  // Einladung angenommen oder abgelehnt (migration-41)
   if (cur && cur.status === 'waiting' && row.player_x === C.me.id && row.player_o) {
     if (row.status === 'active') C.toast(`${name(row.player_o)} hat angenommen: ${KINDS[row.kind]?.title || 'Spiel'} läuft`);
     else if (row.status === 'cancelled' && row.reason === 'declined') C.toast(`${name(row.player_o)} hat abgelehnt`);

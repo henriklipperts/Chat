@@ -47,7 +47,7 @@ begin
   set local role authenticated;
   g := public.game_create('ad100000-0000-0000-0000-000000000001', 'chess');
   reset role;
-  -- seit migration-40 erst eine Einladung: die andere Person nimmt an
+  -- seit migration-41 erst eine Einladung: die andere Person nimmt an
   perform set_config('request.jwt.claim.sub', (select player_o::text from public.games where id = g), true);
   set local role authenticated;
   perform public.game_join(g);
@@ -229,7 +229,7 @@ select set_config('request.jwt.claim.sub', 'ac200000-0000-0000-0000-000000000002
 select test.ok((select status = 'active' and player_o = 'ac200000-0000-0000-0000-000000000002' from public.game_join((select id from test.cids where k = 'g1'))), 'Gruppe: lena spielt mit (Schwarz)');
 select test.fails($q$select public.chess_move((select id from test.cids where k = 'g1'), 12, 28, null)$q$, 'nicht am Zug', 'Schwarz wartet auf Weiß');
 reset role;
--- seit migration-40 zählt Aufgeben erst, wenn beide gezogen haben
+-- seit migration-41 zählt Aufgeben erst, wenn beide gezogen haben
 select test.chess_seq((select id from test.cids where k = 'g1'), 'e2e4 e7e5');
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'ac200000-0000-0000-0000-000000000002', false);

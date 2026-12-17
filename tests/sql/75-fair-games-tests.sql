@@ -1,4 +1,4 @@
--- Prüfungen für migration-40.sql (faire Spiele: Schach erst nach Annahme, Abbruch statt Wertung).
+-- Prüfungen für migration-41.sql (faire Spiele: Schach erst nach Annahme, Abbruch statt Wertung).
 -- Läuft nach den anderen Spiel-Tests (nutzt test.ok / test.fails aus 10-admin-tests.sql und test.chess / test.chess_seq aus 45-chess-tests.sql).
 \set ON_ERROR_STOP 1
 \pset pager off
@@ -177,7 +177,7 @@ select test.ok((select status = 'cancelled' and reason = 'aborted' and winner is
 reset role;
 
 -- ---------- Alte, schon gewertete Farm-Partien werden einmal bereinigt ----------
--- Partie wie vor migration-40: ole zieht einmal, pit „verliert auf Zeit“, Elo wurde vergeben
+-- Partie wie vor migration-41: ole zieht einmal, pit „verliert auf Zeit“, Elo wurde vergeben
 do $$ declare a int := test.rating74('74a00000-0000-0000-0000-000000000001'); n int := test.games74('74a00000-0000-0000-0000-000000000001'); begin
   insert into public.games (id, room_id, kind, created_by, player_x, player_o, board, status, reason, winner, moves, finished_at,
                             elo_x, elo_o, elo_dx, elo_do)
@@ -189,7 +189,7 @@ do $$ declare a int := test.rating74('74a00000-0000-0000-0000-000000000001'); n 
   perform test.ok(test.games74('74a00000-0000-0000-0000-000000000001') = n + 1, 'vorher: Farm-Partie gewertet');
 end $$;
 create temp table fg_before as select sum(games) as g from public.chess_ratings;
-\ir ../../migration-40.sql
+\ir ../../migration-41.sql
 select test.ok((select status = 'cancelled' and reason = 'aborted' and winner is null and elo_dx is null
   from public.games where id = '74c00000-0000-0000-0000-000000000001'), 'Bereinigung: alte Farm-Partie abgebrochen');
 select test.ok((select sum(games) from public.chess_ratings) = (select g from fg_before) - 2, 'Bereinigung: Elo ohne diese Partie neu gerechnet');
@@ -197,7 +197,7 @@ select test.ok((select sum(games) from public.chess_ratings) = 2 * (select count
   'Bereinigung: jede gewertete Partie genau einmal');
 select test.ok((select bool_and(rating >= 100 and peak >= rating and wins + draws + losses = games) from public.chess_ratings), 'Bereinigung: Zahlen stimmig');
 create temp table fg_after as select user_id, rating, games from public.chess_ratings;
-\ir ../../migration-40.sql
+\ir ../../migration-41.sql
 select test.ok((select count(*) from public.chess_ratings c join fg_after a using (user_id) where (c.rating, c.games) = (a.rating, a.games))
   = (select count(*) from fg_after), 'Migration nochmal: Elo bleibt gleich');
 

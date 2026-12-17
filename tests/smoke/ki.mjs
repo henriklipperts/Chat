@@ -79,7 +79,7 @@ function setup(sc) {
   const room_members = profiles.map(p => ({ room_id: G, user_id: p.id, role: 'member', last_read: iso(0), joined_at: iso(3e9) }));
   window.__calls = [];
   const store = { rows: sc.rows || [], settings: {} };
-  const ki = window.__ki = { enabled: sc.enabled !== false, limit: sc.limit ?? 10, used: sc.used ?? 0, model: 'gemini-3.5-flash-lite', bodies: [], reply: sc.reply || null };
+  const ki = window.__ki = { enabled: sc.enabled !== false, limit: 'limit' in sc ? sc.limit : 10, used: sc.used ?? 0, model: 'gemma-4-31b-it', photo_model: 'gemini-3.5-flash-lite', bodies: [], reply: sc.reply || null };
   const rpc = {
     is_site_admin: () => !!sc.admin,
     hw_stamp: () => store.rows.length + ':0',
@@ -88,8 +88,8 @@ function setup(sc) {
   };
   if (!sc.noMig) Object.assign(rpc, {
     ki_status: () => ({ enabled: ki.enabled, limit: ki.limit, used: ki.used }),
-    admin_ki_get: () => ({ enabled: ki.enabled, limit: ki.limit, model: ki.model, today: 7, people_today: 2, week: 31, top: [{ username: 'alice', n: 5 }, { username: 'bob', n: 2 }] }),
-    admin_ki_set: a => { if (a.p_enabled != null) ki.enabled = a.p_enabled; if (a.p_limit != null) ki.limit = a.p_limit; if (a.p_model) ki.model = a.p_model; window.__kiSet = a; return rpc.admin_ki_get(); },
+    admin_ki_get: () => ({ enabled: ki.enabled, limit: ki.limit, model: ki.model, photo_model: ki.photo_model, today: 7, people_today: 2, week: 31, top: [{ username: 'alice', n: 5 }, { username: 'bob', n: 2 }] }),
+    admin_ki_set: a => { if (a.p_enabled != null) ki.enabled = a.p_enabled; if (a.p_limit != null) ki.limit = a.p_limit === -1 ? null : a.p_limit; if (a.p_model) ki.model = a.p_model; if (a.p_photo_model) ki.photo_model = a.p_photo_model; window.__kiSet = a; return rpc.admin_ki_get(); },
     admin_stats: () => ({ users_total: 3, users_today: 0, users_7d: 1, active_24h: 2, active_7d: 3, banned: 0, messages_total: 10, messages_today: 1, messages_7d: 5, messages_text: 10, messages_image: 0, messages_audio: 0, reactions_total: 0, groups_public: 0, groups_private: 1, dms: 0, push_devices: 0, storage_bytes: {}, db_bytes: 1e6, daily: [], top_groups: [], generated_at: new Date().toISOString() }),
   });
   const functions = sc.noFn ? {} : {
@@ -97,13 +97,13 @@ function setup(sc) {
       ki.bodies.push(b);
       await new Promise(r => setTimeout(r, 250));
       if (ki.reply) return ki.reply;
-      if (ki.used >= ki.limit) return { error: 'Du hast heute schon ' + ki.limit + ' KI-Anfragen gestellt.', code: 'limit', left: 0, limit: ki.limit };
+      if (ki.limit != null && ki.used >= ki.limit) return { error: 'Du hast heute schon ' + ki.limit + ' KI-Anfragen gestellt.', code: 'limit', left: 0, limit: ki.limit };
       ki.used++;
       const text = b.action === 'kuerzer' ? '3x + 5 = 20   | -5\n3x = 15   | :3\nx = 5'
         : b.action === 'anders' ? 'Gleichung: 3x + 5 = 20\nMinus 5: 3x = 15\nGeteilt durch 3: x = 5'
         : b.mode === 'mathe' ? window.__MATHE
         : 'Handys in der Schule haben Vor- und Nachteile. Einerseits kann man schnell etwas nachschlagen, andererseits lenken sie im Unterricht ab. Ich finde, sie sollten in den Pausen erlaubt sein.';
-      return { text, left: ki.limit - ki.used, limit: ki.limit, model: ki.model };
+      return { text, left: ki.limit == null ? null : ki.limit - ki.used, limit: ki.limit, model: ki.model };
     },
   };
   window.__MATHE = sc.mathe;
@@ -221,6 +221,18 @@ const browser = await chromium.launch();
   ok(await page.locator('#hw .hw-kigo').isDisabled() && (await page.locator('#hw .hw-kigo').innerText()).includes('aufgebraucht'), 'Tageslimit: Knopf „Für heute aufgebraucht“');
   await ctx.close();
 }
+{
+  // ohne Tageslimit (Standard seit migration-40): kein Zähler, Knopf bleibt an
+  const { page, ctx } = await newPage(browser, { limit: null, used: 250 });
+  await openTab(page);
+  ok((await page.locator('#hw .hw-kileft').innerText()) === '', 'ohne Limit: kein Zähler');
+  ok(!(await page.locator('#hw .hw-kigo').isDisabled()), 'ohne Limit: auch nach 250 Anfragen geht es weiter');
+  await page.fill('#hw .hw-kitask', 'Erörtere: Hausaufgaben abschaffen?');
+  await page.click('#hw .hw-kigo'); await waitDone(page);
+  ok((await page.locator('#hw .hw-kiout').inputValue()).includes('Handys'), 'ohne Limit: Vorschlag kommt');
+  ok((await page.locator('#hw .hw-kileft').innerText()) === '' && !(await page.locator('#hw .hw-kigo').isDisabled()), 'ohne Limit: danach weiter frei');
+  await ctx.close();
+}
 for (const [sc, what] of [[{ noMig: true }, 'ohne migration-39'], [{ enabled: false }, 'ausgeschaltet']]) {
   const { page, ctx } = await newPage(browser, sc);
   await openTab(page);
@@ -241,6 +253,10 @@ for (const [sc, what] of [[{ noMig: true }, 'ohne migration-39'], [{ enabled: fa
   ok((await page.evaluate(() => window.__kiSet)).p_limit === 20, 'Admin: Limit 20 gesetzt');
   await page.fill('#admin .adm-kimodel', 'Gemini-3.6-Flash'); await page.locator('#admin .adm-kimodel').press('Enter'); await page.locator('#admin .adm-kimodel').blur(); await page.waitForTimeout(400);
   ok((await page.evaluate(() => window.__kiSet)).p_model === 'gemini-3.6-flash', 'Admin: Modell geändert');
+  await page.fill('#admin .adm-kiphoto', 'gemini-3.1-flash-lite'); await page.locator('#admin .adm-kiphoto').press('Enter'); await page.locator('#admin .adm-kiphoto').blur(); await page.waitForTimeout(400);
+  ok((await page.evaluate(() => window.__kiSet)).p_photo_model === 'gemini-3.1-flash-lite', 'Admin: Foto-Modell geändert');
+  await page.selectOption('#admin .adm-kilimit', '-1'); await page.waitForTimeout(400);
+  ok((await page.evaluate(() => window.__kiSet)).p_limit === -1 && (await page.locator('#toast').innerText()).includes('ohne Limit'), 'Admin: ohne Limit');
   await page.click('#admin .adm-kion'); await page.waitForTimeout(400);
   ok((await page.evaluate(() => window.__kiSet)).p_enabled === false && (await page.locator('#toast').innerText()).includes('ausgeschaltet'), 'Admin: ausgeschaltet');
   await ctx.close();

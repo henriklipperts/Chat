@@ -225,7 +225,7 @@ function eloOf(g, pc) {
 const signed = d => (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(d);
 
 /* ---------- Spiel-Karte im Chat ---------- */
-// Einladung (migration-40): im Privatchat und bei Revanchen steht die eingeladene Person schon in player_o
+// Einladung (migration-41): im Privatchat und bei Revanchen steht die eingeladene Person schon in player_o
 export function waitText(g) {
   const me = H.C.me.id, name = H.name;
   if (!g.player_o) return g.player_x === me ? 'Warte auf Mitspieler…' : `${name(g.player_x)} sucht einen Gegner`;
@@ -238,7 +238,7 @@ export function cancelText(g) {
   if (g.reason === 'aborted') return 'Abgebrochen · zählt nicht';
   return 'Zurückgezogen';
 }
-// Haben beide schon gezogen? Vorher ist „Aufgeben“ ein Abbruch ohne Wertung (migration-40)
+// Haben beide schon gezogen? Vorher ist „Aufgeben“ ein Abbruch ohne Wertung (migration-41)
 export const started = g => (g.moves || 0) >= (g.kind === 'rps' ? 1 : 2);
 export function statusText(g) {
   const me = H.C.me.id, name = H.name, mine = H.pieceOf(g) > 0;

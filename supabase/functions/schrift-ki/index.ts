@@ -1,7 +1,8 @@
 // Edge Function schrift-ki
 // KI-Hilfe im Tab „Schrift“ (hw-ki.js): Aufgabe als Text oder Foto rein, fertiger Text zum Abschreiben raus.
 // Die App spricht nie selbst mit Google: Nur diese Funktion kennt den Gemini-Schlüssel.
-// Jede Anfrage wird vorher per ki_begin() abgebucht (Tageslimit pro Person, Ein/Aus im Admin-Bereich, migration-39.sql)
+// Jede Anfrage wird vorher per ki_begin() abgebucht (Tageslimit pro Person, falls eingestellt; Ein/Aus im Admin-Bereich,
+// migration-39.sql + migration-40.sql)
 // und zurückgebucht, wenn Google nicht antwortet.
 //
 // Deploy:  supabase functions deploy schrift-ki --no-verify-jwt
@@ -11,6 +12,7 @@
 //
 // Aufruf:  sb.functions.invoke('schrift-ki', { body: { mode, grade, length, tone, task, image?: { mime, data }, prev?, action? } })
 // Antwort: { text, left, limit, model }  oder  { error, code }   (code z. B. quota_day, quota_minute, limit, off)
+//          left/limit sind null, wenn es kein Tageslimit gibt
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildRequest, mapGeminiError, modelChain, readAnswer, validate } from "./logic.ts";
@@ -53,11 +55,12 @@ Deno.serve(async (req) => {
     if (/ki_begin|PGRST202|schema cache/i.test(m + (begin.error.code ?? ""))) return json({ error: "Die KI ist noch nicht eingerichtet (migration-39.sql fehlt).", code: "setup" });
     return json({ error: m || "Fehler", code: "denied" });
   }
-  const { model, left, limit } = begin.data as { model: string; left: number; limit: number };
+  const { model, photo_model, left, limit } = begin.data as { model: string; photo_model?: string; left: number | null; limit: number | null };
+  const back = left == null ? null : left + 1;   // nach dem Zurückbuchen
 
   const payload = JSON.stringify(buildRequest(input));
   let fail: ReturnType<typeof mapGeminiError> | null = null;
-  for (const m of modelChain(model)) {
+  for (const m of modelChain(model, photo_model || undefined, !!input.image)) {
     let r: Response;
     try {
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
@@ -75,15 +78,15 @@ Deno.serve(async (req) => {
       const ans = readAnswer(await r.json().catch(() => null));
       if ("text" in ans) return json({ text: ans.text, left, limit, model: m });
       await admin.rpc("ki_refund", { p_user: who.user.id });
-      return json({ ...ans, left: left + 1, limit });
+      return json({ ...ans, left: back, limit });
     }
     const t = await r.text().catch(() => "");
     console.error("gemini", m, r.status, t.slice(0, 500));
-    const e = mapGeminiError(r.status, t);
+    const e = mapGeminiError(r.status, t, m);
     // Kontingent-Meldungen sind die hilfreichsten: nicht von einem späteren „Modell fehlt“ überschreiben lassen
     if (!fail || !fail.code.startsWith("quota") || e.code.startsWith("quota")) fail = e;
     if (!e.retry) break;
   }
   await admin.rpc("ki_refund", { p_user: who.user.id });
-  return json({ error: fail!.error, code: fail!.code, left: left + 1, limit });
+  return json({ error: fail!.error, code: fail!.code, left: back, limit });
 });

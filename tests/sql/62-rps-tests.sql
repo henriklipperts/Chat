@@ -102,7 +102,7 @@ select test.ok((select rps_best = 1 from public.games where id = (select id from
 -- Aufgeben mitten in der Runde löscht die geheime Wahl
 select public.rps_pick((select id from test.rps where k = 'b'), 'p');
 select public.game_resign((select id from test.rps where k = 'b'));
--- noch keine Runde aufgedeckt: seit migration-40 Abbruch statt Sieg
+-- noch keine Runde aufgedeckt: seit migration-41 Abbruch statt Sieg
 select test.ok((select status = 'cancelled' and reason = 'aborted' and winner is null from public.games where id = (select id from test.rps where k = 'b')), 'Aufgeben vor der ersten Runde: abgebrochen');
 reset role;
 select test.ok(not exists (select 1 from public.rps_picks where game_id = (select id from test.rps where k = 'b')), 'Wahl nach Aufgeben gelöscht');
@@ -158,7 +158,7 @@ begin
    where r ->> 0 = '62000000-0000-0000-0000-000000000001';
   select (r ->> 3)::numeric into tot from jsonb_array_elements((select c -> 'rows' from jsonb_array_elements(j -> 'cats') c where c ->> 'k' = 'games')) r
    where r ->> 0 = '62000000-0000-0000-0000-000000000001';
-  -- ria: 1 Sieg (Best of 3) + 1 Unentschieden = 4; die vor der ersten Runde aufgegebene Revanche ist abgebrochen (migration-40)
+  -- ria: 1 Sieg (Best of 3) + 1 Unentschieden = 4; die vor der ersten Runde aufgegebene Revanche ist abgebrochen (migration-41)
   perform test.ok(v = 4, 'ria: 4 Punkte in Schere, Stein, Papier (' || coalesce(v::text, 'null') || ')');
   perform test.ok(tot >= v, 'auch in „Alle Spiele“');
   perform test.ok(j -> 'merges' ? 'rank_merge_rps', 'Ergänzung gemerkt');

@@ -41,7 +41,7 @@ const GAMES = [
   // alice (Weiß): König am Rand (h3) steht im Schach (Springer f4)
   // alice (Weiß) darf kurz rochieren
   row(G8, ALICE, BOB, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6'], { message_id: 28 }),
-  // Einladungen von bob (migration-40: Schach startet erst nach Annahme)
+  // Einladungen von bob (migration-41: Schach startet erst nach Annahme)
   row(G9, BOB, ALICE, [], { message_id: 33, status: 'waiting', created_at: new Date(Date.now() - 2e6).toISOString() }),
   row(G10, BOB, ALICE, [], { message_id: 34, status: 'waiting', created_at: new Date(Date.now() - 1e6).toISOString() }),
   row(G7, ALICE, BOB, 'f2f3 b8a6 e1f2 f7f6 b2b3 a6b4 b1a3 a7a6 a1b1 f6f5 e2e3 b4d3 f2g3 g8f6 b1a1 d3e5 a1b1 f6h5 g3h3 e5g4 b1a1 e7e5 f1c4 e5e4 c2c3 d8g5 c4d3 a6a5 d1e2 h5f4'.split(' '), { message_id: 29 }),
@@ -252,7 +252,7 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
-// 1e) Einladung annehmen / ablehnen, Abbrechen vor dem ersten Zug (migration-40)
+// 1e) Einladung annehmen / ablehnen, Abbrechen vor dem ersten Zug (migration-41)
 {
   const { page, ctx } = await newPage(browser, {});
   await page.locator('.ri').filter({ hasText: 'bob' }).click();

@@ -201,7 +201,7 @@ insert into test.ids values ('c2', public.game_create('ab200000-0000-0000-0000-0
 select public.game_resign((select id from test.ids where k = 'c2'));
 select test.ok((select status = 'cancelled' from public.games where id = (select id from test.ids where k = 'c2')), 'wartendes Spiel zurückgezogen');
 insert into test.ids values ('c3', public.game_create('ab100000-0000-0000-0000-000000000001', 'c4'));
--- seit migration-40 zählt Aufgeben erst, wenn beide gezogen haben
+-- seit migration-41 zählt Aufgeben erst, wenn beide gezogen haben
 select public.game_move((select id from test.ids where k = 'c3'), 0);
 select set_config('request.jwt.claim.sub', 'aa200000-0000-0000-0000-000000000002', false);
 select public.game_move((select id from test.ids where k = 'c3'), 1);

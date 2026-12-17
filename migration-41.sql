@@ -1,5 +1,5 @@
 -- ============================================================
--- Chat · Migration 40
+-- Chat · Migration 41
 -- Faire Spiele: Schach erst nach Annahme, keine Punkte und keine Elo für Partien, die nie richtig gespielt wurden.
 -- Im Supabase SQL Editor einfügen und auf Run tippen.
 -- Kann gefahrlos mehrfach ausgeführt werden.
