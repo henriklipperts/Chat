@@ -950,7 +950,7 @@ function gamesModule() {
       get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
       isBanned: () => S.banned, isBanError, setBanned, rooms: () => S.rooms, roomTitle, activeRoom: () => S.active,
       addIncoming, userSearch, openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); }, jumpToGame,
-      keepView,
+      keepView, isSiteAdmin: () => S.siteAdmin,   // (Shooter: Testversion nur für Site-Admins)
     });
     return mod;
   }).catch(e => { gamesP = null; throw e; });
