@@ -548,7 +548,7 @@ Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rp
   1 bis 7 Computer-Gegner (leicht, mittel, schwer) wählen. Absprung aus dem Luftschiff, Kisten mit Munition und Heilung, Kill = +50 Leben,
   schrumpfende Zone, nach dem Tod 3 s warten, neuer Absprung und 3 s Schutz. Keine Rangliste, die Statistik bleibt auf dem Gerät (`ffa-v1`).
 - **Steuerung:** Touch mit Joystick, Wischen zum Zielen und Knöpfen; hochkant gehaltene Handys zeigen das Spiel quer (`.ffa.rot`).
-  Am Computer WASD, Maus, Leertaste, 1/2, R, H, E, Esc. Tab-Wechsel, Hintergrund und Videoanruf halten das Spiel an.
+  Am Computer WASD, Maus, Leertaste, 1/2 oder Q, R (laden), H (heilen), Esc. Tab-Wechsel, Hintergrund und Videoanruf halten das Spiel an.
 - **Aufbau:** `ffa-rules.js` rechnet das Spiel ohne Grafik (`step`), damit später ein Gerät als Spielleiter für alle rechnen kann.
   `ffa-world.js` Karte, Kollision und Wegsuche, `ffa-bots.js` Gegner, `ffa-gfx.js`/`ffa-models.js` Grafik, `ffa-sound.js` erzeugte Töne,
   `ffa.js`/`ffa.css` Menü, Anzeige, Eingabe. Karte, Figuren, Waffen und Töne sind selbst gemacht.
