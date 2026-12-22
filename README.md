@@ -541,6 +541,21 @@ Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rp
   `migration-30.sql` von selbst aufruft). Zählt nicht zu *Alle Spiele*. Ohne `migration-31.sql` wird der Bestwert nur lokal gemerkt.
 - **Tests:** `node tests/unit/snake.test.mjs`, `node tests/smoke/snake.mjs`, `tests/sql/63-snake-tests.sql`.
 
+### Free for All Shooter (3D, Schritt 1: allein gegen Computer-Gegner, ohne Migration)
+
+- **Start:** Tab *Spiele* → *Shooter spielen*. Der Knopf erscheint vorerst nur für Site-Admins (`games.js` `ffaSec`).
+- **Runde:** 5 Minuten, jeder gegen jeden, Sieger ist, wer die meisten Kills hat. Vor dem Start zwei von vier Waffen, ein Heilmittel und
+  1 bis 7 Computer-Gegner (leicht, mittel, schwer) wählen. Absprung aus dem Luftschiff, Kisten mit Munition und Heilung, Kill = +50 Leben,
+  schrumpfende Zone, nach dem Tod 3 s warten, neuer Absprung und 3 s Schutz. Keine Rangliste, die Statistik bleibt auf dem Gerät (`ffa-v1`).
+- **Steuerung:** Touch mit Joystick, Wischen zum Zielen und Knöpfen; hochkant gehaltene Handys zeigen das Spiel quer (`.ffa.rot`).
+  Am Computer WASD, Maus, Leertaste, 1/2, R, H, E, Esc. Tab-Wechsel, Hintergrund und Videoanruf halten das Spiel an.
+- **Aufbau:** `ffa-rules.js` rechnet das Spiel ohne Grafik (`step`), damit später ein Gerät als Spielleiter für alle rechnen kann.
+  `ffa-world.js` Karte, Kollision und Wegsuche, `ffa-bots.js` Gegner, `ffa-gfx.js`/`ffa-models.js` Grafik, `ffa-sound.js` erzeugte Töne,
+  `ffa.js`/`ffa.css` Menü, Anzeige, Eingabe. Karte, Figuren, Waffen und Töne sind selbst gemacht.
+- **Leistung:** Der ganze Shooter samt `vendor/three.js` (three.js 0.188.0, MIT, Lizenz daneben) lädt erst beim Öffnen und steht nicht in der
+  Vorab-Liste von `sw.js`. Die Auflösung passt sich an, wenn das Gerät nicht mitkommt. Bilder pro Sekunde lassen sich in den Einstellungen anzeigen.
+- **Tests:** `node tests/unit/ffa.test.mjs`, `node tests/smoke/ffa.mjs [--only computer|handy|ipad] [--shots ordner [--scharf]]`.
+
 ### Vollbild für alle Spiele
 
 - **Im Chat:** Jede Spiel-Karte (Tic Tac Toe, Vier gewinnt, Schach, Schere Stein Papier, Imposter) hat den Knopf *Vollbild*.

@@ -1,5 +1,5 @@
 // Spiele: Tic Tac Toe, Vier gewinnt, Schach, Schere, Stein, Papier (rps.js, migration-30.sql), Imposter (imposter.js, migration-28.sql)
-// und Snake (snake.js, migration-31.sql).
+// Snake (snake.js, migration-31.sql) und der Free for All Shooter (ffa.js, vorerst nur für Site-Admins sichtbar).
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
 //   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
@@ -41,7 +41,7 @@ export function init(ctx) {
 export const pauseLive = () => IM.pauseLive();
 export const resumeLive = () => IM.resumeLive();
 // Tab verlassen (app.js TABS_HIDE): Snake anhalten, Vollbild beenden
-export function hide() { setFs(false); snakeP?.then(m => m.hide()).catch(() => {}); }
+export function hide() { setFs(false); snakeP?.then(m => m.hide()).catch(() => {}); ffaP?.then(m => m.hide()).catch(() => {}); }
 
 /* ---------- Vollbild ---------- */
 // Spiel-Karte im Chat: groß im Vollbild-Fenster (wie früher das große Schachbrett). Das ist eine zweite .gm-card mit
@@ -98,6 +98,21 @@ function drawSnake() {
     if (T.view !== 'snake' || !wrap.isConnected) return;
     m.mount(C, wrap, { btn, fail, fsBtn, back: () => { T.view = 'home'; drawHome(); }, saved: () => { if (T.kind === 'snake') T.sn = null; } });
   }).catch(e => { C.toast('Snake konnte nicht geladen werden: ' + (e.message || e)); T.view = 'home'; drawHome(); });
+}
+
+/* ---------- Free for All Shooter (ffa.js, erst beim Öffnen geladen) ---------- */
+// Testversion: Den Knopf sehen nur Site-Admins. Das Spiel läuft nur auf dem Gerät, es gibt noch nichts zu schützen.
+let ffaP = null;
+const ffaMod = () => (ffaP ||= import('./ffa.js').catch(e => { ffaP = null; throw e; }));
+function ffaSec(wrap, before) {
+  if (!C.isSiteAdmin?.() || wrap.querySelector('.ffa-start')) return;
+  const s = sec('Free for All Shooter'), b = btn('gold ffa-start', 'Shooter spielen', async () => {
+    b.disabled = true;
+    try { await (await ffaMod()).open(C); } catch (e) { C.toast('Der Shooter konnte nicht geladen werden: ' + (e.message || e)); }
+    b.disabled = false;
+  });
+  s.append(mk('p', 'hint', '3D-Shooter im Klötzchen-Look gegen Computer-Gegner: abspringen, Kisten öffnen, in der Zone bleiben. Wer nach 5 Minuten die meisten Kills hat, gewinnt. Testversion, nur du siehst sie.'), b);
+  wrap.insertBefore(s, before);
 }
 
 /* ---------- Hilfen ---------- */
@@ -590,6 +605,8 @@ function drawHome() {
   sn.append(mk('p', 'hint', 'Steuere die Schlange zu den Äpfeln, ohne gegen die Wand oder dich selbst zu stoßen. Wischen, Pfeil-Knöpfe oder Pfeiltasten. '
     + (best ? `Dein Bestwert: ${best} ${best === 1 ? 'Punkt' : 'Punkte'}.` : 'Dein bester Lauf zählt in der Rangliste.')), sb);
   wrap.append(sn);
+  // Shooter: Ob jemand Site-Admin ist, steht kurz nach dem Start fest
+  ffaSec(wrap, sn); if (!C.isSiteAdmin?.()) [1500, 5000].forEach(t => setTimeout(() => { if (wrap.isConnected) ffaSec(wrap, sn); }, t));
 
   // Mit Freunden
   const fr = sec('Mit Freunden');
