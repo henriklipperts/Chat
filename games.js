@@ -1,5 +1,5 @@
 // Spiele: Tic Tac Toe, Vier gewinnt, Schach, Schere, Stein, Papier (rps.js, migration-30.sql), Imposter (imposter.js, migration-28.sql)
-// Snake (snake.js, migration-31.sql) und der Free for All Shooter (ffa.js, vorerst nur für Site-Admins sichtbar).
+// Snake (snake.js, migration-31.sql) und der Free for All Shooter (ffa.js, mit Freunden: ffa-room.js und migration-45.sql).
 // - Spiel-Karten im Chat (Nachricht mit game_id): echte Spiele zwischen zwei Personen, jeder Zug geprüft von der Datenbank
 //   (migration-13.sql, Schach: migration-14.sql, Schachuhr und Elo: migration-15.sql; Brett, Uhr und Computer in chess-ui.js)
 // - Tab „Spiele“: gegen den Computer (leicht/mittel/schwer, nur auf diesem Gerät), Herausfordern, laufende Spiele, Bestenliste
@@ -8,6 +8,7 @@ import { SPECS, LEVELS, emptyBoard, landing, result, aiMove } from './game-rules
 import * as CS from './chess-ui.js';
 import * as IM from './imposter.js';
 import * as RPS from './rps.js';
+import * as FR from './ffa-room.js';
 import { fromRow, findMove, clonePos, make, uci, replay, outcome, castleText } from './chess-rules.js';
 
 // alle Spielarten (Schach hat eigene Regeln in chess-rules.js)
@@ -35,11 +36,12 @@ export function init(ctx) {
     rematchOf: id => [...G.values()].find(x => x.rematch_of === id)?.id,
     act: { pick: rpsPick, join, resign, rematch },
   });
+  FR.init(C, { btn, fail, openGame: openFfa });
   IM.init(C, { btn, fail, fullBtn, openFull, redrawHome: () => { if (T.view === 'home' && document.body.dataset.tab === 'games') drawMine(); } });
 }
-// Akku (app.js): Imposter hat einen eigenen Live-Kanal
-export const pauseLive = () => IM.pauseLive();
-export const resumeLive = () => IM.resumeLive();
+// Akku (app.js): Imposter und Shooter haben eigene Live-Kanäle
+export const pauseLive = () => { IM.pauseLive(); FR.pauseLive(); ffaP?.then(m => m.pauseLive()).catch(() => {}); };
+export const resumeLive = () => { IM.resumeLive(); FR.resumeLive(); ffaP?.then(m => m.resumeLive()).catch(() => {}); };
 // Tab verlassen (app.js TABS_HIDE): Snake anhalten, Vollbild beenden
 export function hide() { setFs(false); snakeP?.then(m => m.hide()).catch(() => {}); ffaP?.then(m => m.hide()).catch(() => {}); }
 
@@ -104,15 +106,11 @@ function drawSnake() {
 // Testversion: Den Knopf sehen nur Site-Admins. Das Spiel läuft nur auf dem Gerät, es gibt noch nichts zu schützen.
 let ffaP = null;
 const ffaMod = () => (ffaP ||= import('./ffa.js').catch(e => { ffaP = null; throw e; }));
-function ffaSec(wrap, before) {
-  if (!C.isSiteAdmin?.() || wrap.querySelector('.ffa-start')) return;
-  const s = sec('Free for All Shooter'), b = btn('gold ffa-start', 'Shooter spielen', async () => {
-    b.disabled = true;
-    try { await (await ffaMod()).open(C); } catch (e) { C.toast('Der Shooter konnte nicht geladen werden: ' + (e.message || e)); }
-    b.disabled = false;
-  });
-  s.append(mk('p', 'hint', '3D-Shooter im Klötzchen-Look gegen Computer-Gegner: abspringen, Kisten öffnen, in der Zone bleiben. Wer nach 5 Minuten die meisten Kills hat, gewinnt. Testversion, nur du siehst sie.'), b);
-  wrap.insertBefore(s, before);
+// o: {} Menü · { join: Runde } mitspielen · { room: Chat } Runde eröffnen
+async function openFfa(o = {}) { try { const m = await ffaMod(); C.closeModal?.(); await m.open(C, o); } catch (e) { C.toast('Der Shooter konnte nicht geladen werden: ' + (e.message || e)); } }
+function ffaSec() {
+  const s = sec('Free for All Shooter'), b = btn('gold ffa-start', 'Shooter spielen', async () => { b.disabled = true; await openFfa(); b.disabled = false; });
+  s.append(mk('p', 'hint', '3D-Shooter im Klötzchen-Look: abspringen, Kisten öffnen, in der Zone bleiben. Wer nach 5 Minuten die meisten Kills hat, gewinnt. Allein gegen den Computer oder mit bis zu 8 Leuten, auch mit Bots dazu.'), b); return s;
 }
 
 /* ---------- Hilfen ---------- */
@@ -187,6 +185,7 @@ export function boardEl(spec, board, opts = {}) {
 // app.js ruft fillCard(slot, m) für jede Nachricht mit game_id auf
 export function fillCard(slot, m) {
   if (m.imp_id) return IM.fillCard(slot, m);
+  if (m.ffa_id) return FR.fillCard(slot, m);
   slot.classList.add('gm-card'); slot.dataset.game = m.game_id;
   const g = G.get(m.game_id);
   if (g) paint(slot, g);
@@ -481,6 +480,8 @@ export function openStart(roomId) {
     im.append(impArt(), mk('b', null, 'Imposter'), mk('small', null, r.kind === 'dm' ? 'nur in Gruppen' : '3 bis 10 Leute'));
     im.disabled = r.kind === 'dm';
     list.append(im);
+    const sh = btn('gm-tile', null, () => openFfa({ room: roomId }));
+    const art = mk('div', 'im-art', '🎯'); art.setAttribute('aria-hidden', 'true'); sh.append(art, mk('b', null, 'Shooter'), mk('small', null, '2 bis 8 Leute, 3D')); list.append(sh);
     box.append(list);
     const rpsStep = () => {
       box.replaceChildren(mk('h3', null, 'Schere, Stein, Papier'), mk('p', 'hint', 'Ihr wählt beide geheim. Aufgedeckt wird erst, wenn beide gewählt haben. Bei Gleichstand gibt es eine neue Runde.'));
@@ -605,8 +606,7 @@ function drawHome() {
   sn.append(mk('p', 'hint', 'Steuere die Schlange zu den Äpfeln, ohne gegen die Wand oder dich selbst zu stoßen. Wischen, Pfeil-Knöpfe oder Pfeiltasten. '
     + (best ? `Dein Bestwert: ${best} ${best === 1 ? 'Punkt' : 'Punkte'}.` : 'Dein bester Lauf zählt in der Rangliste.')), sb);
   wrap.append(sn);
-  // Shooter: Ob jemand Site-Admin ist, steht kurz nach dem Start fest
-  ffaSec(wrap, sn); if (!C.isSiteAdmin?.()) [1500, 5000].forEach(t => setTimeout(() => { if (wrap.isConnected) ffaSec(wrap, sn); }, t));
+  wrap.insertBefore(ffaSec(), sn);
 
   // Mit Freunden
   const fr = sec('Mit Freunden');

@@ -89,6 +89,8 @@ function iceServers() {
   })().finally(() => { iceReq = null; });
 }
 
+export const ice = () => iceServers();   // auch für den Shooter (ffa-net.js)
+
 /* ---------- Echtzeit ---------- */
 // Eigener Kanal, damit ein Fehler hier (z. B. migration-16.sql noch nicht ausgeführt) den Chat nicht stört.
 export function subscribe() {

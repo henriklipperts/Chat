@@ -146,7 +146,7 @@ initStreaks({
 });
 initFragen({ get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t) });
 /* Einführungs-Touren (tour.js): jede Tour in einer eigenen Datei, hier eintragen. Kommen nach Zustimmung und Fragen, je Nutzer einmal. */
-const TOUR_FILES = ['./tour-videos.js', './tour-imposter.js'];
+const TOUR_FILES = ['./tour-videos.js', './tour-imposter.js', './tour-shooter.js'];
 let callsMod = null;   // für die Tour: läuft gerade ein Anruf? (calls.js wird erst nach dem Start geladen)
 initTour({
   get sb() { return S.sb; }, me: () => S.me, mk, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
@@ -156,6 +156,7 @@ let toursP = null;
 function startTours() {
   toursP ||= Promise.all(TOUR_FILES.map(f => import(f).catch(() => null)));
   toursP.then(() => runTours()).catch(() => {});
+  return toursP;
 }
 initLegal({
   get sb() { return S.sb; }, ico, toast: t => toast(t), openModal: b => openModal(b), closeModal: () => closeModal(),
@@ -950,7 +951,7 @@ function gamesModule() {
       get sb() { return S.sb; }, get me() { return S.me; }, users: S.users, mk, ico, avatar, roomAvatar, toast, openModal, closeModal, userOf, lsGet, lsSet,
       isBanned: () => S.banned, isBanError, setBanned, rooms: () => S.rooms, roomTitle, activeRoom: () => S.active,
       addIncoming, userSearch, openRoom: id => openRoom(id), reloadRooms: async () => { await loadRooms(); renderRooms(); }, jumpToGame,
-      keepView, isSiteAdmin: () => S.siteAdmin,   // (Shooter: Testversion nur für Site-Admins)
+      keepView, iceServers: () => callsModule().then(m => m.ice()), startTour: id => startTours().then(() => startTour(id, { replay: true })),   // (Shooter)
     });
     return mod;
   }).catch(e => { gamesP = null; throw e; });
@@ -960,7 +961,7 @@ function gamesModule() {
 async function jumpToGame(gid, roomId) {
   if (roomId && S.active !== roomId) await openRoom(roomId);
   else if (S.tab !== 'chats') setTab('chats');
-  const m = S.msgs.find(x => x.game_id === gid || x.imp_id === gid);
+  const m = S.msgs.find(x => x.game_id === gid || x.imp_id === gid || x.ffa_id === gid);
   if (m) setTimeout(() => jumpTo(m.id), 60);
 }
 function gameSlot(m) {
@@ -1751,8 +1752,8 @@ function msgEl(m, first, last) {
   } else if (m.media_type === 'audio' && m.media_path) {
     b.append(voicePlayer(m));
   } else if (m.media_type === 'sound') b.append(mk('div', 'body', '🔊 ' + (m.body || 'Sound')));   // alte Sound-Nachrichten (Soundboard entfernt)
-  const poll = !m.game_id && !m.imp_id && !m.call_id && isPollText(m) ? pollCard(m) : null;
-  if (m.game_id || m.imp_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
+  const poll = !m.game_id && !m.imp_id && !m.ffa_id && !m.call_id && isPollText(m) ? pollCard(m) : null;
+  if (m.game_id || m.imp_id || m.ffa_id) { b.classList.add('gm-bub'); b.append(gameSlot(m)); }
   else if (m.call_id) { b.classList.add('gm-bub', 'cl-bub'); b.append(callSlot(m)); }
   else if (poll) b.append(poll);
   else if (m.body && m.media_type !== 'sound') {
@@ -1802,14 +1803,14 @@ function msgEl(m, first, last) {
     acts.append(iconBtn('smile', 'Reagieren', ev => { ev.stopPropagation(); popEmoji(ev.currentTarget, QUICK, e => toggleReact(m, e), true); }));
     acts.append(iconBtn('reply', 'Antworten', ev => { ev.stopPropagation(); setReply(m); el.classList.remove('sel'); }));
     if (canPin(r)) acts.append(iconBtn('pin', S.pins.some(p => sameId(p.message_id, m.id)) ? 'Pin lösen' : 'Anpinnen', ev => { ev.stopPropagation(); el.classList.remove('sel'); togglePin(m); }));
-    if (!S.banned && !m.game_id && !m.imp_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
-    const vl = !S.banned && VB.ok && !m.media_type && !m.game_id && !m.imp_id && !m.call_id && typeof m.body === 'string' ? parseVideoLink(m.body) : null;
+    if (!S.banned && !m.game_id && !m.imp_id && !m.ffa_id && !m.call_id && canForward(m)) acts.append(iconBtn('forward', 'Weiterleiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); openForward(m); }));
+    const vl = !S.banned && VB.ok && !m.media_type && !m.game_id && !m.imp_id && !m.ffa_id && !m.call_id && typeof m.body === 'string' ? parseVideoLink(m.body) : null;
     if (vl) acts.append(iconBtn('film', 'In Videos posten', ev => {   // YouTube-/TikTok-Link aus dem Chat in den Videos-Feed
       ev.stopPropagation(); el.classList.remove('sel');
       videosModule().then(mod => mod.postLink(videoCtx(), $('#vid'), vl.url)).catch(e => toast('Videos konnten nicht geladen werden: ' + (e.message || e)));
     }));
-    if (mine && m.body && !poll && !m.game_id && !m.imp_id && !m.call_id && (!m.media_type || ['image', 'video', 'file'].includes(m.media_type))) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
-    if (!mine && !m.game_id && !m.imp_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
+    if (mine && m.body && !poll && !m.game_id && !m.imp_id && !m.ffa_id && !m.call_id && (!m.media_type || ['image', 'video', 'file'].includes(m.media_type))) acts.append(iconBtn('edit', 'Bearbeiten', ev => { ev.stopPropagation(); el.classList.remove('sel'); setEdit(m); }));
+    if (!mine && !m.game_id && !m.imp_id && !m.ffa_id && !m.call_id && !poll) acts.append(iconBtn('flag', 'Melden', ev => { ev.stopPropagation(); el.classList.remove('sel'); openReport('message', m.id, `${u?.username || '…'}: ${previewText(m)}`.slice(0, 160), r.kind === 'dm'); }));
     if (mine) acts.append(iconBtn('trash', 'Löschen', ev => { ev.stopPropagation(); el.classList.remove('sel'); delMsg(m); }));
     else if (poll && canDeletePoll(m)) acts.append(iconBtn('trash', 'Umfrage löschen', async ev => {
       ev.stopPropagation(); if (await deletePoll(m)) { removeMsgs([m.id]); refreshPreview(S.active); }

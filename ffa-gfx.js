@@ -157,7 +157,7 @@ export function makeGfx(canvas, W, opts = {}) {
     }
   }
   function drawFig(G, p, dt, me, third) {
-    const f = figs.get(p.id) || fig(p), show = (p !== me || third) && p.st !== 'dead'; f.g.visible = show; if (!show) return;
+    const f = figs.get(p.id) || fig(p), show = (p !== me || third) && p.st !== 'dead' && p.st !== 'gone'; f.g.visible = show; if (!show) return;
     f.g.position.set(p.x, p.y + p.sy * (p.st === 'alive' ? 1 : 0), p.z); f.g.rotation.y = p.yaw;
     const ship2 = p.st === 'ship', v = ship2 ? 0 : Math.hypot(p.vx, p.vz), k = Math.min(1, v / 4), a = Math.sin(p.walk * 2.2) * .85 * k, drop = p.st === 'drop', fwd = -(p.vx * Math.sin(p.yaw) + p.vz * Math.cos(p.yaw)) < -.5 ? -1 : 1;
     f.lL.rotation.x = drop ? .3 : p.ground || ship2 ? a * fwd : .5; f.lR.rotation.x = drop ? -.2 : p.ground || ship2 ? -a * fwd : -.35; f.up.rotation.x = drop && !p.glide ? -.9 : 0; f.up.position.y = .74 + (p.ground ? Math.abs(Math.cos(p.walk * 2.2)) * .04 * k : 0);

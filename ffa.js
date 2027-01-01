@@ -1,5 +1,5 @@
 // Free for All Shooter: 3D-Ego-Shooter im Klötzchen-Look (von games.js erst beim Öffnen geladen).
-// Schritt 1: allein gegen Computer-Gegner, alles nur auf diesem Gerät (keine Migration nötig).
+// Allein gegen Computer-Gegner (alles nur auf diesem Gerät) oder mit Freunden (ffa-net.js, migration-45.sql).
 // Hier: Fenster, Menü, Steuerung (Touch, Maus, Tastatur), Anzeigen und die Bildschleife.
 // Regeln: ffa-rules.js · Computer-Gegner: ffa-bots.js · Map: ffa-world.js · 3D: ffa-gfx.js · Töne: ffa-sound.js
 import { makeWorld, buildNav, B, LOOK, SX, SY, SZ, PLACES } from './ffa-world.js';
@@ -8,6 +8,8 @@ import { think } from './ffa-bots.js';
 import { makeGfx } from './ffa-gfx.js';
 import { gunIcon } from './ffa-models.js';
 import * as SND from './ffa-sound.js';
+import * as FR from './ffa-room.js';
+import { makeNet, MAX } from './ffa-net.js';
 
 let C = null, S = null, W = null;                  // Hilfen aus app.js, offenes Spiel, Map (bleibt im Speicher)
 const mk = (...a) => C.mk(...a);
@@ -38,26 +40,29 @@ function btn(cls, txt, fn, label) { const b = mk('button', cls, txt); b.type = '
 
 /* ---------- Öffnen und Schließen ---------- */
 export async function open(ctx, o = {}) {
-  C = ctx; if (S) return;
+  C = ctx; if (S) { if (o.join && S.net?.row.id !== o.join && S.mode === 'menu') enterRoom(o.join); return; }
   await css();
   const root = mk('div', 'ffa'); root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Free for All Shooter');
   const cv = mk('canvas', 'ffa-cv'), hud = mk('div', 'ffa-hud'), ov = mk('div', 'ffa-ov'); root.append(cv, hud, ov); document.body.append(root); document.body.classList.add('ffa-on');
-  S = { root, cv, hud, ov, o, p: prefs(), mode: 'load', G: null, gfx: null, raf: 0, last: 0, yaw: 0, pitch: 0, keys: new Set(), roles: new Map(), joy: null, inp: noInput(), mouse: { fire: false, ads: false }, touch: coarse(), t: 0, el: {}, cache: {}, fpsN: 0, fpsT: 0, slow: 0, wl: null, off: [] };
+  S = { root, cv, hud, ov, o, p: prefs(), mode: 'load', G: null, net: null, gfx: null, raf: 0, last: 0, yaw: 0, pitch: 0, keys: new Set(), roles: new Map(), joy: null, inp: noInput(), mouse: { fire: false, ads: false }, touch: coarse(), t: 0, el: {}, cache: {}, fpsN: 0, fpsT: 0, slow: 0, wl: null, off: [] };
   SND.setSound(S.p.sound);
   const ld = mk('div', 'ffa-load'); ld.append(mk('b', null, 'Free for All Shooter'), mk('span', null, 'Die Insel wird gebaut…')); ov.append(ld);
   const st = S; await new Promise(r => setTimeout(r, 40)); if (S !== st) return;
   try { W ||= makeWorld(); buildNav(W); S.gfx = makeGfx(cv, W); }
   catch (e) { console.warn('ffa', e); close(); C.toast('Dieses Gerät kann das 3D-Spiel nicht anzeigen.'); return; }
-  bind(); buildHud(); S.demo = newGame(W, { bots: 0, seed: 7 }); layout(); menu();
+  bind(); buildHud(); S.demo = newGame(W, { bots: 0, seed: 7 }); S.off.push(FR.onRow(g => S?.net?.update(g))); layout(); menu();
   S.last = performance.now(); S.raf = requestAnimationFrame(frame);
+  if (o.join) enterRoom(o.join); else if (o.room) openRoom(o.room);
 }
 export function close() {
-  const s = S; if (!s) return; S = null;
+  const s = S; if (!s) return; s.net?.leave(); S = null;
   cancelAnimationFrame(s.raf); s.off.forEach(f => f()); if (document.pointerLockElement) document.exitPointerLock?.(); s.wl?.release?.().catch?.(() => {});
   try { s.gfx?.dispose(); } catch {} SND.stop(); s.root.remove(); document.body.classList.remove('ffa-on'); s.o.closed?.();
 }
-// Tab verlassen oder Anruf angenommen: anhalten
-export function hide() { if (S?.mode === 'play') pause(); }
+// Tab verlassen oder Anruf angenommen: anhalten (mit Freunden läuft die Runde weiter, ein Spielleiter im Hintergrund gibt ab)
+export function hide() { if (S?.net && document.hidden) S.net.handOver(); if (S?.mode === 'play') pause(); }
+export const pauseLive = () => S?.net?.pauseLive();
+export const resumeLive = () => S?.net?.wake();
 export const isOpen = () => !!S;
 
 function on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); S.off.push(() => t.removeEventListener(ev, fn, opt)); }
@@ -66,7 +71,7 @@ function on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); S.off.push(() => 
 function layout() {
   if (!S?.gfx) return; const vw = innerWidth, vh = innerHeight, rot = (S.mode === 'play' || S.mode === 'pause') && S.touch && vh > vw && vw < 600;
   S.rot = rot; S.root.classList.toggle('rot', rot); S.root.classList.toggle('lefty', S.p.lefty); S.root.classList.toggle('touch', S.touch);
-  S.w = rot ? vh : vw; S.h = rot ? vw : vh; S.root.style.width = S.w + 'px'; S.root.style.height = S.h + 'px'; S.vw = vw;
+  S.w = rot ? vh : vw; S.h = rot ? vw : vh; S.root.classList.toggle('slim', S.w < 760); S.root.style.width = S.w + 'px'; S.root.style.height = S.h + 'px'; S.vw = vw;
   const cap = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2.4e6 / (S.w * S.h))); S.gfx.size(S.w, S.h, Math.max(.5, cap * S.p.q));
 }
 const pt = e => S.rot ? { x: e.clientY, y: S.vw - e.clientX } : { x: e.clientX, y: e.clientY };
@@ -74,7 +79,7 @@ const pt = e => S.rot ? { x: e.clientY, y: S.vw - e.clientX } : { x: e.clientX, 
 function adapt(ms) {
   S.fpsN++; S.fpsT += ms; if (S.fpsT < 1000) return;
   const fps = S.fpsN * 1000 / S.fpsT; S.fps = fps; S.fpsN = S.fpsT = 0;
-  if (S.p.fps) set('fps', Math.round(fps) + ' Bilder/s · ' + Math.round(S.p.q * 100) + ' %');
+  if (S.p.fps) set('fps', Math.round(fps) + ' Bilder/s · ' + Math.round(S.p.q * 100) + ' %' + (S.net && S.mode === 'play' && !S.net.isHost() ? ' · ' + S.net.ping() + ' ms' : ''));
   if (S.mode !== 'play') return;
   if (fps < 48) { if (++S.slow >= 2 && S.p.q > .5) { S.p.q = Math.max(.5, S.p.q * .86); S.slow = 0; save(); layout(); } } else S.slow = 0;
 }
@@ -83,7 +88,7 @@ function adapt(ms) {
 function bind() {
   const r = S.root;
   on(window, 'resize', () => setTimeout(() => S && layout(), 60)); on(window, 'orientationchange', () => setTimeout(() => S && layout(), 250));
-  on(document, 'visibilitychange', () => { if (document.hidden) hide(); }); on(window, 'blur', () => { S.keys.clear(); S.mouse.fire = S.mouse.ads = false; });
+  on(document, 'visibilitychange', () => { if (document.hidden) hide(); else if (S.net) { S.net.wake(); wakeLock(); } }); on(window, 'pagehide', () => S.net?.leave()); on(window, 'blur', () => { S.keys.clear(); S.mouse.fire = S.mouse.ads = false; });
   on(window, 'keydown', key, true); on(window, 'keyup', e => { S.keys.delete(e.code); if (S.mode === 'play') e.stopPropagation(); }, true);
   on(r, 'contextmenu', e => e.preventDefault());
   on(r, 'touchmove', e => { if (S.mode === 'play') e.preventDefault(); }, { passive: false }); on(r, 'touchstart', e => { if (S.mode === 'play' && e.cancelable) e.preventDefault(); }, { passive: false });
@@ -93,7 +98,7 @@ function bind() {
   on(document, 'pointerlockchange', () => { if (document.pointerLockElement === S.cv) S.locked = true; else if (S.locked) { S.locked = false; if (S.mode === 'play') pause(); } });
   on(S.cv, 'webglcontextlost', e => { e.preventDefault(); hide(); });
 }
-const me = () => S.G.players[0];
+const me = () => S.G.me;
 function turn(dx, dy, k) {
   if (me().st === 'dead') return; const s = k * S.p.sens * (S.gfx.fov / 62) * (S.assist || 1);
   S.yaw -= dx * s; S.pitch = clamp(S.pitch - dy * s, -1.5, 1.5);
@@ -213,12 +218,13 @@ function handle(ev) {
     const at = e.p;
     if (e.e === 'shot') { SND.play(e.w, p, e.p, e.p === p ? .8 : .7); if (e.p === p) { const w = WEAPONS[e.w]; S.pitch = clamp(S.pitch + w.kick * (p.ads ? .75 : 1), -1.5, 1.5); S.yaw += (Math.random() - .5) * w.kick * .5; } }
     else if (e.e === 'hurt') {
-      if (e.by === p && e.p !== p) { if (!e.zone) { number(e.at || [e.p.x, e.p.y + 1.6, e.p.z], e.n, e.head ? 'head' : e.p.sh > 0 ? 'sh' : ''); mark(e.kill ? 'kill' : e.head ? 'head' : ''); SND.play(e.head ? 'head' : 'hit', p, null, .8); } }
+      if (e.echo) mark('kill');                                               // Treffer wurde beim Schießen schon angezeigt
+      else if (e.by === p && e.p !== p) { if (!e.zone) { number(e.at || [e.p.x, e.p.y + 1.6, e.p.z], e.n, e.head ? 'head' : e.p.sh > 0 ? 'sh' : ''); mark(e.kill ? 'kill' : e.head ? 'head' : ''); SND.play(e.head ? 'head' : 'hit', p, null, .8); } }
       else if (e.p === p) { SND.play(e.zone ? 'burn' : 'hurt', p, null, .7); const v = S.el.vig; v.classList.remove('hit'); void v.offsetWidth; v.classList.add('hit'); if (e.by) { const a = Math.atan2(-(e.by.x - p.x), -(e.by.z - p.z)), d = mk('i'); d.style.transform = `rotate(${(S.yaw - a) * 180 / Math.PI}deg)`; S.el.dirs.append(d); setTimeout(() => d.remove(), 900); } }
     } else if (e.e === 'kill') {
       feed(e);
       if (e.by === p) { SND.play('kill', p, null, .9); say(`${e.p.name} ausgeschaltet  +50`, 'good'); }
-      if (e.p === p) { SND.play('dead', p, null, .9); dead(e); }
+      if (e.p === p) { SND.play('dead', p, null, .9); dead(e, S.mode !== 'play'); }
     } else if (e.e === 'spawn' && e.p === p) { S.yaw = p.yaw; S.pitch = p.pitch; if (S.mode === 'play') S.ov.replaceChildren(); S.deadEl = null; }
     else if (e.e === 'leave' && e.p === p) say(S.touch ? 'Lenke mit dem Joystick' : 'Lenke mit W A S D', '', 2200);
     else if (e.e === 'land') { SND.play('land', p, at, .8); if (at === p) { S.level = .35; say('Los!', 'good', 900); } }
@@ -228,28 +234,31 @@ function handle(ev) {
     else if (e.e === 'blocked' && e.by === p) say(`${e.p.name} ist noch geschützt`, '', 900);
     else if (e.e === 'chest') { SND.play('chest', p, at, .8); if (e.p === p) say({ band: '+2 Verbände', shield: '+1 Schildtrank', medi: '+1 Medikoffer', ammo: 'Viel Munition' }[e.kind] + (e.kind === 'ammo' ? '' : ' und Munition'), 'good'); }
     else if (e.e === 'zone') { SND.play('zone', p, null, .6); say(e.stage === 3 ? 'Die Zone schrumpft zum letzten Mal' : 'Die Zone schrumpft', 'warn', 2400); }
+    else if (['join', 'back', 'gone'].includes(e.e) && e.p.uid && e.p !== p) say(e.p.name + (e.e === 'gone' ? ' ist weg' : ' ist dabei'), '', 1500);
     else if (e.e === 'end') finish(e.rank);
   }
 }
 
 /* ---------- Bildschleife ---------- */
 function frame(now) {
-  if (!S) return; S.raf = requestAnimationFrame(frame); const ms = now - S.last; S.last = now; const dt = clamp(ms / 1000, 0, .05);
+  if (!S) return; S.raf = requestAnimationFrame(frame); const ms = now - S.last; S.last = now; const dt = clamp(ms / 1000, 0, S.net ? .25 : .05);
   if (S.mode === 'play' && document.body.classList.contains('in-call')) pause();
   adapt(ms);
-  if (S.mode === 'play') tick(dt);
+  if (S.mode === 'play' || (S.mode === 'pause' && S.net)) tick(dt, ms);
   else if (S.mode === 'pause') S.gfx.draw(S.G, view(), 0);
-  else if (S.mode === 'menu' || S.mode === 'end') { S.t += dt; S.gfx.draw(S.demo, { mode: 'orbit', me: S.demo.players[0], t: S.t }, dt); }
+  else if (S.mode === 'menu' || S.mode === 'lobby' || S.mode === 'end') { S.t += dt; S.gfx.draw(S.demo, { mode: 'orbit', me: S.demo.me, t: S.t }, dt); }
 }
 const view = () => ({ mode: me().st === 'dead' ? 'dead' : 'play', me: me(), yaw: S.yaw, pitch: S.pitch });
-function tick(dt) {
-  const G = S.G, p = me();
+function tick(dt, ms) {
+  const G = S.G, p = me(), N = S.net;
   if (S.level > 0) { S.level -= dt; S.pitch *= Math.exp(-12 * dt); }           // nach der Landung wieder geradeaus schauen
   assist(dt);
-  const inputs = new Map([[0, gather()]]); for (const b of G.players) if (b.bot) inputs.set(b.id, think(G, b, dt));
+  N?.before(dt, ms); if (!S || S.G !== G) return;
+  const inputs = new Map([[p.id, S.mode === 'play' ? gather() : { ...noInput(), yaw: S.yaw, pitch: S.pitch }]]); for (const b of G.players) if (b.bot && !b.net && b.st !== 'gone') inputs.set(b.id, think(G, b, dt));
   step(G, dt, inputs); S.inp.slot = -1; S.inp.reload = S.inp.heal = false; S.jumpOnce = false;
-  const ev = G.ev; G.ev = []; S.gfx.events(ev, p); handle(ev); if (!S || S.mode !== 'play') return;
-  if (Math.ceil(ROUND - G.t) !== S.sec) { S.sec = Math.ceil(ROUND - G.t); if (S.sec <= 10 && S.sec > 0) SND.play('tick', p, null, .6); }
+  const ev = G.ev; G.ev = []; N?.after(ev, dt); S.gfx.events(ev, p); handle(ev); if (!S || S.G !== G || (S.mode !== 'play' && S.mode !== 'pause')) return;
+  if (N && N.quiet > 1.5 && !N.isHost()) { if (!S.stall) say('Verbindung stockt…', 'bad', 60000); S.stall = true; } else if (S.stall) { S.stall = false; S.el.msg.classList.remove('on'); }
+  if (Math.ceil(ROUND - G.t) !== S.sec) { S.sec = Math.ceil(ROUND - G.t); if (S.sec <= 10 && S.sec > 0 && !G.over) SND.play('tick', p, null, .6); }
   S.gfx.draw(G, view(), dt); hudTick(dt);
 }
 // Zielhilfe nur am Touchscreen: Das Umsehen wird langsamer, wenn das Fadenkreuz über einem sichtbaren Gegner liegt
@@ -261,10 +270,12 @@ function assist(dt) {
 
 /* ---------- Menü, Pause, Ende ---------- */
 function mode(m) { S.mode = m; S.root.dataset.mode = m; layout(); }
-function start() {
+function start() { enter(newGame(W, { me: { name: 'Du', load: S.p.load, heal: S.p.heal }, bots: S.p.bots, level: S.p.level, seed: S.o.seed })); }
+function enter(G) {
   S.gfx.reset(); S.cache = {}; S.el.feed.replaceChildren(); S.el.nums.replaceChildren(); S.el.msg.classList.remove('on'); clearInput();
-  S.G = newGame(W, { me: { name: 'Du', load: S.p.load, heal: S.p.heal }, bots: S.p.bots, level: S.p.level, seed: S.o.seed });
+  S.G = G; S.stall = false;
   S.yaw = Math.atan2(-S.G.ship.dx, -S.G.ship.dz); S.pitch = -.35; S.level = 0; S.deadEl = null; S.sec = 0; S.ov.replaceChildren(); mode('play'); lock(); wakeLock();
+  if (me().st !== 'ship') { S.pitch = -.9; S.deadBy = 'Die Runde läuft schon, du springst gleich ab'; dead(null); return; }
   const portrait = S.rot; say(portrait ? 'Dreh dein Handy quer. Spring ab, wann du willst!' : S.touch ? 'Tippe auf ⇈ zum Abspringen' : 'Leertaste zum Abspringen', '', 3600);
 }
 async function wakeLock() { try { const s = S, l = await navigator.wakeLock?.request('screen'); if (S === s) s.wl = l; else l?.release(); } catch {} }
@@ -272,8 +283,8 @@ function pause() { if (S.mode !== 'play') return; clearInput(); mode('pause'); i
 function resume() { if (S.mode !== 'pause') return; S.ov.replaceChildren(); if (me().st === 'dead') dead(null); mode('play'); S.last = performance.now(); lock(); wakeLock(); }
 function panel(cl, title) { const b = mk('div', 'ffa-panel ' + cl); if (title) b.append(mk('h2', null, title)); S.ov.replaceChildren(b); S.ov.scrollTop = 0; return b; }
 function pausePanel() {
-  const b = panel('small', 'Pause'); b.append(settings());
-  const a = mk('div', 'ffa-acts'); a.append(btn('gold ffa-go', 'Weiterspielen', resume), btn('ghost', 'Runde beenden', () => { clearInput(); menu(); })); b.append(a);
+  const b = panel('small', 'Pause'); if (S.net) b.append(mk('p', 'ffa-sub', 'Die Runde läuft weiter, du bist noch auf der Insel.')); b.append(settings());
+  const a = mk('div', 'ffa-acts'); a.append(btn('gold ffa-go', 'Weiterspielen', resume), btn('ghost', S.net ? 'Runde verlassen' : 'Runde beenden', () => { clearInput(); menu(); })); b.append(a);
 }
 // Waffen: genau zwei. Eine dritte ersetzt die zuerst gewählte.
 function picker(load, change, small) {
@@ -292,21 +303,25 @@ function settings() {
   return d;
 }
 function menu() {
-  S.G = null; S.gfx.reset(); mode('menu'); S.wl?.release?.().catch?.(() => {}); if (document.pointerLockElement) document.exitPointerLock();
+  S.net?.leave(); S.net = null; S.G = null; S.gfx.reset(); mode('menu'); S.wl?.release?.().catch?.(() => {}); if (document.pointerLockElement) document.exitPointerLock();
   const b = panel('menu'), top = mk('div', 'ffa-mtop'); top.append(mk('h2', null, 'Free for All Shooter'), btn('ffa-ib', '✕', close, 'Schließen')); b.append(top);
   b.append(mk('p', 'ffa-sub', S.p.rounds ? `Gespielt: ${S.p.rounds} · Gewonnen: ${S.p.wins} · Meiste Kills: ${S.p.best}` : 'Jeder gegen jeden, 5 Minuten. Wer die meisten Kills hat, gewinnt.'));
-  b.append(mk('h3', null, 'Such dir zwei Waffen aus'), picker(S.p.load, save));
-  b.append(mk('h3', null, 'Dein Heilmittel')); const hs = mk('div', 'ffa-heals'); hs.setAttribute('role', 'radiogroup'); hs.setAttribute('aria-label', 'Heilmittel');
-  for (const k in HEALS) { const c = btn('ffa-card' + (S.p.heal === k ? ' on' : ''), null, () => { S.p.heal = k; save(); [...hs.children].forEach(x => { x.classList.toggle('on', x === c); x.setAttribute('aria-checked', String(x === c)); }); }); c.setAttribute('role', 'radio'); c.setAttribute('aria-checked', String(S.p.heal === k)); c.append(mk('b', null, HEALS[k].t), mk('small', null, HEALS[k].hint)); hs.append(c); } b.append(hs);
+  const open = mk('div', 'ffa-open'); b.append(open); openList(open); kit(b, save);
   b.append(mk('h3', null, 'Computer-Gegner')); const o = mk('div', 'ffa-opp'); o.append(seg('Anzahl', [1, 2, 3, 4, 5, 6, 7].map(n => [n, String(n)]), S.p.bots, n => { S.p.bots = n; save(); }), seg('Stärke', LEVELS, S.p.level, k => { S.p.level = k; save(); })); b.append(o);
-  const dt = mk('details', 'ffa-more'); dt.append(mk('summary', null, 'Einstellungen und Steuerung'), settings(), help()); b.append(dt);
-  const a = mk('div', 'ffa-acts stick'); a.append(btn('gold ffa-go', 'Runde starten', start)); b.append(a);
+  const dt = mk('details', 'ffa-more'); dt.append(mk('summary', null, 'Einstellungen und Steuerung'), settings(), help(), btn('ghost ffa-tour', 'Einführung ansehen', () => C.startTour?.('shooter-1'))); b.append(dt);
+  const a = mk('div', 'ffa-acts stick'); a.append(btn('gold ffa-go', 'Gegen Computer', start), btn('gold ffa-fr', 'Mit Freunden', friends)); b.append(a);
+}
+// Auswahl von Waffen und Heilmittel (Menü und Warteraum)
+function kit(b, changed) {
+  b.append(mk('h3', null, 'Such dir zwei Waffen aus'), picker(S.p.load, changed));
+  b.append(mk('h3', null, 'Dein Heilmittel')); const hs = mk('div', 'ffa-heals'); hs.setAttribute('role', 'radiogroup'); hs.setAttribute('aria-label', 'Heilmittel');
+  for (const k in HEALS) { const c = btn('ffa-card' + (S.p.heal === k ? ' on' : ''), null, () => { S.p.heal = k; changed(); [...hs.children].forEach(x => { x.classList.toggle('on', x === c); x.setAttribute('aria-checked', String(x === c)); }); }); c.setAttribute('role', 'radio'); c.setAttribute('aria-checked', String(S.p.heal === k)); c.append(mk('b', null, HEALS[k].t), mk('small', null, HEALS[k].hint)); hs.append(c); } b.append(hs);
 }
 function help() {
   const u = mk('ul', 'ffa-help'); (S.touch ? ['Linker Daumen: laufen', 'Rechter Daumen: umsehen', 'Großer Knopf: schießen, dabei weiter zielen', 'Auf eine Waffe tippen: wechseln', 'Kisten öffnen sich, wenn du danebenstehst'] : ['W A S D: laufen, Maus: umsehen', 'Links klicken: schießen, rechts klicken: zielen', 'Leertaste: springen, R: nachladen, H: heilen', '1, 2, Q oder Mausrad: Waffe wechseln', 'Kisten öffnen sich, wenn du danebenstehst', 'Esc: Pause']).forEach(t => u.append(mk('li', null, t))); return u;
 }
-function dead(e) {
-  S.adsOn = false; S.mouse.fire = false; if (e) S.deadBy = e.by ? `${e.by.name} hat dich ausgeschaltet` : 'Du warst zu lange außerhalb der Zone';
+function dead(e, silent) {
+  S.adsOn = false; S.mouse.fire = false; if (e) S.deadBy = e.by ? `${e.by.name} hat dich ausgeschaltet` : e.zone === false ? 'Du bist ausgeschieden' : 'Du warst zu lange außerhalb der Zone'; if (silent) return;
   const b = mk('div', 'ffa-dead'); b.append(mk('p', null, S.deadBy)); const n = mk('b', 'ffa-cnt', String(RESPAWN)); S.deadEl = n; b.append(n, mk('small', null, 'Neue Waffen für den nächsten Absprung?')); const p = me(); b.append(picker(p.load, () => { S.p.load = [...p.load]; save(); }, true)); S.ov.replaceChildren(b); S.ov.scrollTop = 0;
 }
 function finish(rank) {
@@ -315,6 +330,51 @@ function finish(rank) {
   const t = mk('div', 'ffa-tbl'); t.setAttribute('role', 'table'); const row = (c, a) => { const r = mk('div', 'ffa-tr2' + c); r.setAttribute('role', 'row'); a.forEach(x => { const s = mk('span'); s.setAttribute('role', 'cell'); if (x instanceof Node) s.append(x); else s.textContent = x; r.append(s); }); t.append(r); };
   row(' head', ['', 'Name', 'Kills', 'Tode', 'Schaden']); rank.forEach((q, i) => { const n = mk('span', 'ffa-nm'), d = mk('i'); d.style.background = hex(q.color); n.append(d, q === p ? 'Du' : q.name); row(q === p ? ' me' : '', [String(i + 1), n, String(q.kills), String(q.deaths), String(Math.round(q.dmgDone))]); }); b.append(t);
   if (p.shots) b.append(mk('p', 'ffa-sub', `Deine Trefferquote: ${Math.round(p.hits / p.shots * 100)} %`));
-  const a = mk('div', 'ffa-acts'); a.append(btn('gold ffa-go', 'Nochmal', start), btn('ghost', 'Waffen ändern', menu), btn('ghost', 'Schließen', close)); b.append(a);
+  const a = mk('div', 'ffa-acts'); a.append(...(S.net ? [btn('gold ffa-go', 'Zum Warteraum', lobby), btn('ghost', 'Verlassen', menu)] : [btn('gold ffa-go', 'Nochmal', start), btn('ghost', 'Waffen ändern', menu), btn('ghost', 'Schließen', close)])); b.append(a);
+  S.net?.endRound();
+}
+
+/* ---------- Mit Freunden: Chat wählen, Warteraum ---------- */
+const fail = e => { if (C.isBanError?.(e)) C.setBanned?.(true); C.toast(FR.errText(e)); };
+async function openList(box) {
+  let l = null; try { l = await FR.openGames(); } catch {} if (!l?.length || !box.isConnected) return;
+  for (const g of l.slice(0, 4)) { const r = mk('div', 'ffa-or'), t = mk('div', 'grow'), n = g.players.length, mine = g.players.includes(C.me.id); t.append(mk('b', null, FR.roomName(g.room_id)), mk('small', null, (g.status === 'playing' ? 'Runde läuft' : 'Warteraum') + ` · ${n} von ${MAX} dabei`)); r.append(t); if (mine || n < MAX) r.append(btn('gold', 'Mitspielen', () => enterRoom(g.id))); box.append(r); }
+}
+function friends() {
+  if (C.isBanned?.()) return C.toast('Dein Konto ist gesperrt'); const b = panel('small', 'Mit wem willst du spielen?');
+  const l = mk('div', 'ffa-rooms'), rs = [...C.rooms().values()].sort((a, c) => C.roomTitle(a).localeCompare(C.roomTitle(c), 'de'));
+  b.append(mk('p', 'ffa-sub', rs.length ? 'Im Chat erscheint eine Einladung. Mitspielen können bis zu 8 Leute, freie Plätze übernehmen auf Wunsch Computer-Gegner.' : 'Du brauchst zuerst eine Gruppe oder einen Privatchat.'));
+  for (const r of rs) { const x = btn('ffa-rm', null, () => openRoom(r.id)); x.append(C.roomAvatar ? C.roomAvatar(r, 'sm') : mk('span', 'avatar sm', '#'), mk('b', 'grow', C.roomTitle(r))); l.append(x); } b.append(l);
+  const a = mk('div', 'ffa-acts'); a.append(btn('ghost', 'Zurück', menu)); b.append(a);
+}
+async function openRoom(rid) { const s = S; S.ov.querySelectorAll('.ffa-rm').forEach(x => { x.disabled = true; }); try { const id = await FR.create(rid); if (S === s) await enterRoom(id); } catch (e) { if (S === s) { fail(e); menu(); } } }
+async function enterRoom(id) {
+  const s = S; if (!window.RTCPeerConnection) return C.toast('Dieser Browser kann keine direkten Verbindungen aufbauen.'); if (S.busy) return; S.busy = true;
+  try {
+    const row = await FR.load(id); if (S !== s) return; if (!row) throw new Error('Runde nicht gefunden'); S.net?.leave();
+    let N = null; N = S.net = makeNet(C, W, row, () => C.iceServers?.(), { lobby: () => { if (S === s && s.net === N && s.mode === 'lobby') lobbyDraw(); }, start: G => { if (S === s && s.net === N) enter(G); }, pref: () => ({ load: [...s.p.load], heal: s.p.heal }),
+      closed: t => { if (S === s && s.net === N) { s.net = null; C.toast(t); menu(); } }, lost: () => { if (S === s && s.net === N) lost(); } });
+    lobby(); wakeLock(); const g = await N.join(); if (S === s && g && !['lobby', 'playing'].includes(g.status) && s.net) { s.net = null; C.toast('Diese Runde ist schon vorbei.'); menu(); }
+  } catch (e) { if (S === s) { fail(e); S.net?.leave(true); S.net = null; menu(); } } finally { s.busy = false; }
+}
+function lost() {
+  clearInput(); if (document.pointerLockElement) { S.locked = false; document.exitPointerLock(); } S.net.G = null; mode('lobby'); const b = panel('small', 'Verbindung verloren'); b.append(mk('p', 'ffa-sub', 'Die anderen sind gerade nicht erreichbar. Prüfe dein Internet.'));
+  const a = mk('div', 'ffa-acts'); a.append(btn('gold ffa-go', 'Neu verbinden', () => { lobby(); S.net.join().catch(fail); }), btn('ghost', 'Verlassen', menu)); b.append(a);
+}
+function lobby() {
+  S.G = null; S.gfx.reset(); mode('lobby'); const N = S.net, b = panel('menu lobby'), top = mk('div', 'ffa-mtop'); top.append(mk('h2', null, 'Warteraum'), btn('ffa-ib', '✕', menu, 'Warteraum verlassen')); b.append(top);
+  S.lb = { key: '', info: mk('p', 'ffa-sub'), who: mk('div', 'ffa-who'), bots: mk('div', 'ffa-bots'), acts: mk('div', 'ffa-acts stick') }; S.lb.info.setAttribute('aria-live', 'polite');
+  b.append(S.lb.info, S.lb.who, S.lb.bots); kit(b, () => { save(); N.greet(); }); const dt = mk('details', 'ffa-more'); dt.append(mk('summary', null, 'Einstellungen und Steuerung'), settings(), help()); b.append(dt, S.lb.acts); lobbyDraw();
+}
+function lobbyDraw() {
+  const N = S.net, L = S.lb; if (!N?.links || !L?.who.isConnected) return; const g = N.row, h = N.lobbyHost(), mine = h === C.me.id, ps = g.players, on = ps.filter(u => N.state(u) === 'ok').length, run = g.status === 'playing', most = Math.min(7, MAX - Math.max(1, on)), bots = Math.min(N.set.bots, most);
+  const nm = u => u === C.me.id ? 'Du' : C.users.get(u)?.username || '…', key = JSON.stringify([ps.map(u => [nm(u), N.state(u)]), h, run, g.round, N.set, on]); if (key === L.key) return; L.key = key;
+  L.info.textContent = `${FR.roomName(g.room_id)} · ` + (run ? `Runde ${g.round} läuft, du kommst gleich dazu` : ps.length < 2 ? 'Die Einladung steht im Chat. Warte auf die anderen oder starte mit Bots.' : mine ? 'Du kannst starten, sobald alle da sind.' : h ? `${nm(h)} startet die Runde.` : 'Verbinde mit den anderen…');
+  L.who.replaceChildren(...ps.map(u => { const c = mk('div', 'ffa-pl ' + N.state(u)), x = C.users.get(u); c.append(x ? C.avatar(x, 'sm') : mk('span', 'avatar sm', '?'), mk('b', null, nm(u)), mk('small', null, { ok: u === h ? 'startet' : 'bereit', wait: 'verbindet…', off: 'nicht erreichbar' }[N.state(u)])); return c; }));
+  const lv = LEVELS.find(x => x[0] === N.set.level)[1];
+  if (mine && !run) { const o = mk('div', 'ffa-opp'); o.append(seg('Anzahl der Bots', Array.from({ length: most + 1 }, (_, i) => [i, String(i)]), bots, n => N.change({ bots: n })), seg('Stärke der Bots', LEVELS, N.set.level, k => N.change({ level: k }))); L.bots.replaceChildren(mk('h3', null, 'Bots dazu'), o); }
+  else L.bots.replaceChildren(mk('p', 'ffa-sub', bots ? `Dazu ${bots} ${bots === 1 ? 'Bot' : 'Bots'} (${lv})` : 'Ohne Bots'));
+  const go = btn('gold ffa-go', run ? 'Runde läuft…' : mine ? 'Los geht’s' : 'Warte auf den Start', async () => { go.disabled = true; try { await N.start(); } catch (e) { fail(e); L.key = ''; if (S?.mode === 'lobby') lobbyDraw(); } }); go.disabled = !mine || run || on + bots < 2;
+  L.acts.replaceChildren(go);
 }
 export const _state = () => S;                     // nur für die Tests

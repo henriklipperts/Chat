@@ -73,7 +73,7 @@ export function resetLocal(id) { const s = localSeen(); s.delete(id); saveLocal(
 
 /* ---------- Wann darf eine Tour laufen ---------- */
 const MODAL_OPEN = () => { const m = document.getElementById('modal'); return !!m && !m.classList.contains('hidden'); };
-const blocker = () => !!document.querySelector('.ask, .lg-gate, .lg-view, .callv:not(.hidden)') || !!C?.busy?.() || document.hidden;
+const blocker = () => !!document.querySelector('.ask, .lg-gate, .lg-view, .callv:not(.hidden), .ffa[data-mode=play], .ffa[data-mode=lobby], .ffa[data-mode=load]') || !!C?.busy?.() || document.hidden;
 const appReady = () => { const a = document.getElementById('app'); return !!C?.me() && !!a && !a.classList.contains('hidden'); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
