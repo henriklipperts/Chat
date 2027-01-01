@@ -79,7 +79,7 @@ const tests = {
   // 1) Computer: Menü, Tastatur, Maus
   async computer() {
     const { page, ctx, requested } = await newPage(browser, {}, { width: 1100, height: 700 }, 'light', {});
-    ok(!requested.some(u => /ffa|three/.test(u)), 'Shooter und three.js werden nicht vorab geladen');
+    ok(!requested.some(u => /ffa(-gfx|-rules|-net|-link)?\.(js|css)|three|media-ffa/.test(u)), 'Shooter und three.js werden nicht vorab geladen');
     await openGame(page); ok(requested.some(u => u.endsWith('/vendor/three.js')), 'three.js lädt erst beim Öffnen');
     ok(await page.locator('.ffa-pick .ffa-card.on').count() === 2, 'zwei Waffen vorausgewählt');
     await page.locator('.ffa-pick .ffa-card', { hasText: 'Pistole' }).click();
@@ -123,11 +123,11 @@ const tests = {
     await st(page, `s => { s.G.players[0].load[0] = 'sniper'; s.G.players[0].cur = 0; s.G.players[0].ammo[0].mag = 5; }`); await page.locator('.ffa-go').tap(); await arena(page); await st(page, `s => { s.adsOn = true; }`); ok(await until(page, `s => document.querySelector('.ffa-scope.on')`), 'Zielfernrohr'); await shot(page, 'handy-dunkel-zielfernrohr');
     ok(await page.evaluate(() => { const r = [...document.querySelectorAll('.ffa-pad .ffa-btn, .ffa-slot, .ffa-ib, .ffa-map')].map(e => e.getBoundingClientRect()); return r.every(a => a.left >= 0 && a.top >= 0 && a.right <= innerWidth && a.bottom <= innerHeight) && r.every((a, i) => r.every((b, j) => j <= i || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)); }), 'Knöpfe überlappen nicht und liegen auf dem Bildschirm'); await ctx.close();
   },
-  // 3) iPad, echte Runde mit Computer-Gegnern, und: ohne Admin-Recht kein Knopf
+  // 3) iPad, echte Runde mit Computer-Gegnern, und: der Knopf ist für alle da
   async ipad() {
     const { page, ctx } = await newPage(browser, {}, { width: 820, height: 1180 }, 'light', { touch: true }); await openGame(page); await page.tap('.ffa-go'); ok(await st(page, `s => !s.rot`), 'iPad hochkant spielt hochkant');
     await st(page, `s => { s.G.t = 8.9; }`); await page.waitForTimeout(12000); ok(await st(page, `s => s.G.t > 15 && s.G.players.slice(1).some(p => p.st === 'alive')`), 'Computer-Gegner landen und spielen'); await shot(page, 'ipad-hoch-hell-spiel'); await ctx.close();
-    const x = await newPage(browser, { admin: false }, { width: 390, height: 844 }); await x.page.waitForSelector('#games .sn-start'); await x.page.waitForTimeout(1800); ok(await x.page.locator('.ffa-start').count() === 0, 'ohne Admin-Recht: kein Shooter-Knopf'); await x.ctx.close();
+    const x = await newPage(browser, { admin: false }, { width: 390, height: 844 }); await x.page.waitForSelector('#games .sn-start'); await x.page.waitForTimeout(1800); ok(await x.page.locator('#games .ffa-start').count() === 1, 'auch ohne Admin-Recht: Shooter-Knopf da'); await x.ctx.close();
   },
 };
 const browser = await chromium.launch({ args: GL });

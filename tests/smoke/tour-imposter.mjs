@@ -31,7 +31,7 @@ function setup(sc) {
     reactions: [], room_pins: [], games: [], imp_games: [] };
   window.__calls = [];
   try { localStorage.setItem('tab', 'chats'); ['imp_rounds', 'imp_secs', 'imp_cat'].forEach(k => localStorage.removeItem(k)); } catch {}
-  window.__seenSrv = window.__seenSrv || [...(sc.seen || ['videos-links-1'])];
+  window.__seenSrv = window.__seenSrv || ['shooter-1', ...(sc.seen || ['videos-links-1'])];
   window.__MOCK = {
     me, banned: false, presence: {}, db, tours: true,
     rpc: {

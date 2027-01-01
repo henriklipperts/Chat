@@ -1,6 +1,9 @@
 // Free for All Shooter: Spielregeln (Bewegung, Waffen, Schaden, Heilung, Kisten, Zone, Kills, Rundenende).
-// Kein DOM, kein three.js. Schritt 1 (allein gegen Computer-Gegner) rechnet alles auf diesem Gerät. Die Aufteilung ist schon
-// für das Netzspiel gedacht: step() bekommt nur Eingaben pro Person und schreibt in G.ev, was passiert ist (Grafik, Ton, Anzeigen).
+// Kein DOM, kein three.js. step() bekommt nur Eingaben pro Person und schreibt in G.ev, was passiert ist (Grafik, Ton, Anzeigen).
+// Netzspiel (ffa-net.js), G.role:
+//   'host'   Dieses Gerät ist Spielleiter: rechnet Computer-Gegner, Leben, Kills, Kisten, Zone und Neueinstieg. Allein ist das immer so.
+//   'client' rechnet nur die eigene Figur (laufen, schießen, nachladen, heilen). Was andere betrifft, landet in G.out und geht an den Spielleiter.
+// Figuren anderer Geräte haben net = true: Ihre Bewegung kommt aus dem Netz, hier wird nur geprüft, was der Spielleiter entscheidet.
 import { MID, LAND_R, SEA, SY, rng, fits, ray, clear, floorY } from './ffa-world.js';
 
 export const ROUND = 300, RESPAWN = 3, PROTECT = 3, KILL_HP = 50, MAX_HP = 100, MAX_SH = 100;
@@ -35,23 +38,36 @@ export const noInput = () => ({ mx: 0, mz: 0, yaw: 0, pitch: 0, jump: false, fir
 function newPlayer(id, name, color, o = {}) {
   return { id, name, color, bot: false, load: ['rifle', 'shotgun'], healKind: 'band', st: 'ship', x: 0, y: SHIP.y, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, sy: 0, ground: false,
     hp: MAX_HP, sh: 0, cur: 0, ammo: [], heals: { band: 0, shield: 0, medi: 0 }, reload: 0, cool: 0, bloom: 0, ads: false, healing: null, healT: 0, prot: 0, dead: 0,
-    kills: 0, deaths: 0, shots: 0, hits: 0, dmgDone: 0, last: null, lastT: -99, open: 0, chest: -1, water: false, walk: 0, off: 0, trig: false, ...o };
+    kills: 0, deaths: 0, shots: 0, hits: 0, dmgDone: 0, last: null, lastT: -99, open: 0, chest: -1, water: false, walk: 0, off: 0, trig: false, net: false, life: 0, uid: null, ...o };
 }
 // me: { name, load:[2 Waffen], heal }, bots: Anzahl, level: easy|medium|hard
-export function newGame(W, { me, bots = 5, level = 'medium', seed = (Math.random() * 2 ** 32) >>> 0 } = {}) {
-  const rnd = rng(seed), G = { W, rnd, level, t: 0, over: false, ev: [], players: [], chests: W.chests.map(c => ({ ...c, open: 0 })), zone: null, zc: [], ship: null };
+// roster (Netzspiel): fertige Liste [{ uid, name, load, heal, bot, off }] statt me und bots; meUid = eigene Person
+export function newGame(W, { me, bots = 5, roster = null, meUid = null, role = 'host', level = 'medium', seed = (Math.random() * 2 ** 32) >>> 0 } = {}) {
+  const rnd = rng(seed), G = { W, rnd, level, t: 0, over: false, ev: [], players: [], chests: W.chests.map(c => ({ ...c, open: 0 })), zone: null, zc: [], ship: null, role, out: [], me: null };
   const a = rnd() * Math.PI * 2; G.ship = { dx: Math.cos(a), dz: Math.sin(a) };
   // Mittelpunkte der Zonen: jede liegt ganz in der vorigen, die letzte nie im Meer
   let cx = MID, cz = MID; G.zc = ZONE.map((z, i) => { if (i) { const b = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * Math.min(ZONE[i - 1].r - z.r, i === 1 ? 7 : 11); cx += Math.cos(b) * r; cz += Math.sin(b) * r; } return [cx, cz]; });
+  if (roster) { roster.forEach((r, i) => addPlayer(G, r, i, meUid)); G.zone = zoneAt(G, 0); placeShip(G); return G; }
   G.players.push(newPlayer(0, me?.name || 'Du', COLORS[0], { load: [...(me?.load || ['rifle', 'shotgun'])], healKind: me?.heal || 'band' }));
   const names = [...NAMES];
-  for (let i = 1; i <= bots; i++) {
-    const w1 = WKEYS[Math.floor(rnd() * 4)], rest = WKEYS.filter(k => k !== w1), w2 = rest[Math.floor(rnd() * 3)];
-    G.players.push(newPlayer(i, names.splice(Math.floor(rnd() * names.length), 1)[0], COLORS[i % COLORS.length], { bot: true, load: [w1, w2], healKind: ['band', 'shield', 'medi'][Math.floor(rnd() * 3)], off: .8 + rnd() * (SHIP.time - 3) }));
-  }
-  G.players.forEach(p => { equip(p); });
+  for (let i = 1; i <= bots; i++) G.players.push(newPlayer(i, names.splice(Math.floor(rnd() * names.length), 1)[0], COLORS[i % COLORS.length], botKit(rnd)));
+  G.me = G.players[0]; G.players.forEach(p => { equip(p); });
   G.zone = zoneAt(G, 0); placeShip(G);
   return G;
+}
+function botKit(rnd) {
+  const w1 = WKEYS[Math.floor(rnd() * 4)], rest = WKEYS.filter(k => k !== w1);
+  return { bot: true, load: [w1, rest[Math.floor(rnd() * 3)]], healKind: ['band', 'shield', 'medi'][Math.floor(rnd() * 3)], off: .8 + rnd() * (SHIP.time - 3) };
+}
+// Computer-Gegner für die Teilnehmerliste eines Netzspiels
+export function botRoster(n, rnd = Math.random) {
+  const names = [...NAMES]; return Array.from({ length: n }, () => { const k = botKit(rnd); return { uid: null, name: names.splice(Math.floor(rnd() * names.length), 1)[0], bot: true, load: k.load, heal: k.healKind, off: k.off }; });
+}
+export const okLoad = l => Array.isArray(l) && l.length === 2 && l[0] !== l[1] && l.every(k => WEAPONS[k]);
+export function addPlayer(G, r, id, meUid) {
+  const p = newPlayer(id, String(r.name || '?').slice(0, 24), COLORS[id % COLORS.length], { uid: r.uid || null, bot: !!r.bot, load: okLoad(r.load) ? [...r.load] : ['rifle', 'shotgun'], healKind: HEALS[r.heal] ? r.heal : 'band', off: +r.off || 2 });
+  p.net = p.bot ? G.role !== 'host' : p.uid !== meUid; if (p.uid && p.uid === meUid) G.me = p;
+  equip(p); G.players[id] = p; return p;
 }
 export function equip(p) {
   p.hp = MAX_HP; p.sh = 0; p.cur = 0; p.reload = p.cool = p.bloom = p.healT = p.open = 0; p.healing = null; p.last = null; p.ads = false;
@@ -152,8 +168,14 @@ function shoot(G, p) {
   p.bloom = Math.min(.03, p.bloom + w.kick * .35);
   G.ev.push({ e: 'shot', p, w: p.load[p.cur], o, ends });
   if (sum.size) p.hits++;
-  sum.forEach((x, q) => hurt(G, q, Math.round(x.d), p, { head: x.head, at: x.at }));
+  sum.forEach((x, q) => {
+    const n = Math.round(x.d); if (G.role !== 'client') return hurt(G, q, n, p, { head: x.head, at: x.at });
+    if (q.prot > 0) { G.ev.push({ e: 'blocked', p: q, by: p, at: x.at }); return; }
+    G.ev.push({ e: 'hurt', p: q, by: p, n, head: x.head, at: x.at, zone: false, kill: false }); G.out.push({ e: 'hit', p: q.id, n, head: x.head, at: x.at });   // sofort anzeigen, der Spielleiter zieht das Leben ab
+  });
 }
+// größter möglicher Schaden eines Schusses (Prüfung beim Spielleiter)
+export const maxHit = k => { const w = WEAPONS[k]; return w ? w.head * (w.pellets || 1) : 0; };
 export function hurt(G, q, n, by, { head = false, at = null, zone = false } = {}) {
   if (q.st !== 'alive' && q.st !== 'drop') return 0;
   if (!zone && q.prot > 0) { G.ev.push({ e: 'blocked', p: q, by, at }); return 0; }
@@ -165,14 +187,16 @@ export function hurt(G, q, n, by, { head = false, at = null, zone = false } = {}
   if (q.hp <= 0) kill(G, q, by && by !== q ? by : q.last && G.t - q.lastT < 10 ? q.last : null, { head, zone });
   return real;
 }
+export const killAmmo = p => p.ammo.forEach((a, i) => { a.res += WEAPONS[p.load[i]].mag; });
 function kill(G, q, by, { head, zone }) {
   q.st = 'dead'; q.dead = RESPAWN; q.deaths++; q.ads = false; q.healing = null; q.vx = q.vy = q.vz = 0;
   if (by) {
     by.kills++; by.lastKill = G.t;
-    if (by.st === 'alive' || by.st === 'drop') { const all = by.hp + KILL_HP; by.hp = Math.min(MAX_HP, all); by.sh = Math.min(MAX_SH, by.sh + Math.max(0, all - MAX_HP)); by.ammo.forEach((a, i) => { a.res += WEAPONS[by.load[i]].mag; }); }
+    if (by.st === 'alive' || by.st === 'drop') { const all = by.hp + KILL_HP; by.hp = Math.min(MAX_HP, all); by.sh = Math.min(MAX_SH, by.sh + Math.max(0, all - MAX_HP)); if (!by.net) killAmmo(by); }
   }
   G.ev.push({ e: 'kill', p: q, by, head, zone, w: by && !zone ? by.load[by.cur] : null });
 }
+export function placeDrop(p, x, z, yaw) { equip(p); p.st = 'drop'; p.x = x; p.z = z; p.y = SY + 4; p.vx = p.vz = 0; p.vy = -6; p.prot = 1; p.yaw = yaw; p.pitch = -.5; p.ground = false; p.glide = false; p.sy = 0; }
 // Nach dem Tod: neuer Absprung in der Zone, möglichst weit weg von den anderen
 export function respawn(G, p) {
   let best = null; const z = G.zone.next && G.zone.shrinking ? G.zone.next : G.zone;
@@ -182,7 +206,7 @@ export function respawn(G, p) {
     let near = 99; G.players.forEach(q => { if (q !== p && q.st === 'alive') near = Math.min(near, Math.hypot(q.x - x, q.z - y)); });
     if (!best || near > best.near) best = { x, z: y, near };
   }
-  equip(p); p.st = 'drop'; p.x = best.x; p.z = best.z; p.y = SY + 4; p.vx = p.vz = 0; p.vy = -6; p.prot = 1; p.yaw = Math.atan2(p.x - z.x, p.z - z.z); p.pitch = -.5;
+  placeDrop(p, best.x, best.z, Math.atan2(best.x - z.x, best.z - z.z)); p.life++;
   G.ev.push({ e: 'spawn', p });
 }
 
@@ -193,6 +217,7 @@ export function pickHeal(p) {
   if (h.medi && p.hp < 75) return 'medi'; if (h.shield && p.sh < MAX_SH) return 'shield'; if (h.medi && p.hp < MAX_HP) return 'medi';
   return null;
 }
+export function applyHeal(p, kind) { const h = HEALS[kind]; p.hp = Math.min(MAX_HP, p.hp + (h.hp || 0)); p.sh = Math.min(MAX_SH, p.sh + (h.sh || 0)); }
 export const healCount = p => p.heals.band + p.heals.shield + p.heals.medi;
 function startReload(G, p) { const a = p.ammo[p.cur], w = weapon(p); if (p.reload > 0 || a.mag >= w.mag || a.res <= 0) return; p.reload = w.load; p.healing = null; G.ev.push({ e: 'reload', p }); }
 function act(G, p, inp, dt) {
@@ -202,23 +227,28 @@ function act(G, p, inp, dt) {
   p.ads = !!inp.ads && !p.reload && !p.healing;
   if (p.healing) {
     if (inp.fire && !p.trig) { p.healing = null; G.ev.push({ e: 'healstop', p }); }
-    else if ((p.healT -= dt) <= 0) { const h = HEALS[p.healing]; p.heals[p.healing]--; p.hp = Math.min(MAX_HP, p.hp + (h.hp || 0)); p.sh = Math.min(MAX_SH, p.sh + (h.sh || 0)); G.ev.push({ e: 'healed', p, kind: p.healing }); p.healing = null; }
+    else if ((p.healT -= dt) <= 0) { p.heals[p.healing]--; if (G.role === 'client') G.out.push({ e: 'healed', kind: p.healing }); else applyHeal(p, p.healing); G.ev.push({ e: 'healed', p, kind: p.healing }); p.healing = null; }
   } else if (inp.heal && !p.healing) { const k = pickHeal(p); if (k) { p.healing = k; p.healT = HEALS[k].time; p.reload = 0; p.ads = false; G.ev.push({ e: 'heal', p, kind: k }); } else G.ev.push({ e: 'noheal', p }); }
   if (p.reload > 0) { if ((p.reload -= dt) <= 0) { p.reload = 0; const n = Math.min(w.mag - a.mag, a.res); a.mag += n; a.res -= n; G.ev.push({ e: 'reloaded', p }); } }
   else if (inp.reload) startReload(G, p);
   if (inp.fire && !p.reload && !p.healing && p.cool <= 0) { if (a.mag > 0) shoot(G, p); else if (a.res > 0) startReload(G, p); else if (!p.trig) { p.cool = .3; G.ev.push({ e: 'empty', p }); } }
   else if (a.mag === 0 && a.res > 0 && !p.reload && !p.healing && p.cool <= 0) startReload(G, p);
-  p.trig = !!inp.fire;
-  // Kiste: kurz daneben stehen
+  p.trig = !!inp.fire; nearChest(G, p, dt);
+}
+// Kiste: kurz daneben stehen
+function nearChest(G, p, dt) {
   const c = G.chests.findIndex(c => c.open <= 0 && Math.abs(c.y - p.y) < 1.5 && Math.hypot(c.x - p.x, c.z - p.z) < 1.9);
   if (c !== p.chest) { p.chest = c; p.open = 0; }
-  if (c >= 0 && (p.open += dt) >= .7) openChest(G, p, c);
+  if (c >= 0 && (p.open += dt) >= .7) { if (G.role === 'client') p.open = .7; else openChest(G, p, c); }
+}
+export function chestGift(p, kind) {
+  if (kind === 'band') p.heals.band += 2; else if (kind !== 'ammo') p.heals[kind]++;
+  p.ammo.forEach((a, k) => { a.res += WEAPONS[p.load[k]].mag * (kind === 'ammo' ? 3 : 1); });
 }
 function openChest(G, p, i) {
   const c = G.chests[i], r = G.rnd(); let kind = r < .36 ? 'band' : r < .7 ? 'shield' : r < .82 ? 'medi' : 'ammo';
   c.open = 45; p.chest = -1; p.open = 0;
-  if (kind === 'band') p.heals.band += 2; else if (kind !== 'ammo') p.heals[kind]++;
-  p.ammo.forEach((a, k) => { a.res += WEAPONS[p.load[k]].mag * (kind === 'ammo' ? 3 : 1); });
+  if (!p.net) chestGift(p, kind);
   G.ev.push({ e: 'chest', p, i, kind });
 }
 
@@ -231,20 +261,31 @@ export function step(G, dt, inputs) {
 function tick(G, dt, inputs, first) {
   G.t += dt; const stage = G.zone.stage; G.zone = zoneAt(G, G.t); if (G.zone.stage !== stage) G.ev.push({ e: 'zone', stage: G.zone.stage });
   placeShip(G);
-  G.chests.forEach((c, i) => { if (c.open > 0 && (c.open -= dt) <= 0) { c.open = 0; G.ev.push({ e: 'refill', i }); } });
+  G.chests.forEach(c => { if (c.open > 0 && (c.open -= dt) <= 0) c.open = 0; });
   for (const p of G.players) {
+    if (p.st === 'gone') continue; if (p.net) { if (G.role !== 'client') guard(G, p, dt); continue; }
     const raw = inputs.get(p.id); if (!raw) continue;
     const inp = first ? raw : { ...raw, slot: -1, heal: false, reload: false };
-    if (p.st === 'dead') { if ((p.dead -= dt) <= 0) respawn(G, p); continue; }
+    if (p.st === 'dead') { if ((p.dead -= dt) <= 0) { if (G.role === 'client') p.dead = 0; else respawn(G, p); } continue; }
     p.yaw = inp.yaw; p.pitch = clamp(inp.pitch, -1.54, 1.54);
     if (p.st === 'ship') { if (inp.jump || G.t >= SHIP.time) { p.st = 'drop'; p.y = SHIP.y - 1.5; p.vx = G.ship.dx * 6; p.vz = G.ship.dz * 6; p.vy = -3; G.ev.push({ e: 'leave', p }); } continue; }
     walk(G, p, inp, dt);
     if (p.st !== 'alive') continue;
     act(G, p, inp, dt);
-    if (G.zone.dmg && outside(G, p)) { p.zoneT = (p.zoneT || 0) + dt; if (p.zoneT >= .5) { p.zoneT -= .5; hurt(G, p, G.zone.dmg / 2, null, { zone: true }); } } else p.zoneT = 0;
+    if (G.role !== 'client') burn(G, p, dt);
   }
-  if (G.t >= ROUND) { G.t = ROUND; G.over = true; G.ev.push({ e: 'end', rank: ranking(G) }); }
+  if (G.t >= ROUND && G.role === 'client') G.t = ROUND;            // das Ende meldet der Spielleiter
+  else if (G.t >= ROUND) { G.t = ROUND; G.over = true; G.ev.push({ e: 'end', rank: ranking(G) }); }
+}
+function burn(G, p, dt) {
+    if (G.zone.dmg && outside(G, p)) { p.zoneT = (p.zoneT || 0) + dt; if (p.zoneT >= .5) { p.zoneT -= .5; hurt(G, p, G.zone.dmg / 2, null, { zone: true }); } } else p.zoneT = 0;
+}
+// Spielleiter: Figur eines anderen Geräts (Bewegung kommt aus dem Netz)
+function guard(G, p, dt) {
+  if (p.st === 'dead') { if ((p.dead -= dt) <= 0) respawn(G, p); return; }
+  if (p.st !== 'alive') return;
+  p.prot = Math.max(0, p.prot - dt); nearChest(G, p, dt); burn(G, p, dt);
 }
 // Meiste Kills, dann weniger Tode, dann mehr Schaden
-export const ranking = G => [...G.players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.dmgDone - a.dmgDone || a.id - b.id);
+export const ranking = G => G.players.filter(p => !(p.bot && p.st === 'gone')).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.dmgDone - a.dmgDone || a.id - b.id);
 export const canSee = (G, p, q) => clear(G.W, eye(p), [q.x, q.y + 1.5, q.z]) || clear(G.W, eye(p), [q.x, q.y + .8, q.z]);

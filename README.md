@@ -541,20 +541,29 @@ Ausführen von `migration-13/14/26/28.sql` noch einmal). Tests: `tests/sql/62-rp
   `migration-30.sql` von selbst aufruft). Zählt nicht zu *Alle Spiele*. Ohne `migration-31.sql` wird der Bestwert nur lokal gemerkt.
 - **Tests:** `node tests/unit/snake.test.mjs`, `node tests/smoke/snake.mjs`, `tests/sql/63-snake-tests.sql`.
 
-### Free for All Shooter (3D, Schritt 1: allein gegen Computer-Gegner, ohne Migration)
+### Free for All Shooter (3D, allein oder mit Freunden, `migration-45.sql`)
 
-- **Start:** Tab *Spiele* → *Shooter spielen*. Der Knopf erscheint vorerst nur für Site-Admins (`games.js` `ffaSec`).
+- **Start:** Tab *Spiele* → *Shooter spielen* → *Gegen Computer* oder *Mit Freunden*; im Chat auch über ＋ → *Spiel* → *Shooter*. Für alle sichtbar.
+- **Mit Freunden:** Gruppe oder Chat wählen, dort erscheint eine Karte zum Mitmachen. Im Warteraum sucht jeder seine Waffen aus, wer die
+  Runde eröffnet hat, stellt die Bots ein und startet. Bis zu 8 Figuren, Nachzügler kommen mitten in der Runde dazu und ersetzen Bots.
+  Danach geht es mit denselben Leuten in die nächste Runde. Pause zeigt nur das Menü, das Spiel läuft weiter.
+- **Technik mit Freunden:** Die Geräte sind direkt verbunden (WebRTC-Datenkanäle, `ffa-link.js`; STUN/TURN wie bei Videoanrufen). Ein Gerät ist
+  Spielleiter und entscheidet Leben, Kills, Kisten, Zone und Bots (`ffa-net.js`); ist es weg oder im Hintergrund, übernimmt ein anderes.
+  Treffer meldet das Gerät, das schießt, der Spielleiter prüft nur grob. Supabase bekommt nur Karte, Verbindungsaufbau und Ergebnis
+  (`ffa_games`, `ffa_signals`, RPCs `ffa_*`). `ffa-room.js` zeichnet die Karte im Chat.
 - **Runde:** 5 Minuten, jeder gegen jeden, Sieger ist, wer die meisten Kills hat. Vor dem Start zwei von vier Waffen, ein Heilmittel und
-  1 bis 7 Computer-Gegner (leicht, mittel, schwer) wählen. Absprung aus dem Luftschiff, Kisten mit Munition und Heilung, Kill = +50 Leben,
+  1 bis 7 Computer-Gegner (leicht, mittel, schwer) wählen. Absprung aus dem Ballon, Kisten mit Munition und Heilung, Kill = +50 Leben,
   schrumpfende Zone, nach dem Tod 3 s warten, neuer Absprung und 3 s Schutz. Keine Rangliste, die Statistik bleibt auf dem Gerät (`ffa-v1`).
 - **Steuerung:** Touch mit Joystick, Wischen zum Zielen und Knöpfen; hochkant gehaltene Handys zeigen das Spiel quer (`.ffa.rot`).
-  Am Computer WASD, Maus, Leertaste, 1/2 oder Q, R (laden), H (heilen), Esc. Tab-Wechsel, Hintergrund und Videoanruf halten das Spiel an.
-- **Aufbau:** `ffa-rules.js` rechnet das Spiel ohne Grafik (`step`), damit später ein Gerät als Spielleiter für alle rechnen kann.
+  Am Computer WASD, Maus, Leertaste, 1/2 oder Q, R (laden), H (heilen), Esc. Tab-Wechsel, Hintergrund und Videoanruf halten das Spiel an (allein).
+- **Aufbau:** `ffa-rules.js` rechnet das Spiel ohne Grafik (`step`), auf dem Gerät des Spielleiters für alle.
   `ffa-world.js` Karte, Kollision und Wegsuche, `ffa-bots.js` Gegner, `ffa-gfx.js`/`ffa-models.js` Grafik, `ffa-sound.js` erzeugte Töne,
   `ffa.js`/`ffa.css` Menü, Anzeige, Eingabe. Karte, Figuren, Waffen und Töne sind selbst gemacht.
 - **Leistung:** Der ganze Shooter samt `vendor/three.js` (three.js 0.188.0, MIT, Lizenz daneben) lädt erst beim Öffnen und steht nicht in der
   Vorab-Liste von `sw.js`. Die Auflösung passt sich an, wenn das Gerät nicht mitkommt. Bilder pro Sekunde lassen sich in den Einstellungen anzeigen.
-- **Tests:** `node tests/unit/ffa.test.mjs`, `node tests/smoke/ffa.mjs [--only computer|handy|ipad] [--shots ordner [--scharf]]`.
+- **Tests:** `node tests/unit/ffa.test.mjs`, `node tests/smoke/ffa.mjs [--only computer|handy|ipad] [--shots ordner [--scharf]]`,
+  `node tests/smoke/ffa-net.mjs [--shots ordner]` (drei Browser, echte Verbindungen), `tests/sql/79-shooter-tests.sql` (in `run.sh`).
+- **Einrichtung:** `migration-45.sql` im SQL Editor ausführen (mehrfach ausführbar). Ohne sie geht nur *Gegen Computer*.
 
 ### Vollbild für alle Spiele
 
@@ -578,13 +587,16 @@ Unter *Einstellungen → Einführungen* lässt sich jede Tour nochmal ansehen.
 - **Imposter** (`tour-imposter.js`, Bilder in `tour-imposter.css`, nach der Video-Tour): Ankündigung → Regeln → Spiele-Tab →
   *Imposter starten* → Gruppe → Einstellungen → *Spiel starten* (nur gezeigt, es wird kein Spiel angelegt) → Einladung.
   Ohne Gruppe mit 3 Leuten ein Hinweis statt Gruppenwahl. Kommt nicht, solange man selbst gerade spielt.
+- **Free for All Shooter** (`tour-shooter.js`, `tour-shooter.css`): Erklärvideo aus kurzen echten Spielszenen ohne Ton (`media-ffa/`, zusammen
+  knapp 900 KB, geladen erst mit ihrem Schritt), zum Schluss ist *Shooter spielen* markiert. Auch im Menü des Shooters unter *Einführung ansehen*.
 - **Eigene Tour:** neue Datei mit `registerTour({ id, title, order, steps })` (Aufbau oben in `tour.js`), in `app.js` bei
   `TOUR_FILES` eintragen und in `sw.js` aufnehmen. Neue Version einer Tour = neue `id`.
 - **Gesehen:** `tour_seen` (nur über `tour_seen_list()` / `tour_seen_mark()`), damit die Tour auf allen Geräten nur einmal kommt.
   Ohne Migration merkt sich jedes Gerät das selbst.
 
 **Einrichtung:** `migration-29.sql` im SQL Editor ausführen (mehrfach ausführbar). Tests: `tests/sql/61-tour-tests.sql`
-(in `run.sh`), `node tests/smoke/tour.mjs [--shots ordner]`, `node tests/smoke/tour-imposter.mjs [--shots ordner]`.
+(in `run.sh`), `node tests/smoke/tour.mjs [--shots ordner]`, `node tests/smoke/tour-imposter.mjs [--shots ordner]`,
+`node tests/smoke/tour-shooter.mjs [--shots ordner]`.
 
 ## Videoanrufe
 
