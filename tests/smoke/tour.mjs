@@ -102,8 +102,8 @@ function setup(sc) {
   window.__MOCK.tours = true; window.__tourDelayMs = 150;
   window.__seenSrv = window.__seenSrv || [...(sc.seen || [])];
   // Die Imposter-Tour (tour-imposter.js, eigener Test tour-imposter.mjs) kommt nach dieser; hier gilt sie als gesehen
-  if (!window.__seenSrv.includes('imposter-1')) window.__seenSrv.push('imposter-1');
-  try { const k = 'tour-seen:' + me, l = JSON.parse(localStorage.getItem(k) || '[]'); if (!l.includes('imposter-1')) localStorage.setItem(k, JSON.stringify([...l, 'imposter-1'])); } catch {}
+  for (const t of ['imposter-1', 'shooter-1']) if (!window.__seenSrv.includes(t)) window.__seenSrv.push(t);
+  try { const k = 'tour-seen:' + me, l = JSON.parse(localStorage.getItem(k) || '[]'); localStorage.setItem(k, JSON.stringify([...new Set([...l, 'imposter-1', 'shooter-1'])])); } catch {}
   if (!sc.noMig29) {
     window.__MOCK.rpc.tour_seen_list = () => [...window.__seenSrv];
     window.__MOCK.rpc.tour_seen_mark = a => { if (!window.__seenSrv.includes(a.p_tour)) window.__seenSrv.push(a.p_tour); return null; };

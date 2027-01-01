@@ -1,0 +1,19 @@
+/* Erklärvideo des Shooters (tour-shooter.js) */
+.ts-art{position:relative;width:100%;aspect-ratio:16/9;background:#8fc7ee}
+.ts-art video,.ts-art img{display:block;width:100%;height:100%;object-fit:cover}
+.ts-lb{position:absolute;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:#fff;color:#111;font-size:13px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+.ts-lb.l{left:16%;top:40%}.ts-lb.r{left:79%;top:33%}
+.ts-keys{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;padding:18px;width:100%}
+.ts-key{display:flex;flex-direction:column;gap:5px;min-width:0}
+.ts-key span{display:flex;gap:4px}
+.ts-key kbd{font:700 13px/1 inherit;font-family:inherit;padding:7px 9px;border-radius:8px;background:var(--card);border:1px solid var(--line2);border-bottom-width:3px;color:var(--ink)}
+.ts-key em{font-style:normal;font-size:13px;color:var(--mut)}
+/* Handy quer: Bild links, Text und Knöpfe rechts */
+@media(max-height:560px) and (min-width:600px){
+  .tour-card.center:has(.ts-art,.ts-keys){width:min(700px,calc(100vw - 24px - var(--safe-l) - var(--safe-r)));display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto auto auto 1fr;column-gap:20px}
+  .tour-card:has(.ts-art,.ts-keys) .tour-top{grid-column:1/-1}
+  .tour-card.center:has(.ts-art,.ts-keys) .tour-art{grid-column:1;grid-row:2/5;align-self:center;margin:0}
+  .tour-card.center:has(.ts-art,.ts-keys) :is(.tour-title,.tour-text,.tour-bar){grid-column:2}
+  .tour-card.center:has(.ts-art,.ts-keys) .tour-bar{align-self:end}
+  .ts-keys{gap:8px 14px;padding:12px 14px}
+}
